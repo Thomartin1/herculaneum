@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hill Street lending library: catalogue</title>
+<script src="https://unpkg.com/vue@3.5.13/dist/vue.global.prod.js"></script>
+<style>
+  :root { --ink: #23201c; --muted: #756c61; --line: #e2dccf; --bg: #f7f3ea; --card: #fffdf8; --accent: #2f5d50; --out: #a8452f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Iowan Old Style", Palatino, Georgia, serif; }
+  [v-cloak] { display: none; }
+  header { padding: 2rem 1.5rem 1rem; max-width: 62rem; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 2rem; } header p { margin: .2rem 0 0; color: var(--muted); }
+  main { max-width: 62rem; margin: 0 auto; padding: 0 1.5rem 3rem; }
+  .bar { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 1rem 0; font-family: system-ui, sans-serif; font-size: 14px; }
+  .bar input[type=search], .bar select { font: inherit; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .bar input[type=search] { flex: 1 1 14rem; }
+  .bar .n { margin-left: auto; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th { font: 600 12px system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--line); cursor: pointer; }
+  td { padding: .55rem .8rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.title { font-weight: 600; } td.year { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .tag { font: 12px system-ui, sans-serif; border: 1px solid var(--line); border-radius: 99px; padding: 0 .5rem; }
+  .in { color: var(--accent); } .out { color: var(--out); }
+  .empty { padding: 2rem; text-align: center; color: var(--muted); }
+  .fallback { max-width: 62rem; margin: 1rem auto; padding: 1rem 1.5rem; color: var(--muted); font-family: system-ui, sans-serif; }
+  footer { max-width: 62rem; margin: 0 auto; padding: 0 1.5rem 2rem; color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hill Street lending library</h1>
+  <p id="strap">A shelf in the hallway of number 14. Take a book, write it down, bring it back within a month.</p>
+</header>
+
+<p class="fallback" id="fallback">The catalogue needs a script library (Vue) that this page loads from the network. If you only see this message, it could not be loaded.</p>
+
+<main id="app" v-cloak>
+  <div class="bar">
+    <input type="search" v-model="q" placeholder="Search title or author" aria-label="Search title or author">
+    <select v-model="genre" aria-label="Genre">
+      <option value="">All genres</option>
+      <option v-for="g in genres" :key="g" :value="g">{{ g }}</option>
+    </select>
+    <label><input type="checkbox" v-model="onlyIn"> On the shelf now</label>
+    <span class="n">{{ shown.length }} of {{ books.length }} books</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th @click="sortBy('title')">Title</th>
+        <th @click="sortBy('author')">Author</th>
+        <th @click="sortBy('year')">Year</th>
+        <th @click="sortBy('genre')">Genre</th>
+        <th @click="sortBy('out')">Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr v-for="b in shown" :key="b.id">
+        <td class="title">{{ b.title }}</td>
+        <td>{{ b.author }}</td>
+        <td class="year">{{ b.year }}</td>
+        <td><span class="tag">{{ b.genre }}</span></td>
+        <td :class="b.out ? 'out' : 'in'">{{ b.out ? 'Out since ' + b.out + ' (' + b.who + ')' : 'On the shelf' }}</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="empty" v-if="shown.length === 0">Nothing matches. Try fewer words.</p>
+</main>
+
+<footer>
+  <p id="rules">Rules of the shelf: one book at a time, a month at most, and tell Mrs Adeyemi at number 14 if something falls apart.</p>
+</footer>
+
+<script type="application/json" id="books">
+[
+  { "id": 1, "title": "The Remains of the Day", "author": "Kazuo Ishiguro", "year": 1989, "genre": "Novel", "out": null, "who": null },
+  { "id": 2, "title": "Braiding Sweetgrass", "author": "Robin Wall Kimmerer", "year": 2013, "genre": "Nature", "out": "3 March", "who": "no. 9" },
+  { "id": 3, "title": "The Dispossessed", "author": "Ursula K. Le Guin", "year": 1974, "genre": "Science fiction", "out": null, "who": null },
+  { "id": 4, "title": "H is for Hawk", "author": "Helen Macdonald", "year": 2014, "genre": "Nature", "out": null, "who": null },
+  { "id": 5, "title": "Piranesi", "author": "Susanna Clarke", "year": 2020, "genre": "Novel", "out": "21 February", "who": "no. 22" },
+  { "id": 6, "title": "The Periodic Table", "author": "Primo Levi", "year": 1975, "genre": "Memoir", "out": null, "who": null },
+  { "id": 7, "title": "A Wizard of Earthsea", "author": "Ursula K. Le Guin", "year": 1968, "genre": "Science fiction", "out": null, "who": null },
+  { "id": 8, "title": "Salt, Fat, Acid, Heat", "author": "Samin Nosrat", "year": 2017, "genre": "Cookery", "out": "10 March", "who": "no. 3" },
+  { "id": 9, "title": "The Living Mountain", "author": "Nan Shepherd", "year": 1977, "genre": "Nature", "out": null, "who": null },
+  { "id": 10, "title": "Giovanni's Room", "author": "James Baldwin", "year": 1956, "genre": "Novel", "out": null, "who": null }
+]
+</script>
+<script>
+  if (typeof Vue !== 'undefined') {
+    document.getElementById('fallback').remove();
+    const { createApp } = Vue;
+    createApp({
+      data() {
+        return { books: JSON.parse(document.getElementById('books').textContent), q: '', genre: '', onlyIn: false, sort: 'title', dir: 1 };
+      },
+      computed: {
+        genres() { return [...new Set(this.books.map((b) => b.genre))].sort(); },
+        shown() {
+          const words = this.q.toLowerCase().split(/\s+/).filter(Boolean);
+          const rows = this.books.filter((b) => (!this.genre || b.genre === this.genre) && (!this.onlyIn || !b.out)
+            && words.every((w) => (b.title + ' ' + b.author).toLowerCase().includes(w)));
+          const key = this.sort, dir = this.dir;
+          return rows.sort((a, b) => { const x = a[key] ?? '', y = b[key] ?? ''; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+        },
+      },
+      methods: {
+        sortBy(key) { if (this.sort === key) this.dir = -this.dir; else { this.sort = key; this.dir = 1; } },
+      },
+    }).mount('#app');
+  }
+</script>
+</body>
+</html>

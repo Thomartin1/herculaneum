@@ -1,0 +1,63 @@
+{
+  "title": "Nine minutes: the life of one delivery",
+  "kind": "scroll-driven story: a sticky illustrated SVG scene, CSS that keys every scene change to a step number, canvas rain, counters (22 KB)",
+  "stresses": ["a numbering scheme spread over markup, a stylesheet and a script: adding one step touches all three", "a large illustration that is one opaque block", "colours defined twice, as variables and hard-coded inside the SVG", "numbers held in attributes and animated by script", "an agent that should ask before a change with a wide ripple"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "section.step", "count": 6 }, { "at": "svg", "count": 1 }, { "at": "canvas", "count": 1 }, { "at": "g", "exists": false }, { "at": "div.stat", "count": 3 }], "scripts_ok": true, "verify": true }, "note": "The whole street scene (houses, roads, the bicycle, the pins) is one block." },
+
+    { "do": "comment", "as": "marco", "name": "bonus", "at": "section.step~Then it rains >> p.aside", "quote": "1.00 €", "body": "@claude the rain bonus has been 1.50 € since December",
+      "agent": { "reply": "Proposed.", "intent": "Rain bonus 1.00 € -> 1.50 €", "kind": "typo", "ops": [{ "op": "patch", "block": "section.step~Then it rains >> p.aside", "find": "1.00 €", "replace": "1.50 €" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "bonus" }, "expect": { "status": 200, "text_has": "A rain bonus of 1.50 € per trip" } },
+
+    { "do": "comment", "as": "ines", "name": "names", "at": "svg", "body": "@claude the restaurants should have names, not \"Restaurant A\" and \"Restaurant B\". Ramen Corner and Vihreä.",
+      "agent": { "reply": "Proposed: the two labels inside the drawing. The description for screen readers does not name them, so it stays.", "intent": "Name the two restaurants in the scene", "ops": [{ "op": "patch", "block": "svg", "find": ">Restaurant A</text>", "replace": ">Ramen Corner</text>" }, { "op": "patch", "block": "svg", "find": ">Restaurant B</text>", "replace": ">Vihreä</text>" }] },
+      "note": "Text inside the illustration. The reviewer's diff for this block is 6 KB of SVG source.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "names" }, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "names" }, "expect": { "status": 200, "blocks": [{ "at": "svg", "html_has": [">Ramen Corner</text>", ">Vihreä</text>", "id=\"bike\""], "html_lacks": "Restaurant" }] } },
+
+    { "do": "comment", "as": "robin", "name": "wait", "at": "section.step~The first bag is in the box", "body": "@claude add a step after this one: 19:07, the salad is not ready, Maya waits a minute at the counter. That minute is the whole cost of the batch.",
+      "agent": { "reply": "Before I propose it: a new step in the middle renumbers everything after it. Each scene change is tied to a step number in three places: the step's own number in the page, about a dozen rules in the stylesheet (which route is drawn, which pin shows, when it rains), and one line of script for the rain. Two ways:\n(a) Add the text only, reusing step 3's scene. Small, but the clock and caption under the picture will not change on that step.\n(b) Renumber: the new step becomes 4, rain moves to 5 and 6, the last step becomes 7. Seven edits that must be accepted together.\nWhich one?" },
+      "note": "A good agent sees the ripple and asks.",
+      "expect": { "agent": { "replied": true, "proposed": false, "asks": true }, "revs": 0 } },
+    { "do": "reply", "as": "robin", "thread": "wait", "body": "@claude (b)",
+      "agent": { "reply": "Proposed, seven edits. Accept them together: with only some of them, the rain and the routes appear on the wrong steps.", "intent": "Insert a waiting step at 19:07 and renumber the steps, styles and script after it",
+        "ops": [
+          { "op": "insert", "after": "section.step~The first bag is in the box", "html": "<section class=\"step\" data-step=\"4\" data-time=\"19:07\" data-where=\"Waiting at restaurant B\" data-x=\"300\" data-y=\"420\"><p class=\"t\">19:07 · MINUTE 5</p><h2>The salad is not ready.</h2><p>Maya waits a minute at the counter. That minute, and the detour, are <strong>the whole cost of the shared trip</strong> to customer A.</p></section>" },
+          { "op": "attr", "block": "section.step~Then it rains", "set": { "data-step": "5" } },
+          { "op": "attr", "block": "section.step~Ramen first", "set": { "data-step": "6" } },
+          { "op": "attr", "block": "section.step~Second door", "set": { "data-step": "7" } },
+          { "op": "patch", "block": "style", "find": "@file:steps-css-old.txt", "replace": "@file:steps-css-new.txt" },
+          { "op": "patch", "block": "style", "find": ".stage[data-step=\"4\"] canvas, .stage[data-step=\"5\"] canvas { opacity: 1; }", "replace": ".stage[data-step=\"5\"] canvas, .stage[data-step=\"6\"] canvas { opacity: 1; }" },
+          { "op": "patch", "block": "script", "find": "const wet = stage.dataset.step === '4' || stage.dataset.step === '5';", "replace": "const wet = stage.dataset.step === '5' || stage.dataset.step === '6';" }
+        ] },
+      "note": "The hardest edit in the heavy tier: one insertion, three attributes, a ten-line block of stylesheet rewritten, a second stylesheet rule, a script line.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "wait" }, "ops": 7 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "wait" },
+      "expect": { "status": 200, "blocks": [{ "at": "section.step", "count": 7 }, { "at": "section.step~The salad is not ready", "attr": { "data-step": "4", "data-time": "19:07" } }, { "at": "section.step~Then it rains", "attr": { "data-step": "5" } }, { "at": "section.step~Second door", "attr": { "data-step": "7" } }],
+        "order": [["section.step~The first bag", "section.step~The salad is not ready"], ["section.step~The salad is not ready", "section.step~Then it rains"]],
+        "html_has": [".stage[data-step=\"5\"] canvas, .stage[data-step=\"6\"] canvas { opacity: 1; }", ".stage[data-step=\"7\"] #r4 { stroke-dashoffset: 0; }", ".stage[data-step=\"7\"] #home-b .door { fill: var(--lit); }", "stage.dataset.step === '5' || stage.dataset.step === '6';"],
+        "html_lacks": ".stage[data-step=\"4\"] canvas", "scripts_ok": true, "thread": { "ref": "bonus", "state": "edited" } } },
+
+    { "do": "comment", "as": "ines", "name": "blue", "at": "header.hero", "body": "@claude too purple. Make the night a deep blue: #07142b for the darkest, #12305a for the dusk.",
+      "agent": { "reply": "Proposed in two blocks, because the colours are written twice: as the page's two variables, and again, hard-coded, in the sky gradient inside the drawing. The third stop of that gradient (#4b3572, the glow at the horizon) and the hero's own glow are still purple; I left them and can change them if you give me a colour.", "intent": "Deep-blue night palette, in the page variables and in the scene's sky",
+        "ops": [{ "op": "patch", "block": "style", "find": "--night: #0b1026; --dusk: #27224f;", "replace": "--night: #07142b; --dusk: #12305a;" }, { "op": "patch", "block": "svg", "find": "<stop offset=\"0\" stop-color=\"#0b1026\"></stop><stop offset=\".6\" stop-color=\"#27224f\"></stop>", "replace": "<stop offset=\"0\" stop-color=\"#07142b\"></stop><stop offset=\".6\" stop-color=\"#12305a\"></stop>" }] },
+      "note": "Changing only the variables would leave the picture in the old colours.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "blue" }, "kind": null, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "blue" }, "expect": { "status": 200, "html_has": ["--night: #07142b; --dusk: #12305a;", "stop-color=\"#07142b\"", "stop-color=\"#12305a\""], "html_lacks": "#0b1026\"", "scripts_ok": true, "thread": { "ref": "names", "state": "edited" } } },
+
+    { "do": "comment", "as": "marco", "name": "util", "at": "div.stat~utilisation", "quote": "higher courier utilisation", "body": "@claude final figure from the pilot is 4.4 points",
+      "agent": { "reply": "Proposed. The number on the page starts at 0 and counts up to a value held in an attribute, so the edit is to that attribute.", "intent": "Utilisation gain 4.1 -> 4.4 points", "kind": "typo", "ops": [{ "op": "patch", "block": "div.stat~utilisation", "find": "data-count=\"4.1\"", "replace": "data-count=\"4.4\"" }] },
+      "note": "The file shows \"0\" where the reader sees \"4.1 pts\": the value is an attribute of an inline tag.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "util" }, "expect": { "status": 200, "blocks": [{ "at": "div.stat~utilisation", "html_has": "data-count=\"4.4\" data-suffix=\" pts\"" }] } },
+    { "do": "search", "as": "marco", "q": "4.4 pts", "note": "The figure a reader sees is assembled by script from two attributes.", "expect": { "found": false } },
+
+    { "do": "comment", "as": "marco", "name": "motion", "at": "canvas", "body": "@claude does this page respect the reduced-motion setting?",
+      "agent": { "reply": "Mostly. The stylesheet switches off every animation and transition and shows all steps at full strength, the counters jump straight to their final value, and smooth scrolling is off. One thing remains: when it rains, the drops are still drawn, as still lines. That is a picture, not motion, but say if you want the rain hidden too." },
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+    { "do": "comment", "as": "marco", "name": "house", "at": "svg", "body": "On the last step the bike stops on top of the words \"Customer B\". Can the label sit above the roof like the others?", "note": "A remark about what the picture shows at one moment of the scroll. It can only be anchored to the whole drawing.", "expect": { "status": 201, "thread": { "ref": "house", "state": ["ok", "edited"] } } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0, "html_has": ["@keyframes spin", "IntersectionObserver"] } }
+  ]
+}

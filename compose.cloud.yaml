@@ -1,0 +1,33 @@
+# Herculaneum on a server, with HTTPS certificates obtained and renewed by Caddy.
+# Point your domain at the server, open ports 80 and 443, put HERC_DOMAIN=docs.example.com in .env, then:
+#   docker compose -f compose.cloud.yaml up -d --build
+name: herculaneum
+services:
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HERC_PUBLIC_URL: https://${HERC_DOMAIN:?set HERC_DOMAIN in .env}
+      HERC_TRUST_PROXY: "1" # safe because only Caddy can reach the app
+      HERC_ACCESS_LOG: ${HERC_ACCESS_LOG:-1}
+    volumes:
+      - data:/data
+    logging: &logs
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    command: caddy reverse-proxy --from ${HERC_DOMAIN:?set HERC_DOMAIN in .env} --to app:4180
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logs
+volumes:
+  data:
+  caddy_data:
+  caddy_config:

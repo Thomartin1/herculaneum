@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunday focaccia</title>
+<style>
+  :root { --ink: #2b2118; --muted: #7a6a58; --paper: #fbf6ec; --accent: #b4532a; --line: #e6dac6; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 Georgia, "Times New Roman", serif; }
+  .page { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  h1 { font-size: 2.6rem; line-height: 1.1; margin: 0 0 .3rem; }
+  .intro { color: var(--muted); font-style: italic; }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font: 14px/1.4 system-ui, sans-serif; color: var(--muted); border-block: 1px solid var(--line); padding: .7rem 0; margin: 1.2rem 0; }
+  .meta b { color: var(--ink); }
+  .scale { display: flex; align-items: center; gap: .6rem; font: 15px system-ui, sans-serif; background: #f3e9d6; border-radius: 10px; padding: .6rem .9rem; margin: 1.2rem 0; }
+  .scale input { width: 4.5rem; font: inherit; padding: .2rem .4rem; border: 1px solid #c9b79b; border-radius: 6px; }
+  .scale button { font: inherit; border: 1px solid #c9b79b; background: #fff; border-radius: 6px; padding: .15rem .6rem; cursor: pointer; }
+  h2 { font-size: 1.25rem; margin: 2rem 0 .5rem; color: var(--accent); }
+  ul.ing { list-style: none; padding: 0; margin: 0; columns: 2; column-gap: 2rem; }
+  ul.ing li { break-inside: avoid; padding: .25rem 0; border-bottom: 1px dotted var(--line); }
+  .qty { font-variant-numeric: tabular-nums; font-weight: 700; }
+  ol.steps { padding-left: 1.3rem; } ol.steps li { margin: .7rem 0; } ol.steps li::marker { color: var(--accent); font-weight: 700; }
+  .tip { background: #fff; border-left: 4px solid var(--accent); padding: .6rem 1rem; font-size: .95rem; }
+  .times { width: 100%; border-collapse: collapse; font: 14px system-ui, sans-serif; margin-top: .5rem; } .times td, .times th { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); }
+  @media (max-width: 560px) { ul.ing { columns: 1; } }
+  @media print { .scale { display: none; } body { background: #fff; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Sunday focaccia</h1>
+  <p class="intro">Start it after breakfast and it is ready for a late lunch. Almost all of the time is waiting.</p>
+  <p class="meta"><span>Makes <b id="yield">1 tray, 8 pieces</b></span><span>Hands-on <b>20 minutes</b></span><span>Start to finish <b>4 hours</b></span><span>Oven <b>230 °C</b></span></p>
+
+  <div class="scale">
+    <label for="pieces">Pieces</label>
+    <button type="button" id="less" aria-label="Fewer pieces">−</button>
+    <input id="pieces" type="number" min="4" max="32" step="4" value="8">
+    <button type="button" id="more" aria-label="More pieces">+</button>
+    <span id="tray">one 30 × 40 cm tray</span>
+  </div>
+
+  <h2>Ingredients</h2>
+  <ul class="ing" id="ingredients">
+    <li><span class="qty" data-base="500" data-unit="g">500 g</span> strong white flour</li>
+    <li><span class="qty" data-base="400" data-unit="g">400 g</span> lukewarm water</li>
+    <li><span class="qty" data-base="10" data-unit="g">10 g</span> fine salt</li>
+    <li><span class="qty" data-base="4" data-unit="g">4 g</span> dried yeast</li>
+    <li><span class="qty" data-base="60" data-unit="ml">60 ml</span> olive oil, plus more for the tray</li>
+    <li><span class="qty" data-base="2" data-unit="sprigs">2 sprigs</span> rosemary</li>
+    <li>Flaky salt, to finish</li>
+  </ul>
+
+  <h2>Method</h2>
+  <ol class="steps" id="method">
+    <li>Stir the yeast into the water and leave it for five minutes. Add the flour and salt and mix with a wet hand until no dry flour is left. It will be sticky. That is right.</li>
+    <li>Cover the bowl. Every 30 minutes, four times, wet your hand, pull one side of the dough up and fold it over the middle, and turn the bowl a quarter turn. After the last fold, leave it for an hour.</li>
+    <li>Oil the tray generously. Tip the dough in without knocking the air out and leave it for 45 minutes. It will relax towards the corners by itself.</li>
+    <li>Heat the oven to 230 °C. Pour half the oil over the dough and press your fingertips straight down to the tray, all over. Scatter the rosemary and flaky salt.</li>
+    <li>Bake for 22 to 25 minutes, until deep gold. Pour over the rest of the oil while it is hot. Wait ten minutes before cutting, if you can.</li>
+  </ol>
+  <p class="tip"><strong>If the dough does not rise:</strong> the water was too hot, or the yeast is old. It should feel like a warm bath, never hot.</p>
+
+  <h2>Timeline</h2>
+  <table class="times">
+    <thead><tr><th>When</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td>09:30</td><td>Mix</td></tr>
+      <tr><td>10:00 to 11:30</td><td>Four folds</td></tr>
+      <tr><td>12:30</td><td>Into the tray</td></tr>
+      <tr><td>13:15</td><td>Dimple, top, bake</td></tr>
+      <tr><td>13:50</td><td>Eat</td></tr>
+    </tbody>
+  </table>
+</div>
+<script>
+  const BASE_PIECES = 8;
+  const input = document.getElementById('pieces');
+  const nice = (n) => (n >= 100 ? Math.round(n / 5) * 5 : n >= 10 ? Math.round(n) : Math.round(n * 2) / 2);
+  function scale() {
+    const pieces = Math.max(4, Math.min(32, Number(input.value) || BASE_PIECES));
+    const k = pieces / BASE_PIECES;
+    for (const q of document.querySelectorAll('.qty')) q.textContent = nice(Number(q.dataset.base) * k) + ' ' + q.dataset.unit;
+    const trays = Math.ceil(pieces / 8);
+    document.getElementById('yield').textContent = trays + (trays === 1 ? ' tray, ' : ' trays, ') + pieces + ' pieces';
+    document.getElementById('tray').textContent = pieces <= 4 ? 'one 20 × 30 cm tray' : trays === 1 ? 'one 30 × 40 cm tray' : trays + ' trays of 30 × 40 cm';
+  }
+  input.addEventListener('input', scale);
+  document.getElementById('less').addEventListener('click', () => { input.stepDown(); scale(); });
+  document.getElementById('more').addEventListener('click', () => { input.stepUp(); scale(); });
+  scale();
+</script>
+</body>
+</html>

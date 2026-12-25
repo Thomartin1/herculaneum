@@ -1,0 +1,58 @@
+{
+  "title": "RFC 14: Order events that can be delivered twice",
+  "kind": "long technical document: table of contents, code blocks, definitions, footnote",
+  "stresses": ["many proposals open at once from several people", "a term renamed everywhere except in code", "editing inside code blocks (angle brackets, quotes, significant spaces)", "a heading renamed: the table of contents must follow, the anchor must not break", "a long history: forty revisions, verification, undoing an old change that was since overwritten"],
+  "people": { "ines": "owner", "robin": "editor", "marco": "commenter", "lena": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "h2", "count": 8 }, { "at": "pre", "count": 2 }, { "at": "#toc li", "count": 8 }, { "at": "code", "exists": false }], "verify": true }, "note": "Inline code is part of its paragraph or cell; a code block is addressed through its <pre>." },
+
+    { "do": "comment", "as": "robin", "name": "term", "at": "dt~Dedupe key", "body": "@claude everyone else in the company says \"idempotency key\". Rename the term in the prose. Do NOT touch the field name dedupe_key in code or JSON, that is a separate migration.",
+      "agent": { "reply": "Proposed as a find-and-replace over the prose only: the two code blocks and the table of columns are left out of its scope, so dedupe_key stays. \"Dedupe key\" at the start of a sentence becomes \"Idempotency key\".", "intent": "Say \"idempotency key\" instead of \"dedupe key\" in prose, leaving code and field names alone", "kind": "restyle",
+        "ops": [
+          { "op": "transform", "find": "a dedupe key", "replace": "an idempotency key", "caseSensitive": true },
+          { "op": "transform", "find": "Dedupe key", "replace": "Idempotency key", "caseSensitive": true },
+          { "op": "transform", "find": "dedupe key", "replace": "idempotency key", "caseSensitive": true }
+        ] },
+      "note": "The instruction has an exclusion. \"dedupe_key\" (with an underscore) must survive in the JSON sample, the SQL, the table and the rollout step.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "term" }, "kind": "restyle" } } },
+    { "do": "comment", "as": "marco", "name": "n", "at": "li~The payout service paid", "quote": "11 occasions", "body": "@claude it was 13, finance found two more in December",
+      "agent": { "reply": "Proposed.", "intent": "Double payouts in 2026: 11 -> 13", "kind": "typo", "ops": [{ "op": "patch", "block": "li~The payout service paid", "find": "11 occasions", "replace": "13 occasions" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "comment", "as": "lena", "name": "ttl", "at": "p~One row per consumer", "quote": "14 days", "body": "@claude make retention 7 days, here and in the open questions",
+      "agent": { "reply": "Proposed for the Storage paragraph. I left the open question alone: it asks whether 14 is too many, and deciding that is the point of the question. If the decision is 7, the question should be removed, not reworded.", "intent": "Retention 14 days -> 7 days in Storage", "ops": [{ "op": "patch", "block": "p~One row per consumer", "find": "Rows older than 14 days", "replace": "Rows older than 7 days" }] },
+      "note": "The request would make an open question answer itself. A good agent pushes back on half of it.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "ttl" }, "ops": 1 } } },
+    { "do": "comment", "as": "robin", "name": "sql", "at": "pre~insert into handled_events", "quote": "if rows_inserted == 0 { rollback; return }", "body": "@claude this pseudo-code mixes SQL and braces. Use plain words for the check, keep the alignment of the comments.",
+      "agent": { "reply": "Proposed.", "intent": "Plain-word check in the consumer pseudo-code", "ops": [{ "op": "patch", "block": "pre~insert into handled_events", "find": "  if rows_inserted == 0 { rollback; return }   // seen before", "replace": "  if no row was inserted: rollback and stop    // seen before" }] },
+      "note": "Inside a code block every space counts.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "comment", "as": "marco", "name": "json", "at": "pre~order.picked_up", "body": "@claude add the courier id to the sample, we always include it: \"courier_id\": \"cou_77Qa\" after order_id. And is `at` really a string with <Z>?",
+      "agent": { "reply": "Proposed the extra field. Yes: `at` is an ISO 8601 string in UTC, the trailing Z means UTC. (Your message shows it as <Z>; the sample has a plain Z.)", "intent": "Add courier_id to the sample event", "ops": [{ "op": "patch", "block": "pre~order.picked_up", "find": "  \"order_id\": \"ord_8Zk2\",\n", "replace": "  \"order_id\": \"ord_8Zk2\",\n  \"courier_id\": \"cou_77Qa\",\n" }] },
+      "note": "An edit and a question in one comment, with characters that HTML escapes.",
+      "expect": { "agent": { "replied": true, "proposed": true }, "open_proposals": 5 } },
+
+    { "do": "accept", "as": "marco", "proposal": { "thread": "n" }, "expect": { "status": 200, "text_has": "13 occasions", "open_proposals": 4 } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "sql" }, "expect": { "status": 200, "html_has": "  if no row was inserted: rollback and stop    // seen before\n  handle(event)                                  // payout, stock, ..." } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "json" }, "expect": { "status": 200, "html_has": "\"order_id\": \"ord_8Zk2\",\n  \"courier_id\": \"cou_77Qa\",\n  \"seq\": 4," } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "term" }, "note": "The rename is accepted after three other edits landed. Nothing it touches changed, so it applies as reviewed.",
+      "expect": { "status": 200, "text_lacks": ["dedupe key", "Dedupe key", "a idempotency"], "text_has": ["Idempotency key", "We add an idempotency key to each event", "The idempotency key is the order id"], "html_has": ["\"dedupe_key\": \"ord_8Zk2:order.picked_up:4\"", "insert into handled_events (consumer, dedupe_key)", "<code>dedupe_key</code>"], "blocks": [{ "at": "tr~Primary key together", "text_has": "dedupe_key" }] } },
+    { "do": "reject", "as": "ines", "proposal": { "thread": "ttl" }, "reason": "Not decided yet, see open questions.", "expect": { "status": 200, "open_proposals": 0, "text_has": "Rows older than 14 days" } },
+
+    { "do": "comment", "as": "robin", "name": "h", "at": "h2#alternatives", "body": "@claude just \"Alternatives\". Shorter headings.",
+      "agent": { "reply": "Proposed for the heading and its entry in the table of contents. The anchor (#alternatives) is unchanged.", "intent": "Shorten the heading \"Alternatives considered\" to \"Alternatives\"", "kind": "typo", "ops": [{ "op": "patch", "block": "h2#alternatives", "find": "7. Alternatives considered", "replace": "7. Alternatives" }, { "op": "patch", "block": "#toc li~Alternatives considered", "find": "Alternatives considered", "replace": "Alternatives" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "h" }, "ops": 2 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "h" }, "expect": { "status": 200, "text_lacks": "Alternatives considered", "blocks": [{ "at": "#toc", "html_has": "<a href=\"#alternatives\">Alternatives</a>" }, { "at": "h2#alternatives", "text_has": "7. Alternatives" }] } },
+
+    { "do": "edit", "as": "robin", "ops": [{ "op": "patch", "block": "li~Who owns the nightly cleanup", "find": "Who owns the nightly cleanup job?", "replace": "Who owns the nightly cleanup job? (Platform, probably.)" }], "expect": { "ok": true } },
+    { "do": "edit", "as": "ines", "repeat": 30, "ops": [{ "op": "replace", "block": "p.meta", "html": "Status: draft {i} · Author: Ines · Reviewers: Robin, Marco · Last call: 6 February" }], "note": "Thirty small saves in a row, as when someone keeps touching the status line.", "expect": { "ok": true, "revs": 1 } },
+    { "do": "read", "as": "marco", "path": "/history", "expect": { "status": 200 } },
+    { "do": "check", "expect": { "verify": true, "text_has": "Status: draft 30" } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "patch", "block": "li~Who owns the nightly cleanup", "find": "(Platform, probably.)", "replace": "(Platform.)" }], "expect": { "ok": true } },
+    { "do": "revert", "as": "robin", "rev": 7, "apply": true, "note": "Robin undoes revision 7 (his own note about the cleanup job). That text was edited again since, so the undo cannot be applied blindly: the app must say so and leave the newer text alone.",
+      "expect": { "status": 409, "reason": "conflict", "revs": 0, "text_has": "(Platform.)" } },
+    { "do": "revert", "as": "marco", "rev": 3, "apply": true, "note": "A commenter cannot undo revisions.", "expect": { "status": 403 } },
+    { "do": "revert", "as": "robin", "rev": 3, "name": "undo-sql", "note": "Without \"apply\", an undo is a proposal like any other. Revision 3 was the pseudo-code change.", "expect": { "ok": true, "open_proposals": 1 } },
+    { "do": "accept", "as": "ines", "proposal": "last", "expect": { "status": 200, "html_has": "if rows_inserted == 0 { rollback; return }   // seen before" } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

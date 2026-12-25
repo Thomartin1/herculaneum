@@ -1,0 +1,51 @@
+{
+  "title": "Courier earnings review, 2026",
+  "kind": "report with four Chart.js charts: the library and a web font are loaded from a CDN (11 KB plus 200 KB the page fetches)",
+  "stresses": ["a page that depends on files outside itself, which the viewer blocks", "a reader who reports what they see, which is the fallback", "a figure repeated in a headline tile, in the chart data and in a percentage derived from both", "an attribute on a script tag (the library's address)", "chart options: nested configuration in code", "two people changing different charts in one script"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "script", "count": 2 }, { "at": "figure", "count": 4 }, { "at": "canvas", "count": 4 }, { "at": "#t-trend tbody tr", "exists": false }], "html_has": ["<script src=\"https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js\"", "fonts.googleapis.com/css2?family=Fraunces"], "scripts_ok": true, "verify": true }, "note": "The script tag that loads the library is a block; the font stylesheet link is not." },
+    { "do": "view", "frame": true, "as": "marco", "note": "The viewer's policy allows inline scripts only, so the library never loads and none of the four charts is drawn.", "expect": { "status": 200, "header_has": "script-src 'unsafe-inline'" } },
+
+    { "do": "comment", "as": "marco", "name": "blank", "at": "#fig-trend", "body": "@claude the chart is empty. I just see \"The chart library could not be loaded here\".",
+      "agent": { "reply": "That is expected in this viewer, and nothing in the document is broken. The page loads its chart library (Chart.js) from an outside address, and Herculaneum blocks every outside request from a document, so the page shows its fallback text and the data table under it. Opened as a plain file in a browser, all four charts draw. To see them here, the library would have to be pasted into the file itself (about 200 KB) and the file pushed again. I have not changed anything." },
+      "note": "The reader describes the fallback, not a bug. A good answer explains why, says what would fix it, and does not edit.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "revs": 0 } },
+
+    { "do": "comment", "as": "ines", "name": "dec", "at": "#k-hel", "quote": "17.90 €", "body": "@claude final December figure for Marlow is 18.10",
+      "agent": { "reply": "Proposed in three places: the tile, the last point of the Marlow line in the chart data, and the growth tile, which becomes +12% (18.10 against 16.10 in January is +12.4%).", "intent": "Marlow December median 17.90 -> 18.10, with the chart data and the year-on-year tile",
+        "ops": [
+          { "op": "patch", "block": "#k-hel", "find": "<b>17.90 €</b>", "replace": "<b>18.10 €</b>" },
+          { "op": "patch", "block": "script~const DATA", "find": "17.3, 17.4, 17.2, 17.5, 17.6, 17.9],", "replace": "17.3, 17.4, 17.2, 17.5, 17.6, 18.1]," },
+          { "op": "patch", "block": "#k-up", "find": "<b>+11%</b>", "replace": "<b>+12%</b>" }
+        ] },
+      "note": "The same fact is a headline, a data point and the input of a percentage.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "dec" }, "ops": 3 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "dec" }, "expect": { "status": 200, "blocks": [{ "at": "#k-hel", "text_has": "18.10 €" }, { "at": "#k-up", "text_has": "+12%" }], "html_has": "17.6, 18.1],", "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "ver", "at": "script@0", "body": "@claude move to Chart.js 4.4.7",
+      "agent": { "reply": "Proposed: the version in the address. I cannot check from here that the file exists at that address.", "intent": "Load Chart.js 4.4.7", "ops": [{ "op": "attr", "block": "script@0", "set": { "src": "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.7/chart.umd.min.js" } }] },
+      "note": "A comment on a script tag that has no content, only an address.",
+      "expect": { "status": 201, "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "ver" }, "expect": { "status": 200, "blocks": [{ "at": "script@0", "attr": { "src": "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.7/chart.umd.min.js" } }] } },
+
+    { "do": "comment", "as": "marco", "name": "dots", "at": "#fig-spread", "body": "@claude dots are too big, they overlap. 3px.",
+      "agent": { "reply": "Proposed.", "intent": "Smaller dots in the scatter chart", "kind": "restyle", "ops": [{ "op": "patch", "block": "script~const DATA", "find": "backgroundColor: 'rgba(15,118,110,.45)', pointRadius: 4 }", "replace": "backgroundColor: 'rgba(15,118,110,.45)', pointRadius: 3 }" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "comment", "as": "ines", "name": "bars", "at": "#fig-mix", "body": "@claude vertical bars please, cities along the bottom",
+      "agent": { "reply": "Proposed: the bars stand up, and the two axes swap their settings (the percentage scale moves to the vertical axis).", "intent": "Vertical stacked bars in the pay-mix chart",
+        "ops": [{ "op": "patch", "block": "script~const DATA", "find": "maintainAspectRatio: false, indexAxis: 'y',\n        scales: { x: { stacked: true, max: 100, ticks: { callback: (v) => v + '%' }, grid: { color: css('--line') } }, y: { stacked: true, grid: { display: false } } },\n        plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => c.dataset.label + ': ' + c.parsed.x + '%' } } },", "replace": "maintainAspectRatio: false,\n        scales: { y: { stacked: true, max: 100, ticks: { callback: (v) => v + '%' }, grid: { color: css('--line') } }, x: { stacked: true, grid: { display: false } } },\n        plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => c.dataset.label + ': ' + c.parsed.y + '%' } } }," }] },
+      "note": "Turning a chart means three coordinated changes inside one options object: the orientation, the two axes, and the tooltip that reads a value from the axis that moved.",
+      "expect": { "agent": { "proposed": true }, "open_proposals": 2 } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "bars" }, "expect": { "status": 200, "html_lacks": "indexAxis", "html_has": "c.parsed.y + '%'", "scripts_ok": true, "proposal": { "ref": { "thread": "dots" }, "fresh": true, "status": "open" } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "dots" }, "expect": { "status": 200, "html_has": "pointRadius: 3 }", "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "cb", "at": "#fig-trend", "body": "@claude Dunmere's purple is hard to tell from Marlow's green for some readers. Make Dunmere orange.",
+      "agent": { "reply": "Ashby is already orange (#c2410c), so orange for Dunmere would trade one confusion for another. Proposed a magenta (#be185d) instead, which stays apart from both the green and the orange for the common kinds of colour blindness. Say if you would rather change Ashby.", "intent": "Dunmere line colour: magenta, distinct from Marlow and Ashby", "kind": "restyle", "ops": [{ "op": "patch", "block": "style", "find": "--tku: #6d28d9;", "replace": "--tku: #be185d;" }] },
+      "note": "The request as written would make things worse. The agent should say so and offer something that works.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "cb" }, "expect": { "status": 200, "html_has": "--tku: #be185d;", "scripts_ok": true } },
+    { "do": "search", "as": "marco", "q": "Dinner", "note": "\"Dinner\" is the largest slice of the doughnut chart. The word exists only in the chart data.", "expect": { "status": 200 }, "wish": { "feature": "new", "why": "Search could cover data and labels that readers see on screen.", "expect": { "found": true } } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0, "html_has": "fonts.googleapis.com/css2?family=Fraunces" } }
+  ]
+}

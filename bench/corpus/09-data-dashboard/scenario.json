@@ -1,0 +1,45 @@
+{
+  "title": "Orders by city, Q1",
+  "kind": "dashboard: data embedded as JSON, chart and table drawn by a script, filters",
+  "stresses": ["the numbers people see are not in the page: they are in a data block", "a comment on a table whose rows only exist at run time", "an edit that leaves the data unreadable", "a comment on the document as a whole", "fresh data pushed from outside"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "script", "count": 2 }, { "at": "tbody tr", "exists": false }, { "at": "button", "count": 4 }], "scripts_ok": true, "verify": true }, "note": "The table body is empty in the file: its rows are drawn when the page runs." },
+
+    { "do": "comment", "as": "marco", "name": "kestrel", "at": "#table", "body": "@claude Kestrel in March can't be 192, that's triple. Typo for 62?",
+      "agent": { "reply": "Proposed 62. The value is in the data block (Kestrel, third month); the table and chart are drawn from it. With 192 the March forecast for Kestrel would be three times its January figure, so a typo is likely, but I cannot check the source.", "intent": "Kestrel March forecast 192 -> 62", "kind": "typo", "ops": [{ "op": "patch", "block": "script#data", "find": "{ \"name\": \"Kestrel\", \"months\": [61, 59, 192] }", "replace": "{ \"name\": \"Kestrel\", \"months\": [61, 59, 62] }" }] },
+      "note": "Marco comments on the table, where he saw the number. The number is not there: the agent gets an empty table and has to know to look in the data.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "kestrel" }, "kind": "typo" } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "kestrel" }, "expect": { "status": 200, "html_has": "[61, 59, 62]", "html_lacks": "192", "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "linton", "at": "script#data", "body": "@claude add Linton: 88, 91, 97",
+      "agent": { "reply": "Proposed.", "intent": "Add Linton to the data", "ops": [{ "op": "patch", "block": "script#data", "find": "{ \"name\": \"Harrow\", \"months\": [143, 139, 150] }", "replace": "{ \"name\": \"Harrow\", \"months\": [143, 139, 150] },\n    { \"name\": \"Linton\", \"months\": [88, 91, 97] },\n  " }] },
+      "note": "The scripted answer leaves a comma after the last entry: the data block is no longer valid JSON and the whole dashboard would be blank.",
+      "expect": { "agent": { "proposed": true } },
+      "wish": { "feature": "new", "why": "A proposal that leaves a JSON data block unparseable should be refused or flagged.", "expect": { "open_proposals": 0 } } },
+    { "do": "preview", "as": "ines", "proposal": { "thread": "linton" }, "expect": { "status": 200, "body_has": "Linton" } },
+    { "do": "reply", "as": "ines", "thread": "linton", "body": "the preview is blank?? fix it",
+      "agent": { "reply": "My mistake: I left a comma after the last city, which makes the data unreadable. Corrected.", "intent": "Add Linton to the data", "ops": [{ "op": "patch", "block": "script#data", "find": "{ \"name\": \"Harrow\", \"months\": [143, 139, 150] }", "replace": "{ \"name\": \"Harrow\", \"months\": [143, 139, 150] },\n    { \"name\": \"Linton\", \"months\": [88, 91, 97] }" }] },
+      "note": "A reply in a thread where the agent has an open proposal restarts it without a new tag, and the proposal is revised, not duplicated.",
+      "expect": { "agent": { "replied": true, "proposed": true }, "open_proposals": 1, "proposal": { "ref": { "thread": "linton" }, "version": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "linton" }, "expect": { "status": 200, "html_has": "\"Linton\", \"months\": [88, 91, 97] }", "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "sum", "body": "@claude in two sentences, what does this dashboard say? I need it for the board email.",
+      "agent": { "reply": "Marlow carries a little over half of the quarter's orders (1,250k of about 2,400k), with Harrow and Ashby next. Every city is forecast to grow in March; the March column is a forecast from 20 February, not actuals." },
+      "note": "A comment on the whole document, with no block. To answer, the agent needs the data, which today it is not given (it receives the title and the thread only).",
+      "expect": { "status": 201, "agent": { "replied": true, "proposed": false }, "thread": { "ref": "sum", "state": "document" } } },
+
+    { "do": "comment", "as": "marco", "name": "sort", "at": "#chart", "body": "@claude biggest city first, in the chart and the table",
+      "agent": { "reply": "Proposed: rows are sorted by value before drawing, so it holds for every month filter.", "intent": "Sort cities by value, descending", "ops": [{ "op": "patch", "block": "script~function render", "find": "const rows = data.cities.map((c) => ({ name: c.name, v: value(c) }));", "replace": "const rows = data.cities.map((c) => ({ name: c.name, v: value(c) })).sort((a, b) => b.v - a.v);" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "sort" }, "note": "A one-line code change needs an editor: the commenter who asked cannot approve it alone.", "expect": { "status": 200, "html_has": ".sort((a, b) => b.v - a.v);", "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "fc", "at": "#lede", "quote": "March is a forecast made on 20 February", "body": "Finance will send actuals on 3 April.", "expect": { "status": 201 } },
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["[412, 398, 440]", "[412, 398, 431]"], ["[118, 121, 135]", "[118, 121, 129]"], ["March is a forecast made on 20 February.", "All three months are actuals."]],
+      "note": "April: Robin's export script writes the file again with the real March numbers and pushes it.",
+      "expect": { "status": 200, "html_has": ["[412, 398, 431]", "\"Linton\""], "text_has": "All three months are actuals.", "scripts_ok": true, "thread": [{ "ref": "kestrel", "state": "ok" }, { "ref": "sort", "state": "ok" }] },
+      "wish": { "feature": "new", "why": "A paragraph that keeps its place, its tag and its HTML id through a push, with new wording, should be the same block (comment marked edited), not a deleted one plus a new one (comment orphaned).", "expect": { "thread": { "ref": "fc", "state": "edited" } } } },
+    { "do": "search", "as": "marco", "q": "Linton", "note": "City names are only in the data block, so search does not find them.", "expect": { "found": false }, "wish": { "feature": "new", "why": "Text inside JSON data blocks is what readers see on screen; it could be searchable.", "expect": { "found": true } } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

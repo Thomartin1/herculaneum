@@ -1,0 +1,8 @@
+node_modules
+.herculaneum
+_to_delete
+.env
+.DS_Store
+.pherc.json
+.worktrees
+bench/results

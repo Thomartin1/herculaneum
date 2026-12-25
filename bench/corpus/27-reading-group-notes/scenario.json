@@ -1,0 +1,39 @@
+{
+  "title": "Reading group, March",
+  "kind": "plain text: a neighbourhood reading group's notes, paragraphs and one list, no <html>",
+  "stresses": ["a change of tone over several paragraphs, accepted in part", "a request too vague to act on", "adding a paragraph (structural) when a commenter asked", "who may delete whose comment"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter", "lena": "viewer" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "p", "count": 6 }, { "at": "li", "count": 3 }], "text_has": "the journey across the ice", "verify": true } },
+    { "do": "comment", "as": "lena", "at": "p~Next meeting", "body": "I can bring two chairs", "note": "A viewer cannot comment.", "expect": { "status": 403 } },
+    { "do": "comment", "as": "marco", "name": "typo", "at": "p~We argued", "quote": "wether", "body": "@claude typo",
+      "agent": { "reply": "Proposed.", "intent": "Fix \"wether\" -> \"whether\"", "kind": "typo", "ops": [{ "op": "patch", "block": "p~We argued", "find": "about wether the", "replace": "about whether the" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "typo" }, "expect": { "status": 200, "text_has": "about whether the ending is sad", "text_lacks": "wether" } },
+
+    { "do": "comment", "as": "ines", "name": "warm", "at": "h1", "body": "@claude this reads like committee minutes. Make it sound like a friend wrote it, without changing any fact.",
+      "agent": { "reply": "Proposed a lighter wording for three paragraphs. Names, numbers, the date and the list are untouched. Each can be accepted on its own.", "intent": "Warmer tone, same facts", "kind": "restyle",
+        "ops": [
+          { "op": "replace", "block": "p~Nine of us this month", "html": "Nine of us this month, our best turnout since autumn. Priya hosted and made the lentil soup again, to no complaints at all." },
+          { "op": "replace", "block": "p~Most people liked the book", "html": "Most of us liked the book more than we expected. The first hundred pages are slow and full of invented words, and three people very nearly gave up. Everyone who reached the journey across the ice said it was worth every page." },
+          { "op": "replace", "block": "p~We argued for twenty minutes", "html": "We spent a happy twenty minutes arguing about whether the ending is sad. We did not settle it." }
+        ] },
+      "note": "A tone change is one edit per paragraph, marked as a restyle so that no structure can change.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "warm" }, "kind": "restyle", "ops": 3 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "warm" }, "items": [0, 2], "note": "Robin takes the first and the last.", "expect": { "status": 200, "text_has": ["our best turnout since autumn", "We did not settle it.", "three people nearly gave up"], "proposal": { "ref": { "thread": "warm" }, "status": "open", "ops": 1 } } },
+    { "do": "reject", "as": "robin", "proposal": { "thread": "warm" }, "reason": "The middle one was fine as it was.", "expect": { "status": 200, "open_proposals": 0, "thread": { "ref": "typo", "state": "edited" } } },
+
+    { "do": "comment", "as": "marco", "name": "half", "at": "p~Dev thought", "body": "@claude cut it by half",
+      "agent": { "reply": "Half of this paragraph, or half of the whole page? And is it for the people who were there (who need the date and the list) or for those who missed it (who need the discussion)? I would cut different things for each." },
+      "note": "Too vague to act on.",
+      "expect": { "agent": { "replied": true, "proposed": false, "asks": true }, "revs": 0 } },
+    { "do": "comment", "as": "marco", "name": "fr", "at": "p~Next meeting", "body": "@claude add the same line in French underneath, Agnes's mother is coming",
+      "agent": { "reply": "Proposed a new line under it.", "intent": "Add the meeting line in French", "ops": [{ "op": "insert", "after": "p~Next meeting", "html": "<p lang=\"fr\">Prochaine rencontre : jeudi 16 avril, 19 h 30, chez Agnes. Apportez une chaise si vous le pouvez.</p>" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "fr" }, "note": "A new paragraph is a structural change: the commenter who asked cannot approve it.", "expect": { "status": 403 } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "fr" }, "expect": { "status": 200, "blocks": [{ "at": "p", "count": 7 }, { "at": "p~Prochaine rencontre", "attr": { "lang": "fr" } }], "order": [["p~Next meeting", "p~Prochaine rencontre"]] } },
+    { "do": "delete_comment", "as": "ines", "thread": "half", "note": "An editor cannot delete someone else's comment.", "expect": { "status": 403 } },
+    { "do": "delete_comment", "as": "robin", "thread": "half", "note": "The owner can.", "expect": { "status": 200 } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

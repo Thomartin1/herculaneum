@@ -1,0 +1,33 @@
+{
+  "name": "pherc",
+  "version": "0.1.0",
+  "description": "Command-line client for Herculaneum: sign in to a hosted server, push and pull HTML pages",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Thomartin1/herculaneum.git",
+    "directory": "cli"
+  },
+  "type": "module",
+  "bin": {
+    "pherc": "bin/pherc.js"
+  },
+  "files": [
+    "bin/pherc.js",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "herculaneum",
+    "html",
+    "documents",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

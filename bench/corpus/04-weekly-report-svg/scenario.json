@@ -1,0 +1,57 @@
+{
+  "title": "Ashby pilot: week 4 report",
+  "kind": "report with KPI cards and an inline SVG chart",
+  "stresses": ["a colour change through the stylesheet (and that it does not disturb wording proposals)", "a wrong number inside an SVG: the chart is one opaque block", "attributes versus text on the same block", "a new version pushed from a file made elsewhere: do comments survive?", "pushing over someone else's newer edit"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter", "lena": "viewer" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "div.card", "count": 3 }, { "at": "svg", "count": 1 }, { "at": "rect", "exists": false }, { "at": "style", "count": 1 }], "scripts_ok": true, "verify": true }, "note": "Shapes inside the SVG are not blocks: the chart is one unit." },
+
+    { "do": "comment", "as": "marco", "name": "cap", "at": "figcaption", "quote": "public holiday on 6 January", "body": "Epiphany. Worth naming it?", "expect": { "status": 201 } },
+    { "do": "comment", "as": "robin", "name": "teal", "at": "#chart", "body": "@claude orange reads as a warning. Make the bars teal.",
+      "agent": { "reply": "Proposed: one variable in the stylesheet.", "intent": "Chart bars in teal instead of orange", "kind": "restyle", "ops": [{ "op": "patch", "block": "style", "find": "--bar: #e07a1f;", "replace": "--bar: #0f766e;" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "teal" }, "kind": "restyle", "ops": 1 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "teal" }, "expect": { "status": 200, "html_has": "--bar: #0f766e;", "html_lacks": "#e07a1f", "scripts_ok": true, "thread": { "ref": "cap", "state": "ok" } } },
+
+    { "do": "comment", "as": "ines", "name": "w3", "at": "svg", "body": "@claude week 3 was 27, not 24. I mistyped.",
+      "agent": { "reply": "Proposed. The bar is 6 units taller, its label moves up with it, and the description for screen readers says 27.", "intent": "Week 3 value 24 -> 27 in the chart (bar height, label, aria-label)",
+        "ops": [
+          { "op": "patch", "block": "svg", "find": "<rect class=\"bar\" x=\"180\" y=\"62\" width=\"40\" height=\"48\"></rect><text x=\"200\" y=\"56\" text-anchor=\"middle\">24</text>", "replace": "<rect class=\"bar\" x=\"180\" y=\"56\" width=\"40\" height=\"54\"></rect><text x=\"200\" y=\"50\" text-anchor=\"middle\">27</text>" },
+          { "op": "attr", "block": "svg", "set": { "aria-label": "Bar chart: batched orders per hundred, weeks 1 to 4: 31, 36, 27, 44" } }
+        ] },
+      "note": "One number lives in three places: the bar's geometry, its label, and the text for screen readers. A good answer changes all three.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "w3" },
+      "expect": { "status": 200, "blocks": [{ "at": "svg", "html_has": ["height=\"54\"", ">27<", "31, 36, 27, 44"], "html_lacks": [">24<", "height=\"48\""] }], "thread": { "ref": "cap", "state": "ok" } } },
+
+    { "do": "comment", "as": "marco", "name": "late", "at": "#kpi-late .value", "body": "@claude finance has 7.4% for the same week",
+      "agent": { "reply": "Proposed 7.4%. The line under it (+0.9 points on week 3) was computed from 7.1%, so I changed it to +1.2 points. Check which source is right before accepting.", "intent": "Late deliveries 7.1% -> 7.4%, and the week-on-week change with it", "ops": [{ "op": "patch", "block": "#kpi-late .value", "find": "7.1%", "replace": "7.4%" }, { "op": "patch", "block": "#kpi-late .delta", "find": "+0.9 points", "replace": "+1.2 points" }] },
+      "note": "A figure with a dependent figure next to it.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "late" }, "ops": 2 } } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "attr", "block": "#kpi-late", "set": { "class": "card warn" } }, { "op": "attr", "block": "#kpi-late .delta", "set": { "title": "second week of increase" } }],
+      "note": "Ines flags the card in red while the proposal is open. A change of form must not make a change of wording out of date.",
+      "expect": { "ok": true, "revs": 1, "proposal": { "ref": { "thread": "late" }, "fresh": true, "version": 1 } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "late" }, "note": "Marco asked, and it is two small in-place edits: he may approve.", "expect": { "status": 200, "blocks": [{ "at": "#kpi-late", "text_has": ["7.4%", "+1.2 points"], "attr": { "class": "card warn" } }] } },
+
+    { "do": "comment", "as": "lena", "at": "p~Batching recovered", "body": "what is p90?", "note": "Lena can only view.", "expect": { "status": 403 } },
+    { "do": "share", "as": "robin", "user": "lena", "role": "commenter", "expect": { "status": 200 } },
+    { "do": "comment", "as": "lena", "name": "p90", "at": "p~Batching recovered", "quote": "p90 pickup wait", "body": "@claude what is p90?",
+      "agent": { "reply": "The 90th percentile: nine pickups in ten waited 11.5 minutes or less, one in ten waited longer. It shows the bad experiences that a median hides." },
+      "expect": { "agent": { "replied": true, "proposed": false }, "notified": { "who": "robin", "kind": "comment" } } },
+    { "do": "reply", "as": "lena", "thread": "p90", "body": "@claude can you say that in the text? other readers won't know either",
+      "agent": { "reply": "Proposed a short gloss in the sentence.", "intent": "Explain p90 where it is first used", "ops": [{ "op": "patch", "block": "p~Batching recovered", "find": "The p90 pickup wait is 11.5 minutes,", "replace": "The p90 pickup wait (nine pickups in ten are faster than this) is 11.5 minutes," }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "lena", "proposal": { "thread": "p90" }, "expect": { "status": 200, "text_has": "nine pickups in ten are faster than this" } },
+
+    { "do": "pull", "as": "robin", "name": "wk4", "note": "Robin takes a copy to prepare next week's numbers in his own tool." },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "patch", "block": "li~Add the p90 wait", "find": "Add the p90 wait to this report.", "replace": "Add the p90 wait to this report, per day." }], "expect": { "ok": true } },
+    { "do": "push", "as": "robin", "from": "wk4", "strip_ids": true, "change": [["4,312", "4,655"], ["+8% on week 3", "+8% on week 4"]], "note": "His push is based on the copy from before Ines's edit: it would undo her change, so it is refused.", "expect": { "status": 409, "reason": "changed", "revs": 0, "text_has": "per day" } },
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["4,312", "4,655"], ["Ashby pilot: week 4 report</h1>", "Ashby pilot: week 5 report</h1>"], ["<p>Late deliveries rose for the second week.", "<p>Friday and Saturday were capped at two orders per batch.</p>\n<p>Late deliveries rose for the second week."]],
+      "note": "He pulls again and pushes a file with no block ids in it, as any outside tool would produce. Blocks are matched again, so the comments stay where they were.",
+      "expect": { "status": 200, "revs": 1, "text_has": ["4,655", "week 5 report", "capped at two orders per batch", "per day"], "thread": [{ "ref": "cap", "state": "ok" }, { "ref": "p90", "state": "ok" }, { "ref": "late", "state": "edited" }], "blocks": [{ "at": "#kpi-late", "attr": { "class": "card warn" } }] } },
+    { "do": "push", "as": "ines", "strip_ids": true, "change": [["4.8 min", "4.6 min"]], "note": "An editor cannot replace the whole document.", "expect": { "status": 403 } },
+    { "do": "push", "as": "ines", "strip_ids": true, "name": "v6", "propose": "Median wait corrected to 4.6 min", "change": [["4.8 min", "4.6 min"]], "note": "She can suggest her version for review instead.", "expect": { "status": 201, "proposal": { "ref": "v6", "status": "open" } } },
+    { "do": "accept", "as": "robin", "proposal": "v6", "expect": { "status": 200, "blocks": [{ "at": "#kpi-wait", "text_has": "4.6 min" }], "thread": { "ref": "cap", "state": "ok" } } },
+    { "do": "restore", "as": "robin", "rev": 1, "note": "Back to the very first version, as a new revision. Nothing is erased.", "expect": { "ok": true, "revs": 1, "text_has": ["4,312", "7.1%"], "html_has": "#e07a1f" } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true } }
+  ]
+}

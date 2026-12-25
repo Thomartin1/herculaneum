@@ -1,0 +1,42 @@
+{
+  "title": "The scrolls of Herculaneum",
+  "file": "../../../examples/herculaneum-graph.html",
+  "kind": "the repo's interactive graph of linked notes (20 KB, 19 blocks): every note, tag and link lives in an array inside a 12.6 KB script",
+  "stresses": ["a document whose whole content is data in a script", "every content edit is a patch on one very long line", "two people editing different notes: two patches on the same block", "nothing readable can be quoted or searched", "things a reader adds in the page that are never saved"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "script", "count": 1 }, { "at": "svg", "count": 1 }, { "at": "#panel", "count": 1 }], "html_has": "{id:'philodemus',t:'Philodemus',g:'people'", "scripts_ok": true, "verify": true }, "note": "Nineteen blocks. Twelve notes, none of them a block." },
+    { "do": "search", "as": "marco", "q": "scrolls of Herculaneum", "expect": { "found": true } },
+    { "do": "search", "as": "marco", "q": "Philodemus", "note": "The name of a note. Not found: it is in the script.", "expect": { "found": false }, "wish": { "feature": "new", "why": "Text that only exists inside scripts is all the text some pages have.", "expect": { "found": true } } },
+    { "do": "comment", "as": "marco", "name": "q", "at": "svg", "quote": "Karl Weber directed early work", "body": "Source?", "note": "A reader clicks a note, reads it in the side panel and tries to comment on a sentence.", "expect": { "status": 400 },
+      "wish": { "feature": "new", "why": "On pages drawn by script, a comment should be able to quote what is on screen.", "expect": { "status": 201 } } },
+
+    { "do": "comment", "as": "marco", "name": "weber", "at": "#panel", "body": "@claude in the \"Bourbon excavations\" note: Karl Weber was a Swiss military engineer, say so",
+      "agent": { "reply": "Proposed, in the note's text in the script.", "intent": "Say that Karl Weber was a Swiss military engineer", "ops": [{ "op": "patch", "block": "script", "find": "Karl Weber directed early work.", "replace": "Karl Weber, a Swiss military engineer, directed early work." }] },
+      "note": "He names the note in words. The side panel he comments on is empty in the file.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "comment", "as": "ines", "name": "tag", "at": "#panel", "body": "@claude the tag \"Method\" should read \"Technique\"",
+      "agent": { "reply": "Proposed: the label only. The internal name of the tag (method) stays, since every note refers to it.", "intent": "Tag label Method -> Technique", "ops": [{ "op": "patch", "block": "script", "find": "method:'Method'", "replace": "method:'Technique'" }] },
+      "note": "A second proposal on the same block, 12 KB long, about a different line.",
+      "expect": { "agent": { "proposed": true }, "open_proposals": 2, "proposal": { "ref": { "thread": "tag" }, "overlaps": 0 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "tag" }, "expect": { "status": 200, "html_has": ["method:'Technique'", "g:'method'"], "scripts_ok": true, "proposal": { "ref": { "thread": "weber" }, "fresh": true, "status": "open" } } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "patch", "block": "script", "find": "Tunnel digging in the 1750s found the villa", "replace": "Tunnelling from 1750 found the villa" }], "note": "Ines edits the same note by hand, another sentence of it. The open proposal patches different words, so it still applies.", "expect": { "ok": true, "proposal": { "ref": { "thread": "weber" }, "fresh": true, "version": 1 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "weber" }, "expect": { "status": 200, "html_has": "Tunnelling from 1750 found the villa and hundreds of scrolls. Karl Weber, a Swiss military engineer, directed early work.", "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "add", "at": "#addf", "body": "@claude add a note \"Phase-contrast imaging\", tagged as a method, linked to X-ray tomography: a way of scanning that picks up tiny differences in density, tried on the scrolls from 2015.",
+      "agent": { "reply": "Proposed a new entry in the list of notes, placed before X-ray tomography and linking to it. The \"Add note\" form on the page does the same thing for one reader only and forgets it on reload; this puts it in the document.", "intent": "Add a note on phase-contrast imaging, linked to X-ray tomography", "ops": [{ "op": "patch", "block": "script", "find": "{id:'ct',t:'X-ray tomography',g:'method',", "replace": "{id:'phase',t:'Phase-contrast imaging',g:'method',b:['A way of scanning that picks up tiny differences in density, tried on the scrolls from 2015.','It is one form of [[ct|X-ray tomography]].']},\n{id:'ct',t:'X-ray tomography',g:'method'," }] },
+      "note": "Adding content means writing a line of code in the page's own data format, with its link syntax.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "add" }, "note": "Marco did not ask for this one.", "expect": { "status": 403 } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "add" }, "expect": { "status": 200, "html_has": "{id:'phase',t:'Phase-contrast imaging',g:'method',b:[", "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "lost", "at": "#addf", "body": "@claude I added three notes with this form yesterday and today they are gone?",
+      "agent": { "reply": "They were never saved. The form adds a note to the page that is open in your browser and nowhere else: the document on the server is unchanged, nobody else saw them, and a reload starts from the document again. To add a note for everyone, ask here (as Robin just did) and it goes through review. I cannot recover the three you typed." },
+      "note": "The page lets readers type things that look saved and are not.",
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["t:'Eruption of AD 79'", "t:'The eruption of AD 79'"], ["<h1>The scrolls of Herculaneum</h1>", "<h1>The scrolls of Herculaneum, a map</h1>"]], "note": "A pushed file with one note retitled and the heading changed.",
+      "expect": { "status": 200, "html_has": ["t:'The eruption of AD 79'", "method:'Technique'", "{id:'phase'"], "text_has": "The scrolls of Herculaneum, a map", "scripts_ok": true, "thread": [{ "ref": "weber", "state": "ok" }, { "ref": "add", "state": "ok" }] } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

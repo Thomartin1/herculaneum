@@ -1,0 +1,47 @@
+{
+  "title": "Bike maintenance agreement (draft 3)",
+  "kind": "contract: numbered clauses (numbers drawn by CSS), cross-references, defined terms",
+  "stresses": ["clause numbers are not in the text: they are drawn by the stylesheet, but cross-references to them are text", "inserting a clause shifts every later number: which references must change?", "an amount written in figures and in words", "a defined term renamed everywhere, including possessives", "two sides who disagree: counter-proposals, rejection with a reason", "opening the document to the whole company"],
+  "people": { "robin": "owner", "ines": { "role": "editor", "name": "Ines (legal)" }, "marco": { "role": "commenter", "name": "Marco (supplier side)" }, "olaf": null },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "ol.clauses li", "count": 17 }, { "at": "ol.sub li", "count": 12 }, { "at": "h2", "count": 5 }], "text_lacks": ["2.2 A bike", "1. Scope"], "text_has": ["clause 5.2 applies", "clause 2.3 has applied"], "verify": true },
+      "note": "The numbers a reader sees (\"2.2\") do not exist in the file. Only the references to them do." },
+    { "do": "search", "as": "marco", "q": "4.1", "note": "Searching for a clause number finds only places that refer to it.", "expect": { "found": true } },
+
+    { "do": "comment", "as": "marco", "name": "cap", "at": "#k-liab ol.sub li@0", "quote": "EUR 50,000 (fifty thousand euros)", "body": "@claude we can accept 25,000 at most",
+      "agent": { "reply": "Proposed: the figure and the words. This is a change of substance for the other side to agree, not a correction.", "intent": "Liability cap EUR 50,000 -> EUR 25,000", "ops": [{ "op": "patch", "block": "#k-liab ol.sub li@0", "find": "EUR 50,000 (fifty thousand euros)", "replace": "EUR 25,000 (twenty-five thousand euros)" }] },
+      "note": "Figures and words must change together.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "cap" }, "note": "It is a small in-place edit that Marco asked for, so today he, a commenter from the other side, may approve his own change to the liability cap.", "expect": { "status": 200, "text_has": "EUR 25,000 (twenty-five thousand euros)" },
+      "wish": { "feature": "new", "why": "\"Requesters approve their own small edits\" should be a per-document choice: in a contract, no commenter should be able to change the text alone.", "expect": { "status": 403 } } },
+    { "do": "revert", "as": "ines", "rev": "last", "apply": true, "note": "Legal notices and undoes it.", "expect": { "ok": true, "text_has": "EUR 50,000 (fifty thousand euros)" } },
+    { "do": "propose", "as": "ines", "name": "cap40", "intent": "Counter-offer: EUR 40,000", "ops": [{ "op": "patch", "block": "#k-liab ol.sub li@0", "find": "EUR 50,000 (fifty thousand euros)", "replace": "EUR 40,000 (forty thousand euros)" }], "expect": { "status": 201 } },
+    { "do": "propose", "as": "marco", "name": "cap30", "intent": "Counter-counter: EUR 30,000", "ops": [{ "op": "patch", "block": "#k-liab ol.sub li@0", "find": "EUR 50,000 (fifty thousand euros)", "replace": "EUR 30,000 (thirty thousand euros)" }], "expect": { "status": 201, "open_proposals": 2, "proposal": { "ref": "cap30", "overlaps": 1 } } },
+    { "do": "reject", "as": "robin", "proposal": "cap30", "reason": "Below our insurer's minimum.", "expect": { "status": 200, "proposal": { "ref": "cap30", "status": "rejected", "reason_has": "insurer" } } },
+    { "do": "accept", "as": "robin", "proposal": "cap40", "expect": { "status": 200, "text_has": "EUR 40,000 (forty thousand euros)", "thread": { "ref": "cap", "state": "edited" } } },
+
+    { "do": "comment", "as": "ines", "name": "conf", "at": "#k-price", "body": "@claude insert a Confidentiality clause before Prices: each party keeps the other's prices and trip data confidential for three years after the end of the agreement.",
+      "agent": { "reply": "Proposed the new clause 3. Every clause after it moves up by one, so I also changed the three cross-references that pointed past it: \"clause 5.2\" in 2.3 becomes 6.2, \"clause 4.1\" in the liability clause becomes 5.1. The reference to clause 2.2 and the one to clause 2.3 are before the new clause and stay.", "intent": "Insert a Confidentiality clause as clause 3 and renumber the cross-references it shifts",
+        "ops": [
+          { "op": "insert", "after": "#k-times", "html": "<li id=\"k-conf\"><h2>Confidentiality</h2><ol class=\"sub\"><li>Each party keeps the other’s prices and trip data confidential during this agreement and for three years after it ends.</li></ol></li>" },
+          { "op": "patch", "block": "li~more than three times in a calendar month", "find": "clause 5.2 applies", "replace": "clause 6.2 applies" },
+          { "op": "patch", "block": "li~does not apply to damage caused wilfully", "find": "clause 4.1", "replace": "clause 5.1" }
+        ] },
+      "note": "The hardest request in the corpus. The visible numbers shift by themselves; the references in the text do not. The agent must work out which numbers each reference means after the insertion, and leave the ones that do not move.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "conf" }, "ops": 3 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "conf" },
+      "expect": { "status": 200, "blocks": [{ "at": "h2", "count": 6 }, { "at": "#k-conf", "text_has": "three years after it ends" }], "order": [["#k-times", "#k-conf"], ["#k-conf", "#k-price"]], "text_has": ["clause 6.2 applies", "The limit in clause 5.1 does not apply", "misses the time in clause 2.2", "if clause 2.3 has applied"], "text_lacks": ["clause 5.2", "clause 4.1"] } },
+
+    { "do": "comment", "as": "robin", "name": "term", "at": "#parties", "quote": "the “Supplier”", "body": "@claude our template says \"Service Provider\", not \"Supplier\". Everywhere, including \"Supplier’s\" and the signature block.",
+      "agent": { "reply": "Proposed as one rule over the whole document. It covers the definition, every clause, the possessive and the signature line.", "intent": "Defined term: Supplier -> Service Provider", "kind": "restyle", "ops": [{ "op": "transform", "find": "Supplier", "replace": "Service Provider", "caseSensitive": true }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "term" }, "expect": { "status": 200, "text_lacks": "Supplier", "text_has": ["(the “Service Provider”)", "The Service Provider’s total liability", "For the Service Provider", "Northway Bike Service Ltd"] } },
+
+    { "do": "view", "as": "olaf", "note": "Olaf, from finance, was never invited.", "expect": { "status": 404 } },
+    { "do": "access", "as": "robin", "company": "viewer", "note": "The owner opens it to everyone in the workspace, read-only.", "expect": { "status": 200 } },
+    { "do": "view", "as": "olaf", "expect": { "status": 200 } },
+    { "do": "comment", "as": "olaf", "at": "#k-price", "body": "14 days is tight for us", "note": "Everyone may read, not comment.", "expect": { "status": 403 } },
+    { "do": "read", "as": "olaf", "path": "/history", "note": "A reader sees that the text went through 25,000 and back. Is the negotiation history meant for every reader?", "expect": { "status": 200 } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

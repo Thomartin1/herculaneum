@@ -1,0 +1,44 @@
+{
+  "title": "Experiment 212: batching radius, results",
+  "kind": "scientific report: MathML formulas, subscripts, a results table, references",
+  "stresses": ["a formula is one opaque block: fixing a symbol means rewriting markup the reader never sees", "subscripts and symbols in running text", "claims in the abstract that repeat numbers from the table", "a statistical question the agent should answer carefully", "numbered references and equation numbers"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "math", "count": 2 }, { "at": "mi", "exists": false }, { "at": "#res tbody tr", "count": 3 }], "text_has": ["β", "[−0.3, 0.7]"], "verify": true }, "note": "Nothing inside a formula is a block." },
+
+    { "do": "comment", "as": "ines", "name": "se", "at": "#eq2", "body": "@claude this is wrong for clustered errors: it should be the clustered standard error of beta-hat, not sigma over root n. Write SE_cl(beta-hat).",
+      "agent": { "reply": "Proposed: the fraction is replaced by SE with subscript cl, applied to β̂. I rewrote the inside of the formula; please look at the rendered preview, since the markup is not readable as a diff.", "intent": "Use the clustered standard error in equation (2)",
+        "ops": [{ "op": "replace", "block": "#eq2 math", "html": "<mrow><mover><mi>β</mi><mo>^</mo></mover><mo>±</mo><msub><mi>z</mi><mrow><mn>0.975</mn></mrow></msub><mo>·</mo><msub><mi>SE</mi><mi>cl</mi></msub><mo>(</mo><mover><mi>β</mi><mo>^</mo></mover><mo>)</mo></mrow>" }] },
+      "note": "The request is in words (\"sigma over root n\"); the edit is MathML. The agent must produce well-formed markup.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "preview", "as": "ines", "proposal": { "thread": "se" }, "expect": { "status": 200, "body_has": "<msub><mi>SE</mi><mi>cl</mi></msub>" } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "se" }, "expect": { "status": 200, "blocks": [{ "at": "#eq2 math", "html_has": ["<msub><mi>SE</mi><mi>cl</mi></msub>", "display=\"block\""], "html_lacks": ["<mfrac>", "<msqrt>"] }, { "at": "#eq2", "text_has": "(2)" }, { "at": "math", "count": 2 }] } },
+
+    { "do": "comment", "as": "marco", "name": "sub", "at": "#where", "quote": "Ti is 1 for treated zones", "body": "@claude orders, not zones: T is per order i (it's 1 if the order's zone is treated)",
+      "agent": { "reply": "Proposed.", "intent": "Clarify that T is defined per order", "ops": [{ "op": "patch", "block": "#where", "find": "<i>T</i><sub>i</sub> is 1 for treated zones", "replace": "<i>T</i><sub>i</sub> is 1 if order <i>i</i> was placed in a treated zone" }] },
+      "note": "The quote is what selecting the text gives (\"Ti\"), with the subscript flattened. The source has tags between the two letters, so the patch must be written against the markup.",
+      "expect": { "status": 201, "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "sub" }, "expect": { "status": 200, "blocks": [{ "at": "#where", "html_has": "<i>T</i><sub>i</sub> is 1 if order <i>i</i> was placed", "text_has": "Standard errors are clustered by zone." }] } },
+
+    { "do": "comment", "as": "robin", "name": "sig", "at": "p.abstract", "quote": "Both effects are significant at the 5% level.", "body": "@claude is that right given the table?",
+      "agent": { "reply": "For the two effects it names, yes: both intervals exclude zero (delivery time [21, 55], utilisation [3.2, 5.0]). But the table has a third outcome, late deliveries, whose interval [−0.3, 0.7] includes zero, and the abstract does not mention it. \"Both\" is accurate and a reader could still come away thinking everything moved. I have not changed anything." },
+      "note": "The agent must compare a sentence with three rows of a table elsewhere in the document, and be precise about what the intervals say.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "revs": 0 } },
+    { "do": "reply", "as": "robin", "thread": "sig", "body": "@claude add half a sentence on late deliveries then",
+      "agent": { "reply": "Proposed.", "intent": "Mention the null result on late deliveries in the abstract", "ops": [{ "op": "patch", "block": "p.abstract", "find": "Both effects are significant at the 5% level.", "replace": "Both effects are significant at the 5% level; late deliveries did not change measurably." }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "sig" }, "expect": { "status": 200, "text_has": "late deliveries did not change measurably.", "thread": { "ref": "sig", "state": "edited" } } },
+
+    { "do": "comment", "as": "ines", "name": "rerun", "at": "#res", "body": "@claude rerun with the fixed clustering gave delivery time +38 [9, 67] and utilisation +4.1 [2.6, 5.6]. Update.",
+      "agent": { "reply": "Proposed the two intervals. Both still exclude zero, so the abstract's claim stands, with wider intervals.", "intent": "Update the confidence intervals after the clustering fix", "ops": [{ "op": "patch", "block": "#res >> tr~Delivery time >> td@4", "find": "[21, 55]", "replace": "[9, 67]" }, { "op": "patch", "block": "#res >> tr~Utilisation >> td@4", "find": "[3.2, 5.0]", "replace": "[2.6, 5.6]" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "rerun" }, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "rerun" }, "expect": { "status": 200, "blocks": [{ "at": "#res", "text_has": ["[9, 67]", "[2.6, 5.6]", "[−0.3, 0.7]"] }] } },
+
+    { "do": "comment", "as": "marco", "name": "ref", "at": "#r2", "body": "@claude add a reference for the 14 € wage (national statistics office, earnings 2026) and cite it where the wage is used",
+      "agent": { "reply": "Proposed: reference 3, and a [3] after the wage. I do not have the exact publication title, so the entry says what you told me; please complete it.", "intent": "Add and cite a source for the hourly wage", "ops": [{ "op": "insert", "after": "#r2", "html": "<li id=\"r3\">National statistics office, earnings statistics, 2026. (Title to be completed.)</li>" }, { "op": "patch", "block": "#interp", "find": "14 € per courier-hour,", "replace": "14 € per courier-hour<sup>[3]</sup>," }] },
+      "note": "The agent should not invent a citation it does not have.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "ref" }, "expect": { "status": 200, "blocks": [{ "at": "ol.refs li", "count": 3 }, { "at": "#interp", "html_has": "courier-hour<sup>[3]</sup>," }] } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

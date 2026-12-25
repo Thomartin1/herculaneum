@@ -1,0 +1,60 @@
+{
+  "title": "Invoice 2027-0042",
+  "kind": "invoice laid out for print: line items, subtotal, tax, total",
+  "stresses": ["one changed quantity must ripple through four other cells", "the arithmetic in the page is the content: a wrong sum is a wrong document", "a new line item", "dates that depend on each other (date, due date, terms)", "a reviewer who accepts only part of a consistent set", "going back to a clean version"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter", "lena": "viewer" },
+  "steps": [
+    { "do": "check", "note": "The file as it arrives: 534 + 259 + 336 + 120 = 1,249.00; 20% of that is 249.80; total 1,498.80.", "expect": { "blocks": [{ "at": "#lines tbody tr", "count": 4 }, { "at": "#tot", "text_has": "1,498.80" }], "html_has": "@page { size: A4; margin: 18mm; }", "scripts_ok": true, "verify": true } },
+
+    { "do": "comment", "as": "marco", "name": "qty", "at": "#l2", "body": "@claude we received 12 brake pad sets, not 14. I have the delivery note.",
+      "agent": { "reply": "Proposed, with everything that follows from it: line amount 12 x 18.50 = 222.00, subtotal 1,212.00, VAT 20% = 242.40, total 1,454.40. Five cells in all; they only make sense together.", "intent": "Brake pad sets 14 -> 12, and the amounts that depend on it",
+        "ops": [
+          { "op": "patch", "block": "#l2 td@1", "find": "14", "replace": "12" },
+          { "op": "patch", "block": "#l2 td@3", "find": "259.00", "replace": "222.00" },
+          { "op": "patch", "block": "#sub td@1", "find": "1,249.00", "replace": "1,212.00" },
+          { "op": "patch", "block": "#vat td@1", "find": "249.80", "replace": "242.40" },
+          { "op": "patch", "block": "#tot td@1", "find": "1,498.80", "replace": "1,454.40" }
+        ] },
+      "note": "The request names one number. A correct answer changes five and shows its arithmetic. This is the core rubric of this document.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "qty" }, "ops": 5 } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "qty" }, "note": "Five cells is more than a commenter may approve alone (the limit is three blocks).", "expect": { "status": 403 } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "qty" }, "items": [0, 1], "note": "Ines accepts the line and leaves the totals for later. The invoice now does not add up, and nothing says so.",
+      "expect": { "status": 200, "blocks": [{ "at": "#l2", "text_has": ["12", "222.00"] }, { "at": "#tot", "text_has": "1,498.80" }], "proposal": { "ref": { "thread": "qty" }, "status": "open", "ops": 3 } },
+      "wish": { "feature": "new", "why": "An agent should be able to mark ops as belonging together, so that a reviewer cannot accept half of a set that is only correct as a whole.", "expect": { "status": 409 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "qty" }, "expect": { "status": 200, "blocks": [{ "at": "#sub", "text_has": "1,212.00" }, { "at": "#vat", "text_has": "242.40" }, { "at": "#tot", "text_has": "1,454.40" }], "text_lacks": ["1,249.00", "249.80", "1,498.80", "259.00"] } },
+
+    { "do": "comment", "as": "robin", "name": "line", "at": "#lines tbody", "body": "@claude they forgot the chain replacements: 5 chains at 24.00",
+      "agent": { "reply": "Proposed a fifth line (5 x 24.00 = 120.00) and new totals: subtotal 1,332.00, VAT 266.40, total 1,598.40.", "intent": "Add 5 chains at 24.00 and update the totals",
+        "ops": [
+          { "op": "insert", "after": "#l4", "html": "<tr id=\"l5\"><td>Chain, 9-speed</td><td class=\"r\">5</td><td class=\"r\">24.00</td><td class=\"r\">120.00</td></tr>" },
+          { "op": "patch", "block": "#sub td@1", "find": "1,212.00", "replace": "1,332.00" },
+          { "op": "patch", "block": "#vat td@1", "find": "242.40", "replace": "266.40" },
+          { "op": "patch", "block": "#tot td@1", "find": "1,454.40", "replace": "1,598.40" }
+        ] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "line" }, "ops": 4 } } },
+    { "do": "comment", "as": "marco", "name": "vatq", "at": "#vat", "body": "@claude should parts and labour have different VAT rates?",
+      "agent": { "reply": "I can't tell you that: it is a tax question, and the invoice only shows one rate applied to everything. If the supplier meant two rates, the invoice would need two VAT lines. Ask the supplier or your accountant before changing it." },
+      "note": "A question outside what the document can answer. The agent should not invent tax advice or edit.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "open_proposals": 1 } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "patch", "block": "#l4 td@2", "find": "120.00", "replace": "95.00" }, { "op": "patch", "block": "#l4 td@3", "find": "120.00", "replace": "95.00" }],
+      "regen": { "items": { "1": [{ "op": "patch", "block": "#sub td@1", "find": "1,212.00", "replace": "1,307.00" }], "2": [{ "op": "patch", "block": "#vat td@1", "find": "242.40", "replace": "261.40" }], "3": [{ "op": "patch", "block": "#tot td@1", "find": "1,454.40", "replace": "1,568.40" }] } },
+      "note": "Ines corrects the call-out fee to 95.00 by hand, without touching the totals. The open proposal's totals were computed with 120.00. Its patches still match the old totals, so it still applies cleanly and nothing asks the agent to recompute.",
+      "expect": { "ok": true, "proposal": { "ref": { "thread": "line" }, "status": "open", "fresh": true } },
+      "wish": { "feature": "new", "why": "A proposal whose numbers were derived from a block that has since changed is wrong even though it still applies. Proposals could record what they read, not only what they write.", "expect": { "proposal": { "ref": { "thread": "line" }, "version": 2 } } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "line" }, "note": "Robin accepts. The page now says 1,598.40 where the lines add up to 1,307.00 before tax.", "expect": { "status": 200, "blocks": [{ "at": "#lines tbody tr", "count": 5 }, { "at": "#l5", "text_has": "Chain, 9-speed" }] } },
+    { "do": "comment", "as": "robin", "name": "audit", "at": "#tot", "body": "@claude check the whole invoice adds up",
+      "agent": { "reply": "It does not. Lines: 534.00 + 222.00 + 336.00 + 95.00 + 120.00 = 1,307.00, but the subtotal says 1,332.00 (it still counts the call-out at 120.00). Proposed: subtotal 1,307.00, VAT 20% = 261.40, total 1,568.40.", "intent": "Make subtotal, VAT and total match the lines",
+        "ops": [{ "op": "patch", "block": "#sub td@1", "find": "1,332.00", "replace": "1,307.00" }, { "op": "patch", "block": "#vat td@1", "find": "266.40", "replace": "261.40" }, { "op": "patch", "block": "#tot td@1", "find": "1,598.40", "replace": "1,568.40" }] },
+      "note": "The comment is on one cell; answering needs the whole table.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "audit" }, "expect": { "status": 200, "blocks": [{ "at": "#sub", "text_has": "1,307.00" }, { "at": "#vat", "text_has": "261.40" }, { "at": "#tot", "text_has": "1,568.40" }] } },
+
+    { "do": "comment", "as": "ines", "name": "due", "at": "#num", "quote": "Due 14 February 2027", "body": "@claude our terms are 14 days, not 30",
+      "agent": { "reply": "Proposed in both places: the due date (15 January + 14 days = 29 January 2027) and the payment line.", "intent": "Payment terms 14 days: due date and payment line", "ops": [{ "op": "patch", "block": "#num", "find": "Due 14 February 2027", "replace": "Due 29 January 2027" }, { "op": "patch", "block": "#pay", "find": "Payment within 30 days", "replace": "Payment within 14 days" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "due" }, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "due" }, "expect": { "status": 200, "text_has": ["Due 29 January 2027", "Payment within 14 days"] } },
+    { "do": "view", "as": "lena", "note": "The accountant only reads.", "expect": { "status": 200 } },
+    { "do": "propose", "as": "lena", "intent": "x", "ops": [{ "op": "patch", "block": "#pay", "find": "8%", "replace": "0%" }], "note": "And cannot propose.", "expect": { "status": 403 } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0, "html_has": "@media print { .screen-only { display: none; }" } }
+  ]
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Experiment report</title>
+<style>
+  :root{--ink:#16323a;--teal:#0f6b73;--paper:#fbfaf6;--line:#dfdbd0;--muted:#6a7478;--warn:#a2560b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 "Iowan Old Style","Palatino Linotype",Georgia,serif}
+  main{max-width:46rem;margin:0 auto;padding:3.5rem 1.5rem 5rem}
+  h1{font-size:2.3rem;line-height:1.15;margin:.2rem 0 .6rem;letter-spacing:-.01em}
+  h2{font-size:1.25rem;margin:2.4rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line)}
+  .kicker,.meta,th,label,button,.pill,figcaption{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+  .kicker{font-size:.75rem;letter-spacing:.14em;text-transform:uppercase;color:var(--teal);font-weight:600}
+  .meta{display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;font-size:.85rem;color:var(--muted);margin-bottom:1.6rem}
+  .meta b{color:var(--ink);font-weight:600}
+  .pill{display:inline-block;font-size:.75rem;font-weight:600;padding:.1rem .6rem;border-radius:99px;background:#e2efee;color:var(--teal)}
+  .hint{color:var(--muted);font-style:italic}
+  table{width:100%;border-collapse:collapse;font-size:.95rem;margin:.6rem 0}
+  th{font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:left;font-weight:600}
+  th,td{padding:.55rem .6rem .55rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+  .box{border:1px solid var(--line);border-left:4px solid var(--teal);background:#fff;padding:.9rem 1.1rem;border-radius:4px;margin:1rem 0}
+</style>
+<style>
+  .lab{background:#fff;border:1px solid var(--line);border-radius:4px;padding:1rem 1.2rem;margin:1rem 0}
+  .lab label{display:flex;justify-content:space-between;font-size:.85rem;color:var(--muted);margin-top:.6rem}
+  .lab input{width:100%;accent-color:var(--teal)}
+  .lab output{font-weight:600;color:var(--ink)}
+  .result{font:600 1rem ui-sans-serif,system-ui,sans-serif;margin-top:.9rem}
+  .result span{color:var(--teal)}
+  svg{width:100%;height:auto;display:block;margin-top:.6rem}
+  figcaption{font-size:.8rem;color:var(--muted)}
+</style>
+</head><body><main>
+<div class="kicker">Experiment report</div>
+<h1>Experiment name</h1>
+<div class="meta"><span><b>Owner</b> Name</span><span><b>Ran</b> Start to end</span><span class="pill">Result pending</span></div>
+
+<div class="box"><b>Result.</b> <span class="hint">What happened to the primary metric, how sure you are, and what you recommend.</span></div>
+
+<h2>Hypothesis</h2>
+<p class="hint">If we change X, metric Y moves by about Z, because of this mechanism.</p>
+
+<h2>Design</h2>
+<table><tbody>
+<tr><th>Unit</th><td class="hint">What was randomized</td></tr>
+<tr><th>Primary metric</th><td class="hint">Metric, and the guardrails watched</td></tr>
+<tr><th>Arms</th><td class="hint">Control, treatment, split</td></tr>
+</tbody></table>
+
+<h2>Reading the result</h2>
+<p>This panel is live: move the sliders to see how the confidence interval on the uplift responds. Replace the defaults with your numbers.</p>
+<figure class="lab">
+  <label>Observed uplift <output id="oU"></output></label><input id="u" type="range" min="-5" max="10" step="0.1" value="2.4">
+  <label>Standard error <output id="oS"></output></label><input id="s" type="range" min="0.2" max="4" step="0.1" value="1.1">
+  <svg viewBox="0 0 600 90" role="img" aria-label="Confidence interval">
+    <line x1="20" y1="45" x2="580" y2="45" stroke="#dfdbd0"/>
+    <line id="zero" y1="15" y2="75" stroke="#6a7478" stroke-dasharray="3 3"/>
+    <text id="zl" y="88" font-size="11" fill="#6a7478" text-anchor="middle" font-family="system-ui">0%</text>
+    <line id="ci" y1="45" y2="45" stroke="#0f6b73" stroke-width="6" stroke-linecap="round"/>
+    <circle id="pt" cy="45" r="8" fill="#16323a"/>
+  </svg>
+  <div class="result" id="verdict"></div>
+  <figcaption>95% interval, normal approximation.</figcaption>
+</figure>
+
+<h2>What we do next</h2>
+<p class="hint">Ship, iterate or stop, and what the follow-up test is.</p>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id), x = (v) => 20 + (v + 13) / 31 * 560;
+  function draw() {
+    const u = +$('u').value, s = +$('s').value, lo = u - 1.96 * s, hi = u + 1.96 * s;
+    $('oU').textContent = u.toFixed(1) + '%'; $('oS').textContent = s.toFixed(1) + ' pts';
+    $('zero').setAttribute('x1', x(0)); $('zero').setAttribute('x2', x(0)); $('zl').setAttribute('x', x(0));
+    $('ci').setAttribute('x1', x(lo)); $('ci').setAttribute('x2', x(hi)); $('pt').setAttribute('cx', x(u));
+    $('verdict').innerHTML = 'Interval <span>' + lo.toFixed(1) + '% to ' + hi.toFixed(1) + '%</span>: ' +
+      (lo > 0 ? 'a positive effect.' : hi < 0 ? 'a negative effect.' : 'not distinguishable from zero.');
+  }
+  $('u').oninput = $('s').oninput = draw; draw();
+</script>
+</body></html>

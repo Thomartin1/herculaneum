@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dispatch control room (simulation)</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --panel-2: #1c232d; --line: #2a3340; --ink: #e6edf3; --muted: #8b98a8;
+    --accent: #4cc2ff; --good: #3fb950; --warn: #d29922; --bad: #f85149; --idle: #6e7b8b;
+    --radius: 10px; --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header.top { display: flex; align-items: center; gap: 1.2rem; padding: .7rem 1.2rem; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  header.top h1 { font-size: 1rem; margin: 0; letter-spacing: .02em; }
+  header.top .sim { margin-left: auto; display: flex; gap: .5rem; align-items: center; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  nav.tabs { display: flex; gap: .2rem; }
+  nav.tabs button { background: none; border: 0; color: var(--muted); font: inherit; padding: .4rem .8rem; border-radius: 7px; cursor: pointer; }
+  nav.tabs button[aria-selected="true"] { background: var(--panel-2); color: var(--ink); }
+  button.ghost, select, input[type=search] { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; font: inherit; padding: .3rem .65rem; }
+  button.ghost { cursor: pointer; } button.ghost:hover { border-color: var(--accent); }
+  main { padding: 1.2rem; max-width: 76rem; margin: 0 auto; }
+  section.view { display: none; } section.view.on { display: block; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8rem; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1rem; }
+  .kpi h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .kpi .n { font: 600 1.9rem/1.2 var(--mono); margin: .15rem 0 0; }
+  .kpi .n small { font-size: .9rem; color: var(--muted); font-weight: 400; }
+  .kpi.alert { border-color: var(--bad); } .kpi.alert .n { color: var(--bad); }
+  .cols { display: grid; grid-template-columns: 3fr 2fr; gap: .8rem; margin-top: .8rem; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem 1rem; min-width: 0; }
+  .panel h2 { margin: 0 0 .6rem; font-size: .95rem; }
+  canvas#spark { width: 100%; height: 160px; display: block; }
+  ol#feed { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; font-family: var(--mono); font-size: 12px; }
+  ol#feed li { padding: .2rem 0; border-bottom: 1px dashed var(--line); display: flex; gap: .6rem; }
+  ol#feed time { color: var(--muted); } ol#feed .late { color: var(--bad); } ol#feed .batch { color: var(--accent); }
+  .toolbar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .7rem; }
+  .toolbar .count { margin-left: auto; color: var(--muted); }
+  table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.grid th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: .45rem .6rem; border-bottom: 1px solid var(--line); cursor: pointer; user-select: none; white-space: nowrap; }
+  table.grid th[aria-sort="ascending"]::after { content: " ▲"; } table.grid th[aria-sort="descending"]::after { content: " ▼"; }
+  table.grid td { padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
+  table.grid tbody tr { cursor: pointer; } table.grid tbody tr:hover { background: var(--panel-2); }
+  .pill { display: inline-block; padding: 0 .5rem; border-radius: 99px; font-size: 11px; line-height: 1.6; border: 1px solid currentColor; }
+  .pill.idle { color: var(--idle); } .pill.pickup { color: var(--warn); } .pill.delivering { color: var(--good); } .pill.break { color: var(--muted); }
+  .pager { display: flex; gap: .5rem; align-items: center; justify-content: flex-end; margin-top: .6rem; color: var(--muted); }
+  aside#drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 22rem; background: var(--panel-2); border-left: 1px solid var(--line); padding: 1rem 1.1rem; transform: translateX(100%); transition: transform .2s ease; z-index: 10; overflow: auto; }
+  aside#drawer.open { transform: none; }
+  aside#drawer h2 { margin: 0 0 .2rem; } aside#drawer dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .9rem; } aside#drawer dt { color: var(--muted); } aside#drawer dd { margin: 0; font-family: var(--mono); }
+  svg#map { width: 100%; max-width: 44rem; height: auto; display: block; margin: 0 auto; }
+  svg#map .zone { stroke: var(--bg); stroke-width: 3; cursor: pointer; transition: fill .3s; } svg#map .zone.sel { stroke: var(--accent); }
+  svg#map text { fill: var(--ink); font: 600 12px system-ui, sans-serif; pointer-events: none; text-anchor: middle; }
+  svg#map text.sub { font: 11px var(--mono); fill: #0e1116; }
+  .legend { display: flex; gap: 1rem; color: var(--muted); font-size: 12px; margin-top: .5rem; } .legend i { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; vertical-align: -1px; margin-right: .3rem; }
+  form#rules { display: grid; gap: 1.1rem; max-width: 34rem; }
+  form#rules .rule { display: grid; grid-template-columns: 1fr auto; gap: .2rem .8rem; align-items: center; }
+  form#rules .rule p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12.5px; }
+  form#rules input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  form#rules output { font-family: var(--mono); }
+  details.help { margin-top: 1rem; color: var(--muted); } details.help summary { cursor: pointer; color: var(--ink); }
+  footer { color: var(--muted); font-size: 12px; padding: 1.5rem 1.2rem; text-align: center; }
+  kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 .3rem; }
+  @media (max-width: 800px) { .kpis { grid-template-columns: repeat(2, 1fr); } .cols { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Dispatch control room</h1>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button type="button" role="tab" data-view="live" aria-selected="true">Live</button>
+    <button type="button" role="tab" data-view="couriers" aria-selected="false">Couriers</button>
+    <button type="button" role="tab" data-view="zones" aria-selected="false">Zones</button>
+    <button type="button" role="tab" data-view="rules" aria-selected="false">Rules</button>
+  </nav>
+  <div class="sim">
+    <span id="clock">18:00:00</span>
+    <button type="button" class="ghost" id="pause">Pause</button>
+    <select id="speed" aria-label="Simulation speed"><option value="1">1×</option><option value="4" selected>4×</option><option value="16">16×</option></select>
+  </div>
+</header>
+
+<main>
+  <section class="view on" id="view-live" aria-labelledby="h-live">
+    <h2 id="h-live" hidden>Live</h2>
+    <div class="kpis">
+      <div class="kpi" id="kpi-active"><h3>Couriers online</h3><p class="n">–</p></div>
+      <div class="kpi" id="kpi-open"><h3>Open orders</h3><p class="n">–</p></div>
+      <div class="kpi" id="kpi-wait"><h3>Median pickup wait</h3><p class="n">–</p></div>
+      <div class="kpi" id="kpi-late"><h3>Late deliveries</h3><p class="n">–</p></div>
+    </div>
+    <div class="cols">
+      <div class="panel"><h2>Open orders, last 10 minutes</h2><canvas id="spark" width="720" height="160" aria-label="Line chart of open orders over the last ten simulated minutes"></canvas></div>
+      <div class="panel"><h2>Events</h2><ol id="feed" aria-live="polite"></ol></div>
+    </div>
+    <details class="help"><summary>How to read this page</summary>
+      <p>Everything on this page is simulated. Orders appear at random in eight zones, the matching rule gives each one to the nearest idle courier, and two orders may share a trip when the Rules allow it.</p>
+      <p>A delivery counts as late when it arrives more than ten minutes after the time promised to the customer. The Late deliveries tile turns red above 8%.</p>
+    </details>
+  </section>
+
+  <section class="view" id="view-couriers" aria-labelledby="h-couriers">
+    <h2 id="h-couriers">Couriers</h2>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Search by name" aria-label="Search couriers by name">
+      <select id="f-zone" aria-label="Zone"><option value="">All zones</option></select>
+      <select id="f-status" aria-label="Status"><option value="">Any status</option><option value="idle">Idle</option><option value="pickup">To pickup</option><option value="delivering">Delivering</option><option value="break">On break</option></select>
+      <span class="count" id="count"></span>
+    </div>
+    <table class="grid" id="couriers">
+      <thead><tr>
+        <th data-key="name" aria-sort="ascending">Courier</th>
+        <th data-key="zone">Zone</th>
+        <th data-key="status">Status</th>
+        <th data-key="trips">Trips today</th>
+        <th data-key="late">Late</th>
+        <th data-key="earned">Earned</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="pager"><button type="button" class="ghost" id="prev">Previous</button><span id="page"></span><button type="button" class="ghost" id="next">Next</button></div>
+    <details class="help"><summary>About this table</summary>
+      <p>Click a column heading to sort, click again to reverse. Click a row to open the courier's trips. Earnings use the rates on the Rules page and are recomputed when a rate changes.</p>
+    </details>
+  </section>
+
+  <section class="view" id="view-zones" aria-labelledby="h-zones">
+    <h2 id="h-zones">Zones</h2>
+    <div class="panel">
+      <svg id="map" viewBox="0 0 640 330" role="img" aria-label="Map of the eight delivery zones, coloured by how many orders are waiting per idle courier"></svg>
+      <p class="legend"><span><i style="background:#3fb950"></i>Calm</span><span><i style="background:#d29922"></i>Busy</span><span><i style="background:#f85149"></i>Overloaded</span><span>Number under each name: waiting orders / idle couriers</span></p>
+    </div>
+    <details class="help"><summary>About this map</summary>
+      <p>The map is a diagram, not geography. A zone is overloaded when more than three orders are waiting for each idle courier. Click a zone to see its couriers.</p>
+    </details>
+  </section>
+
+  <section class="view" id="view-rules" aria-labelledby="h-rules">
+    <h2 id="h-rules">Rules</h2>
+    <p>Changes apply to the simulation at once. Nothing here touches the real system.</p>
+    <form id="rules">
+      <div class="rule"><strong>Largest batch</strong><output id="o-batch"></output><input type="range" id="r-batch" min="1" max="3" step="1" value="2" aria-label="Largest batch"><p>How many orders one courier may carry at the same time.</p></div>
+      <div class="rule"><strong>Batching radius</strong><output id="o-radius"></output><input type="range" id="r-radius" min="200" max="1000" step="50" value="400" aria-label="Batching radius in metres"><p>Two orders can share a trip when their restaurants are closer than this.</p></div>
+      <div class="rule"><strong>Pay per kilometre</strong><output id="o-perkm"></output><input type="range" id="r-perkm" min="0.5" max="1.5" step="0.05" value="0.95" aria-label="Pay per kilometre in euros"><p>Added to the base of 4.50 € per trip.</p></div>
+      <div class="rule"><strong>Rain</strong><output id="o-rain"></output><input type="range" id="r-rain" min="0" max="1" step="1" value="0" aria-label="Rain on or off"><p>Rain raises demand by 40% and sends one courier in five home.</p></div>
+      <p><button type="button" class="ghost" id="reset">Reset to defaults</button></p>
+    </form>
+  </section>
+</main>
+
+<aside id="drawer" aria-hidden="true" aria-labelledby="d-name">
+  <p><button type="button" class="ghost" id="d-close">Close</button></p>
+  <h2 id="d-name"></h2>
+  <p id="d-sub"></p>
+  <dl id="d-facts"></dl>
+  <h3>Last trips</h3>
+  <ol id="d-trips"></ol>
+</aside>
+
+<footer>Simulated data. Keys: <kbd>1</kbd> to <kbd>4</kbd> switch views, <kbd>Space</kbd> pauses, <kbd>Esc</kbd> closes the side panel.</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---------- settings ----------
+  const DEFAULTS = { batch: 2, radius: 400, perKm: 0.95, rain: 0 };
+  const BASE_PAY = 4.5;
+  const LATE_AFTER_MIN = 10;
+  const LATE_ALERT = 0.08;
+  const PAGE_SIZE = 12;
+  const ZONES = ['Old Quay', 'Northgate', 'Millbrook', 'Harbourside', 'Eastfield', 'Station Road', 'Riverside', 'Hillcrest'];
+  const FIRST = ['Ada', 'Ben', 'Chidi', 'Dana', 'Emil', 'Farah', 'Gus', 'Hana', 'Idris', 'Jo', 'Kira', 'Leo', 'Mina', 'Noor', 'Omar', 'Pia'];
+  const LAST = ['Abbott', 'Bell', 'Castro', 'Diaz', 'Evans', 'Fox', 'Grant', 'Hale', 'Iyer', 'Jones'];
+
+  // ---------- a random generator that repeats ----------
+  function mulberry32(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const rnd = mulberry32(20270114);
+  const pick = (list) => list[Math.floor(rnd() * list.length)];
+  const between = (a, b) => a + rnd() * (b - a);
+
+  // ---------- store ----------
+  const store = {
+    state: {
+      view: 'live', now: 17 * 3600 + 900, running: true, speed: 4,
+      rules: { ...DEFAULTS },
+      couriers: [], orders: [], done: [], history: [], events: [],
+      table: { sort: 'name', dir: 1, q: '', zone: '', status: '', page: 0 },
+      selected: null, zoneSel: '',
+    },
+    listeners: new Set(),
+    set(patch) { Object.assign(this.state, patch); for (const fn of this.listeners) fn(this.state); },
+    subscribe(fn) { this.listeners.add(fn); },
+  };
+  const S = () => store.state;
+
+  // ---------- seed data ----------
+  function seedCouriers() {
+    const out = [];
+    for (let i = 0; i < 40; i++) {
+      out.push({ id: 'c' + (i + 1), name: pick(FIRST) + ' ' + pick(LAST), zone: ZONES[i % ZONES.length], status: rnd() < 0.15 ? 'break' : 'idle', trips: 0, late: 0, km: 0, load: [], log: [] });
+    }
+    return out;
+  }
+
+  // ---------- formatting ----------
+  const pad = (n) => String(n).padStart(2, '0');
+  function fmtClock(sec) { const s = Math.floor(sec) % 86400; return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); }
+  function fmtWait(sec) { return (sec / 60).toFixed(1) + ' <small>s</small>'; }
+  function fmtPct(x) { return (x * 100).toFixed(1) + '<small>%</small>'; }
+  function fmtMoney(x) { return x.toFixed(2) + ' €'; }
+  function earned(c) { return c.trips * BASE_PAY + c.km * S().rules.perKm; }
+  function median(list) { if (!list.length) return 0; const s = [...list].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+  // ---------- simulation ----------
+  let orderSeq = 0;
+  function log(kind, text) {
+    const st = S();
+    st.events.unshift({ at: st.now, kind, text });
+    if (st.events.length > 60) st.events.length = 60;
+  }
+  function spawnOrders(dt) {
+    const st = S();
+    const rate = 0.03 * (st.rules.rain ? 1.4 : 1); // orders per simulated second
+    let n = 0; let p = rate * dt;
+    while (p > 0) { if (rnd() < Math.min(1, p)) n++; p -= 1; }
+    for (let i = 0; i < n; i++) {
+      st.orders.push({ id: 'o' + (++orderSeq), zone: pick(ZONES), x: between(0, 1500), created: st.now, promised: st.now + between(10, 22) * 60, courier: null, picked: null });
+    }
+  }
+  function assign() {
+    const st = S();
+    for (const o of st.orders) {
+      if (o.courier) continue;
+      // nearest idle courier in the zone, else one who can take a second order close by
+      let c = st.couriers.find((x) => x.zone === o.zone && x.status === 'idle');
+      let batched = false;
+      if (!c && st.rules.batch > 1) {
+        c = st.couriers.find((x) => x.zone === o.zone && x.status === 'pickup' && x.load.length < st.rules.batch && x.load.every((p) => Math.abs(p.x - o.x) <= st.rules.radius));
+        batched = !!c;
+      }
+      if (!c) continue;
+      o.courier = c.id; c.load.push(o);
+      if (!batched) { c.status = 'pickup'; c.eta = st.now + between(3, 8) * 60; }
+      else { c.eta += 90; log('batch', c.name + ' takes a second order in ' + o.zone); }
+    }
+  }
+  function advance() {
+    const st = S();
+    for (const c of st.couriers) {
+      if (c.status === 'break' && rnd() < 0.002) c.status = 'idle';
+      if (c.status === 'idle' && rnd() < (st.rules.rain ? 0.0015 : 0.0004)) c.status = 'break';
+      if (c.status === 'pickup' && st.now >= c.eta) {
+        for (const o of c.load) o.picked = st.now;
+        c.status = 'delivering';
+        c.eta = st.now + (between(6, 14) + 4 * (c.load.length - 1)) * 60;
+      } else if (c.status === 'delivering' && st.now >= c.eta) {
+        for (const o of c.load) {
+          const lateBy = (st.now - o.promised) / 60;
+          const late = lateBy > LATE_AFTER_MIN;
+          const km = between(1.2, 4.5);
+          c.trips++; c.km += km; if (late) c.late++;
+          c.log.unshift({ at: st.now, zone: o.zone, km, late });
+          st.done.push({ at: st.now, wait: o.picked - o.created, late });
+          st.orders.splice(st.orders.indexOf(o), 1);
+          if (late) log('late', c.name + ' delivered ' + Math.round(lateBy) + ' min late in ' + o.zone);
+        }
+        if (c.log.length > 8) c.log.length = 8;
+        c.load = []; c.status = 'idle';
+      }
+    }
+    while (st.done.length && st.done[0].at < st.now - 1800) st.done.shift(); // keep half an hour
+  }
+  function tick(dt) {
+    const st = S();
+    st.now += dt;
+    spawnOrders(dt); assign(); advance();
+    if (!st.history.length || st.now - st.history[st.history.length - 1].at >= 10) {
+      st.history.push({ at: st.now, open: st.orders.length });
+      if (st.history.length > 60) st.history.shift();
+    }
+  }
+
+  // ---------- rendering: live ----------
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => [...(root || document).querySelectorAll(sel)];
+  function renderKpis() {
+    const st = S();
+    const online = st.couriers.filter((c) => c.status !== 'break').length;
+    const lateShare = st.done.length ? st.done.filter((d) => d.late).length / st.done.length : 0;
+    $('#kpi-active .n').textContent = online + ' / ' + st.couriers.length;
+    $('#kpi-open .n').textContent = st.orders.length;
+    $('#kpi-wait .n').innerHTML = fmtWait(median(st.done.map((d) => d.wait)));
+    $('#kpi-late .n').innerHTML = fmtPct(lateShare);
+    $('#kpi-late').classList.toggle('alert', lateShare > LATE_ALERT);
+    $('#clock').textContent = fmtClock(st.now);
+  }
+  function renderSpark() {
+    const cv = $('#spark'); const g = cv.getContext('2d'); const h = S().history;
+    g.clearRect(0, 0, cv.width, cv.height);
+    if (h.length < 2) return;
+    const max = Math.max(10, ...h.map((p) => p.open));
+    const x = (i) => 10 + (i / 59) * (cv.width - 20);
+    const y = (v) => cv.height - 18 - (v / max) * (cv.height - 36);
+    g.strokeStyle = '#2a3340'; g.lineWidth = 1; g.beginPath();
+    for (let k = 0; k <= 2; k++) { const yy = y((max / 2) * k); g.moveTo(10, yy); g.lineTo(cv.width - 10, yy); }
+    g.stroke();
+    g.strokeStyle = '#4cc2ff'; g.lineWidth = 2; g.beginPath();
+    h.forEach((p, i) => (i ? g.lineTo(x(i), y(p.open)) : g.moveTo(x(i), y(p.open))));
+    g.stroke();
+    g.fillStyle = '#8b98a8'; g.font = '11px ui-monospace, Menlo, monospace';
+    g.fillText(String(max), 12, y(max) - 4); g.fillText('0', 12, y(0) - 4);
+  }
+  function renderFeed() {
+    $('#feed').innerHTML = S().events.slice(0, 25).map((e) => '<li><time>' + fmtClock(e.at) + '</time><span class="' + e.kind + '">' + esc(e.text) + '</span></li>').join('');
+  }
+
+  // ---------- rendering: couriers ----------
+  const COLUMNS = {
+    name: (c) => c.name, zone: (c) => c.zone, status: (c) => c.status,
+    trips: (c) => c.trips, late: (c) => c.late, earned: (c) => earned(c),
+  };
+  function visibleCouriers() {
+    const t = S().table; const q = t.q.trim().toLowerCase();
+    const rows = S().couriers.filter((c) => (!q || c.name.toLowerCase().includes(q)) && (!t.zone || c.zone === t.zone) && (!t.status || c.status === t.status));
+    const get = COLUMNS[t.sort];
+    rows.sort((a, b) => { const x = get(a), y = get(b); return (x < y ? -1 : x > y ? 1 : 0) * t.dir || a.id.localeCompare(b.id); });
+    return rows;
+  }
+  function renderTable() {
+    const t = S().table; const rows = visibleCouriers();
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    if (t.page >= pages) t.page = pages - 1;
+    const slice = rows.slice(t.page * PAGE_SIZE, (t.page + 1) * PAGE_SIZE);
+    $('#couriers tbody').innerHTML = slice.map((c) => '<tr data-id="' + c.id + '"><td>' + esc(c.name) + '</td><td>' + esc(c.zone) + '</td><td><span class="pill ' + c.status + '">' + c.status + '</span></td><td>' + c.trips + '</td><td>' + c.late + '</td><td>' + fmtMoney(earned(c)) + '</td></tr>').join('');
+    $('#count').textContent = rows.length + ' of ' + S().couriers.length + ' couriers';
+    $('#page').textContent = 'Page ' + (t.page + 1) + ' of ' + pages;
+    $('#prev').disabled = t.page === 0; $('#next').disabled = t.page >= pages - 1;
+    for (const th of $$('#couriers th')) th.setAttribute('aria-sort', th.dataset.key === t.sort ? (t.dir > 0 ? 'ascending' : 'descending') : 'none');
+  }
+  function renderDrawer() {
+    const c = S().couriers.find((x) => x.id === S().selected); const d = $('#drawer');
+    d.classList.toggle('open', !!c); d.setAttribute('aria-hidden', String(!c));
+    if (!c) return;
+    $('#d-name').textContent = c.name;
+    $('#d-sub').textContent = c.zone + ' · ' + c.status;
+    $('#d-facts').innerHTML = [['Trips today', c.trips], ['Late', c.late], ['Distance', c.km.toFixed(1) + ' km'], ['Earned', fmtMoney(earned(c))]].map(([k, v]) => '<dt>' + k + '</dt><dd>' + v + '</dd>').join('');
+    $('#d-trips').innerHTML = c.log.length ? c.log.map((t) => '<li>' + fmtClock(t.at) + ' · ' + esc(t.zone) + ' · ' + t.km.toFixed(1) + ' km' + (t.late ? ' · late' : '') + '</li>').join('') : '<li>No trips yet.</li>';
+  }
+
+  // ---------- rendering: zones ----------
+  function zoneLoad(z) {
+    const waiting = S().orders.filter((o) => o.zone === z && !o.courier).length;
+    const idle = S().couriers.filter((c) => c.zone === z && c.status === 'idle').length;
+    return { waiting, idle, ratio: waiting / Math.max(1, idle) };
+  }
+  function loadColor(r) { return r > 3 ? '#f85149' : r > 1 ? '#d29922' : '#3fb950'; }
+  function renderMap() {
+    const cells = ZONES.map((z, i) => {
+      const col = i % 4, row = Math.floor(i / 4);
+      const x = 10 + col * 156, y = 10 + row * 158; const l = zoneLoad(z);
+      return '<g data-zone="' + z + '"><rect class="zone' + (S().zoneSel === z ? ' sel' : '') + '" x="' + x + '" y="' + y + '" width="150" height="150" rx="14" fill="' + loadColor(l.ratio) + '"></rect>'
+        + '<text x="' + (x + 75) + '" y="' + (y + 70) + '">' + z + '</text><text class="sub" x="' + (x + 75) + '" y="' + (y + 92) + '">' + l.waiting + ' / ' + l.idle + '</text></g>';
+    });
+    $('#map').innerHTML = cells.join('');
+  }
+
+  // ---------- rendering: rules ----------
+  function renderRules() {
+    const r = S().rules;
+    $('#r-batch').value = r.batch; $('#o-batch').textContent = r.batch + (r.batch === 1 ? ' order' : ' orders');
+    $('#r-radius').value = r.radius; $('#o-radius').textContent = r.radius + ' m';
+    $('#r-perkm').value = r.perKm; $('#o-perkm').textContent = fmtMoney(Number(r.perKm));
+    $('#r-rain').value = r.rain; $('#o-rain').textContent = r.rain ? 'On' : 'Off';
+  }
+
+  // ---------- one render for whatever is on screen ----------
+  function render() {
+    const st = S();
+    for (const sec of $$('section.view')) sec.classList.toggle('on', sec.id === 'view-' + st.view);
+    for (const b of $$('nav.tabs button')) b.setAttribute('aria-selected', String(b.dataset.view === st.view));
+    $('#pause').textContent = st.running ? 'Pause' : 'Resume';
+    $('#clock').textContent = fmtClock(st.now);
+    if (st.view === 'live') { renderKpis(); renderSpark(); renderFeed(); }
+    if (st.view === 'couriers') renderTable();
+    if (st.view === 'zones') renderMap();
+    if (st.view === 'rules') renderRules();
+    renderDrawer();
+  }
+  store.subscribe(render);
+
+  // ---------- routing and preferences ----------
+  const VIEWS = ['live', 'couriers', 'zones', 'rules'];
+  function go(view) { if (!VIEWS.includes(view)) return; try { history.replaceState(null, '', '#' + view); } catch (e) { /* sandboxed */ } store.set({ view }); }
+  function loadPrefs() {
+    try { const p = JSON.parse(localStorage.getItem('control-room') || '{}'); if (p.rules) S().rules = { ...DEFAULTS, ...p.rules }; if (p.speed) S().speed = p.speed; } catch (e) { /* storage is not available in a sandbox: start from defaults */ }
+  }
+  function savePrefs() { try { localStorage.setItem('control-room', JSON.stringify({ rules: S().rules, speed: S().speed })); } catch (e) { /* ignore */ } }
+
+  // ---------- events ----------
+  $('nav.tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-view]'); if (b) go(b.dataset.view); });
+  $('#pause').addEventListener('click', () => store.set({ running: !S().running }));
+  $('#speed').addEventListener('change', (e) => { store.set({ speed: Number(e.target.value) }); savePrefs(); });
+  $('#q').addEventListener('input', (e) => { S().table.q = e.target.value; S().table.page = 0; render(); });
+  $('#f-zone').addEventListener('change', (e) => { S().table.zone = e.target.value; S().table.page = 0; render(); });
+  $('#f-status').addEventListener('change', (e) => { S().table.status = e.target.value; S().table.page = 0; render(); });
+  $('#prev').addEventListener('click', () => { S().table.page--; render(); });
+  $('#next').addEventListener('click', () => { S().table.page++; render(); });
+  $('#couriers thead').addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-key]'); if (!th) return; const t = S().table;
+    if (t.sort === th.dataset.key) t.dir = -t.dir; else { t.sort = th.dataset.key; t.dir = 1; }
+    render();
+  });
+  $('#couriers tbody').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) store.set({ selected: tr.dataset.id }); });
+  $('#d-close').addEventListener('click', () => store.set({ selected: null }));
+  $('#map').addEventListener('click', (e) => {
+    const g = e.target.closest('g[data-zone]'); if (!g) return;
+    S().table.zone = g.dataset.zone; S().table.page = 0; $('#f-zone').value = g.dataset.zone;
+    store.set({ zoneSel: g.dataset.zone, view: 'couriers' });
+  });
+  $('#rules').addEventListener('input', () => {
+    S().rules = { batch: Number($('#r-batch').value), radius: Number($('#r-radius').value), perKm: Number($('#r-perkm').value), rain: Number($('#r-rain').value) };
+    savePrefs(); render();
+  });
+  $('#reset').addEventListener('click', () => { S().rules = { ...DEFAULTS }; savePrefs(); render(); });
+  addEventListener('keydown', (e) => {
+    if (e.target.matches('input, select, textarea')) return;
+    if (e.key >= '1' && e.key <= '4') go(VIEWS[Number(e.key) - 1]);
+    if (e.key === ' ') { e.preventDefault(); store.set({ running: !S().running }); }
+    if (e.key === 'Escape') store.set({ selected: null });
+  });
+  addEventListener('hashchange', () => go(location.hash.slice(1)));
+
+  // ---------- start ----------
+  S().couriers = seedCouriers();
+  $('#f-zone').insertAdjacentHTML('beforeend', ZONES.map((z) => '<option>' + z + '</option>').join(''));
+  loadPrefs();
+  $('#speed').value = String(S().speed);
+  for (let i = 0; i < 2700; i++) tick(1); // warm up: 45 simulated minutes before the page opens
+  if (VIEWS.includes(location.hash.slice(1))) S().view = location.hash.slice(1);
+  render();
+  let last = performance.now();
+  function frame(t) {
+    const real = Math.min(0.25, (t - last) / 1000); last = t;
+    if (S().running) { tick(real * S().speed * 15); render(); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

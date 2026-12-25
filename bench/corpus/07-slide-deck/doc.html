@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Q1 plan: fewer late deliveries</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; font-family: "Helvetica Neue", Arial, sans-serif; }
+  .slide { display: none; box-sizing: border-box; width: 100vw; height: 100vh; padding: 8vh 9vw; background: #fdfcf8; color: #1a1a1a; }
+  .slide.current { display: flex; flex-direction: column; justify-content: center; }
+  .slide.dark { background: #1a1a1a; color: #fdfcf8; }
+  .slide h1 { font-size: 7vh; line-height: 1.05; margin: 0 0 3vh; }
+  .slide h2 { font-size: 5vh; margin: 0 0 3vh; }
+  .slide p, .slide li { font-size: 3.2vh; line-height: 1.4; }
+  .big { font-size: 16vh; font-weight: 800; color: #d9480f; margin: 0; }
+  .notes { display: none; }
+  body.show-notes .notes { display: block; position: fixed; left: 0; right: 0; bottom: 0; background: #fffbe6; color: #333; font-size: 2.2vh; padding: 1.5vh 3vw; border-top: 2px solid #f2b705; }
+  #counter { position: fixed; right: 2vw; bottom: 2vh; color: #888; font-size: 2vh; }
+  #bar { position: fixed; left: 0; top: 0; height: 4px; background: #d9480f; transition: width .25s; }
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<section class="slide dark" id="s-title">
+  <h1>Fewer late deliveries in Q1</h1>
+  <p>Operations review, 22 January</p>
+  <aside class="notes"><p>Two minutes. Do not read the title.</p></aside>
+</section>
+<section class="slide" id="s-number">
+  <p class="big">7.4%</p>
+  <p>of deliveries arrived more than ten minutes late in December.</p>
+  <aside class="notes"><p>Pause here. Target was 5%.</p></aside>
+</section>
+<section class="slide" id="s-why">
+  <h2>Why it happens</h2>
+  <ul>
+    <li>Restaurants mark food ready before it is packed.</li>
+    <li>Batches of three on weekend evenings.</li>
+    <li>Couriers wait at the wrong entrance of large buildings.</li>
+    <li>Rain: demand rises and fewer couriers are online.</li>
+    <li>Address pins that are off by a block in new neighbourhoods.</li>
+    <li>Handover to the customer takes longer in buildings without a lift.</li>
+  </ul>
+  <aside class="notes"><p>First two explain about 60% of late minutes. Source: December trip logs.</p></aside>
+</section>
+<section class="slide" id="s-plan">
+  <h2>What we will do</h2>
+  <ul>
+    <li>Our revolutionary new readiness signal will transform restaurant accuracy.</li>
+    <li>Cap batches at two on Friday and Saturday evenings.</li>
+    <li>World-class entrance notes for the 200 busiest buildings.</li>
+  </ul>
+  <aside class="notes"><p>Readiness signal ships week 6. The cap can go live on Monday.</p></aside>
+</section>
+<section class="slide" id="s-ask">
+  <h2>What we need</h2>
+  <p>Two engineers for six weeks, and agreement from the restaurant team to change the "ready" button.</p>
+  <aside class="notes"><p>The restaurant team has not seen this yet.</p></aside>
+</section>
+<section class="slide dark" id="s-end">
+  <h1>5% by the end of March.</h1>
+</section>
+<div id="counter"></div>
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  let n = 0;
+  function go(i) {
+    n = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, k) => s.classList.toggle('current', k === n));
+    document.getElementById('counter').textContent = (n + 1) + ' / ' + slides.length;
+    document.getElementById('bar').style.width = ((n + 1) / slides.length * 100) + '%';
+  }
+  addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ') go(n + 1);
+    if (e.key === 'ArrowLeft') go(n - 1);
+    if (e.key === 'n') document.body.classList.toggle('show-notes');
+  });
+  addEventListener('click', () => go(n + 1));
+  go(0);
+</script>
+</body>
+</html>

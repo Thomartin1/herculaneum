@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Life, for the Friday demo</title>
+<style>
+  body { margin: 0; background: #0b0f14; color: #c9d1d9; font: 14px system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; }
+  canvas { image-rendering: pixelated; border: 1px solid #30363d; cursor: crosshair; }
+  .bar { display: flex; gap: .8rem; align-items: center; margin-top: .6rem; }
+  button, input { font: inherit; } button { background: #21262d; color: inherit; border: 1px solid #30363d; border-radius: 6px; padding: .25rem .7rem; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="c" width="480" height="320"></canvas>
+  <div class="bar">
+    <button id="run" type="button">Pause</button>
+    <button id="step" type="button">Step</button>
+    <input id="speed" type="range" min="1" max="30" value="12" aria-label="Generations per second">
+    <span>Generation <b id="gen">0</b></span>
+  </div>
+  <noscript><p>This page needs JavaScript.</p></noscript>
+</main>
+<script>
+  const W = 96, H = 64, CELL = 5;
+  const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+  let grid = new Uint8Array(W * H), next = new Uint8Array(W * H), gen = 0, running = true, acc = 0, last = 0;
+  const at = (x, y) => grid[((y + H) % H) * W + ((x + W) % W)];
+  function seed() {
+    for (let i = 0; i < grid.length; i++) grid[i] = Math.random() < 0.28 ? 1 : 0;
+    gen = 0;
+  }
+  function tick() {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) n += at(x + dx, y + dy);
+      const alive = grid[y * W + x];
+      next[y * W + x] = n === 3 || (alive && n === 2) ? 1 : 0;
+    }
+    [grid, next] = [next, grid];
+    gen++;
+  }
+  function draw() {
+    ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#3fb950';
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (grid[y * W + x]) ctx.fillRect(x * CELL, y * CELL, CELL - 1, CELL - 1);
+    document.getElementById('gen').textContent = gen;
+  }
+  function frame(t) {
+    const per = 1000 / Number(document.getElementById('speed').value);
+    acc += t - last; last = t;
+    if (running) while (acc >= per) { tick(); acc -= per; } else acc = 0;
+    draw();
+    requestAnimationFrame(frame);
+  }
+  document.getElementById('run').onclick = (e) => { running = !running; e.target.textContent = running ? 'Pause' : 'Run'; };
+  document.getElementById('step').onclick = () => { if (!running) tick(); };
+  canvas.onclick = (e) => { const r = canvas.getBoundingClientRect(); const x = Math.floor((e.clientX - r.left) / CELL), y = Math.floor((e.clientY - r.top) / CELL); grid[y * W + x] ^= 1; };
+  seed();
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

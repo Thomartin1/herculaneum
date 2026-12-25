@@ -1,0 +1,82 @@
+// npm run try / try.command: a scratch server for trying things by hand, and the server the browser checks run against.
+// Local sign-in on a free loopback port, a fresh data folder under the system temp folder that is removed on stop, the three
+// documents of examples/ and four people. It never touches .herculaneum and never uses port 4180.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startServer } from '../src/server.js';
+import { authConfig } from '../src/auth.js';
+import { serverSettings } from '../src/settings.js';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DEFAULT_PORT = 4180;
+// The same four people, with the same addresses, as bench/run.js.
+export const PEOPLE = ['owner', 'editor', 'commenter', 'viewer'].map((role) => ({ role, name: role[0].toUpperCase() + role.slice(1), email: `${role}@bench.test` }));
+
+/** A person signed in over HTTP. `get` and `post` return { status, body }. */
+export async function signIn(base, email, name) {
+  const r0 = await fetch(`${base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ email, name }) });
+  if (!r0.ok) throw new Error(`could not sign in ${email}: ${r0.status}`);
+  const cookie = r0.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const go = async (method, p, body) => {
+    const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', cookie, ...(method === 'POST' ? { origin: base } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
+    return { status: r.status, body: j };
+  };
+  return { email, cookie, get: (p) => go('GET', p), post: (p, b = {}) => go('POST', p, b) };
+}
+
+/** Starts the scratch server. Resolves { base, port, dir, people, docs, signIn(email), stop() }; `stop` closes it and removes the data. */
+export async function startScratch({ seed = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-try-'));
+  let app;
+  try {
+    // Port 0 asks the system for a free port; the default port is refused so a running real server is never mistaken for this one.
+    for (let tries = 0; ; tries++) {
+      app = await startServer({ port: 0, dbFile: path.join(dir, 'herculaneum.db'), dataDir: dir, config: authConfig({}), settings: serverSettings({}) });
+      if (app.port !== DEFAULT_PORT) break;
+      app.server.close();
+      if (tries > 5) throw new Error(`could not get a free port other than ${DEFAULT_PORT}`);
+    }
+    const base = `http://127.0.0.1:${app.port}`;
+    const docs = [];
+    if (seed) {
+      const people = {};
+      for (const p of PEOPLE) people[p.role] = await signIn(base, p.email, p.name);
+      for (const file of fs.readdirSync(path.join(ROOT, 'examples')).filter((f) => f.endsWith('.html')).sort()) {
+        const html = fs.readFileSync(path.join(ROOT, 'examples', file), 'utf8');
+        const title = html.match(/<title>([^<]*)<\/title>/i)?.[1].trim() || file;
+        const made = await people.owner.post('/api/docs', { title, html });
+        if (made.status !== 201) throw new Error(`could not add ${file}: ${JSON.stringify(made.body)}`);
+        for (const p of PEOPLE.filter((x) => x.role !== 'owner')) await people.owner.post(`/api/docs/${made.body.id}/members`, { user: p.email, role: p.role });
+        docs.push({ id: made.body.id, title, file });
+      }
+    }
+    let stopped = false;
+    const stop = async () => {
+      if (stopped) return; stopped = true;
+      await new Promise((r) => { app.server.close(r); app.server.closeAllConnections(); });
+      fs.rmSync(dir, { recursive: true, force: true });
+    };
+    return { base, port: app.port, dir, people: PEOPLE, docs, signIn: (email, name) => signIn(base, email, name), stop };
+  } catch (e) {
+    app?.server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { guard } = await import('./guard.js');
+  if (guard()) process.exit(1);
+  const s = await startScratch();
+  console.log(`\nScratch Herculaneum: ${s.base}/login`);
+  console.log('Sign in with any of these (no password; a name is only asked the first time):');
+  for (const p of s.people) console.log(`  ${p.role.padEnd(10)} ${p.email}`);
+  console.log(`\nThe owner shares ${s.docs.length} documents with the other three: ${s.docs.map((d) => d.file).join(', ')}.`);
+  console.log(`Data: ${s.dir} (removed when you stop with Ctrl+C or close the window). Your own data and port ${DEFAULT_PORT} are not used.`);
+  let ending = false;
+  const end = async () => { if (ending) return; ending = true; await s.stop(); console.log('Stopped; scratch data removed.'); process.exit(0); };
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, end);
+}

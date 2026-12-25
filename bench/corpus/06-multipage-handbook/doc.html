@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New joiner handbook</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, sans-serif; color: #222; display: grid; grid-template-columns: 14rem 1fr; min-height: 100vh; }
+  nav { background: #f1efe9; padding: 1.5rem 1rem; }
+  nav h2 { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: #777; margin: 0 0 .6rem; }
+  nav ul { list-style: none; margin: 0; padding: 0; }
+  nav a { display: block; padding: .35rem .6rem; border-radius: 6px; color: inherit; text-decoration: none; }
+  nav a.on { background: #222; color: #fff; }
+  main { padding: 2rem 2.5rem; max-width: 46rem; }
+  .page { display: none; } .page.on { display: block; }
+  .tip { background: #fff8e1; border-left: 4px solid #f2b705; padding: .6rem 1rem; }
+  footer { color: #888; font-size: .85rem; margin-top: 3rem; }
+</style>
+</head>
+<body>
+<nav>
+  <h2>Handbook</h2>
+  <ul id="menu">
+    <li><a href="#first-week">First week</a></li>
+    <li><a href="#time-off">Time off</a></li>
+    <li><a href="#tools">Tools</a></li>
+    <li><a href="#who">Who to ask</a></li>
+  </ul>
+</nav>
+<main>
+  <section class="page" id="first-week">
+    <h1>First week</h1>
+    <p>Your laptop is waiting at the front desk on Monday from 09:00. Bring an ID: the building will not let you in without one on the first day.</p>
+    <p>Days one and two are setup and introductions. From day three you sit with your team. Nobody expects you to ship anything in the first week.</p>
+    <div class="tip"><p>Book your <a href="#time-off">time off</a> for the next three months early: the summer rota fills up by March.</p></div>
+  </section>
+  <section class="page" id="time-off">
+    <h1>Time off</h1>
+    <p>You have 30 days of paid holiday a year, plus public holidays. Request days in the HR tool at least two weeks ahead for anything longer than three days.</p>
+    <p>Parental leave is 26 weeks at full pay for either parent. Tell your manager as early as you are comfortable doing so.</p>
+    <p>If you are sick, message your manager before 10:00. A doctor's note is needed from the fourth day.</p>
+  </section>
+  <section class="page" id="tools">
+    <h1>Tools</h1>
+    <p>Everything signs in with your company account. Ask in #it-help if something does not.</p>
+    <ul>
+      <li>Chat: for anything that needs an answer today.</li>
+      <li>Herculaneum: for documents that need review.</li>
+      <li>HR tool: time off, payslips, expenses.</li>
+    </ul>
+  </section>
+  <section class="page" id="who">
+    <h1>Who to ask</h1>
+    <p>Your buddy for the first month is named in your welcome email. For contracts and time off, write to people@example.test. For a broken laptop, #it-help.</p>
+  </section>
+  <footer id="foot"></footer>
+</main>
+<script>
+  const pages = [...document.querySelectorAll('.page')];
+  const links = [...document.querySelectorAll('nav a')];
+  function show() {
+    const id = location.hash.slice(1) || pages[0].id;
+    for (const p of pages) p.classList.toggle('on', p.id === id);
+    for (const a of links) a.classList.toggle('on', a.getAttribute('href') === '#' + id);
+  }
+  addEventListener('hashchange', show);
+  show();
+  document.getElementById('foot').textContent = 'Handbook version 7, ' + pages.length + ' pages.';
+</script>
+</body>
+</html>

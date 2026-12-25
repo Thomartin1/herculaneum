@@ -1,0 +1,40 @@
+{
+  "title": "Platform team board, sprint 3",
+  "kind": "kanban board: nested containers, cards moved between columns",
+  "stresses": ["moving a block between containers", "two people moving the same card to different places", "a count in a heading that depends on what the column holds", "comments riding along with a moved card", "a card deleted while someone is proposing a change to it", "state shown by a class"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "editor", "lena": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "article.card", "count": 8 }, { "at": "#doing article", "count": 2 }, { "at": "span.tag", "exists": false }], "verify": true } },
+
+    { "do": "comment", "as": "lena", "name": "bank", "at": "#c-pay", "quote": "blocked on bank sandbox", "body": "Sandbox access came through this morning.", "expect": { "status": 201 } },
+    { "do": "comment", "as": "marco", "name": "mv", "at": "#c-key", "body": "@claude my card is ready for review, move it",
+      "agent": { "reply": "Proposed: the card moves to In review, and the two column counts follow (In progress 2 -> 1, In review 1 -> 2).", "intent": "Move \"Add dedupe_key\" to In review and update the column counts",
+        "ops": [{ "op": "move", "block": "#c-key", "appendTo": "#review" }, { "op": "patch", "block": "#doing h2", "find": "(2)", "replace": "(1)" }, { "op": "patch", "block": "#review h2", "find": "(1)", "replace": "(2)" }] },
+      "note": "The headings carry a count. Moving a card without fixing both counts leaves the board lying.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "mv" }, "ops": 3 } } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "move", "block": "#c-pay", "appendTo": "#review" }, { "op": "attr", "block": "#c-pay", "set": { "class": "card" } }],
+      "regen": { "ops": [{ "op": "move", "block": "#c-key", "appendTo": "#review" }, { "op": "patch", "block": "#doing h2", "find": "(2)", "replace": "(0)" }, { "op": "patch", "block": "#review h2", "find": "(1)", "replace": "(3)" }] },
+      "note": "Before it is reviewed, Ines drags her own card (the blocked one) to In review by hand, unblocks it, and forgets the counts. Marco's proposal still applies, but its counts were computed for a board that no longer exists.",
+      "expect": { "ok": true, "blocks": [{ "at": "#review article", "count": 2 }, { "at": "#c-pay", "attr": { "class": "card" } }], "thread": { "ref": "bank", "state": "ok" }, "proposal": { "ref": { "thread": "mv" }, "status": "open" } },
+      "wish": { "feature": "new", "why": "A proposal whose numbers were derived from blocks that have since changed is wrong even though it still applies.", "expect": { "proposal": { "ref": { "thread": "mv" }, "version": 2 } } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "mv" }, "expect": { "status": 200, "blocks": [{ "at": "#review article", "count": 3 }, { "at": "#doing article", "count": 0 }], "order": [["#c-tbl", "#c-pay"], ["#c-pay", "#c-key"]] } },
+    { "do": "comment", "as": "robin", "name": "counts", "at": "div.board", "body": "@claude the numbers in the column headings are wrong, fix them all",
+      "agent": { "reply": "Proposed. Counted from the cards: To do 3, In progress 0, In review 3, Done 2.", "intent": "Make every column count match its cards", "kind": "typo", "ops": [{ "op": "replace", "block": "#doing h2", "html": "In progress (0)" }, { "op": "replace", "block": "#review h2", "html": "In review (3)" }] },
+      "note": "The comment is on the board, which is a container: the agent has to count cards in four columns.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "counts" }, "expect": { "status": 200, "blocks": [{ "at": "#todo h2", "text_has": "(3)" }, { "at": "#doing h2", "text_has": "(0)" }, { "at": "#review h2", "text_has": "(3)" }, { "at": "#done h2", "text_has": "(2)" }] } },
+
+    { "do": "propose", "as": "ines", "name": "toDone", "intent": "Table work is merged, move to Done", "ops": [{ "op": "move", "block": "#c-tbl", "after": "#done h2" }], "expect": { "status": 201 } },
+    { "do": "propose", "as": "marco", "name": "back", "intent": "Table work needs another pass, back to In progress", "ops": [{ "op": "move", "block": "#c-tbl", "appendTo": "#doing" }], "note": "Two people, one card, two destinations.", "expect": { "status": 201, "open_proposals": 2, "proposal": { "ref": "back", "overlaps": 1 } } },
+    { "do": "accept", "as": "robin", "proposal": "toDone", "regen": { "obsolete": "The card was moved to Done by another proposal." }, "note": "The owner accepts the first. The second would now drag the card out of Done: the engine notices that the card moved, asks for the proposal to be re-derived, and it closes as obsolete.",
+      "expect": { "status": 200, "order": [["#done h2", "#c-tbl"], ["#c-tbl", "#c-rfc"]], "open_proposals": 0, "proposal": { "ref": "back", "status": "obsolete", "reason_has": "moved to Done" } } },
+    { "do": "reject", "as": "marco", "proposal": "back", "note": "Nothing left to withdraw.", "expect": { "ok": false, "reason": "closed" } },
+
+    { "do": "comment", "as": "lena", "name": "guide", "at": "#c-doc h3", "body": "@claude rename to \"Consumer migration guide\" and give it to me and Hoa",
+      "agent": { "reply": "Proposed the new title. The card already has you as owner; I added Hoa. There is no Hoa among the people on this document, so check the name.", "intent": "Rename the guide card and add a second owner", "ops": [{ "op": "replace", "block": "#c-doc h3", "html": "Consumer migration guide" }, { "op": "patch", "block": "#c-doc p", "find": "Lena · 2 pts", "replace": "Lena, Hoa · 2 pts" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "edit", "as": "robin", "ops": [{ "op": "delete", "block": "#c-doc" }], "regen": { "obsolete": "The card was deleted." }, "note": "Robin deletes the card (descoped) before Lena's proposal is reviewed.", "expect": { "ok": true, "blocks": [{ "at": "article.card", "count": 7 }], "proposal": { "ref": { "thread": "guide" }, "status": "obsolete" }, "thread": { "ref": "guide", "state": "orphaned" } } },
+    { "do": "revert", "as": "robin", "rev": "last", "apply": true, "note": "He changes his mind and undoes the deletion. The card comes back with its identity, so the comment finds its place again.", "expect": { "ok": true, "blocks": [{ "at": "article.card", "count": 8 }, { "at": "#c-doc", "text_has": "Write the consumer guide" }], "thread": { "ref": "guide", "state": ["ok", "edited"] } } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0, "thread": { "ref": "bank", "state": "ok" } } }
+  ]
+}

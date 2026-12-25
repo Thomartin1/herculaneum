@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scroll graph</title>
+<meta name="claude:search" content="An interactive document shaped as a graph instead of a page. Drag linked notes about the Herculaneum scrolls, follow links to build a reading trail, filter by tag, review a suggested edit, and leave comments. Sample content. Resembles a knowledge graph or a networked notes app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a graph canvas as the document, a reading panel as the lens onto one node. */
+:root{
+  --bg:#f4f1ea; --surface:#fbfaf6; --ink:#1f2328; --mute:#667078; --line:#d9d4c7;
+  --accent:#8a2f1d; --ins:#1d6b45; --insbg:#dcefe3; --del:#9b2c2c; --delbg:#f6dcdc;
+  --c-event:#b5452a; --c-place:#2f6f8f; --c-people:#7a4fa0; --c-method:#2e7d5b; --c-text:#a37a12; --c-note:#555e66;
+  --display:'Fraunces',Georgia,serif; --body:'IBM Plex Sans',system-ui,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#17181b; --surface:#1f2125; --ink:#e8e6df; --mute:#9aa1a8; --line:#33363b;
+  --accent:#e8805f; --ins:#7fd2a4; --insbg:#1d3a2b; --del:#f2a0a0; --delbg:#40201f;
+  --c-event:#ee8a6c; --c-place:#6bb6d8; --c-people:#b995dc; --c-method:#6fcf9f; --c-text:#e2bd55; --c-note:#9aa1a8;
+  color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#17181b; --surface:#1f2125; --ink:#e8e6df; --mute:#9aa1a8; --line:#33363b;
+  --accent:#e8805f; --ins:#7fd2a4; --insbg:#1d3a2b; --del:#f2a0a0; --delbg:#40201f;
+  --c-event:#ee8a6c; --c-place:#6bb6d8; --c-people:#b995dc; --c-method:#6fcf9f; --c-text:#e2bd55; --c-note:#9aa1a8;
+  color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--body)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:baseline;justify-content:space-between;padding:16px 20px 8px}
+h1{font:600 26px/1.15 var(--display);margin:0;text-wrap:balance}
+.sub{color:var(--mute);font-size:13px}
+.badge{font-size:11px;letter-spacing:.04em;text-transform:uppercase;border:1px solid var(--line);border-radius:99px;padding:2px 8px;color:var(--mute)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 20px 12px}
+.bar input[type=search],.bar input[type=text]{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);min-width:0}
+.chip{font:inherit;font-size:13px;display:inline-flex;gap:6px;align-items:center;padding:4px 10px;border:1px solid var(--line);border-radius:99px;background:var(--surface);color:var(--ink);cursor:pointer}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--c)}
+.chip[aria-pressed=false]{opacity:.45}
+button:focus-visible,input:focus-visible,.chip:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn{font:inherit;font-size:13px;padding:5px 12px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.btn:hover{border-color:var(--accent)}
+</style>
+<header>
+  <div>
+    <h1>The scrolls of Herculaneum</h1>
+    <div class="sub">A document as a graph. Drag, follow links, build a trail.</div>
+  </div>
+  <span class="badge">Sample content</span>
+</header>
+<div class="bar" role="toolbar" aria-label="Graph controls">
+  <input type="search" id="q" placeholder="Search notes" aria-label="Search notes" size="14">
+  <span id="chips" style="display:flex;flex-wrap:wrap;gap:6px"></span>
+  <button class="btn" id="unpin" title="Release all pinned notes">Release pins</button>
+  <form id="addf" style="display:flex;gap:6px;margin-left:auto" autocomplete="off">
+    <input type="text" id="newt" placeholder="New note linked to selection" aria-label="New note title" size="26">
+    <button class="btn primary" type="submit">Add note</button>
+  </form>
+</div>
+
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:12px;padding:0 20px 20px}
+#stage{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:10px;height:min(640px,calc(100vh - 170px));min-height:420px;overflow:hidden}
+svg{width:100%;height:100%;display:block;touch-action:none}
+.edge{stroke:var(--line);stroke-width:1.5}
+.edge.hot{stroke:var(--accent);stroke-width:2.2}
+.elabel{font-size:11px;fill:var(--accent);text-anchor:middle;paint-order:stroke;stroke:var(--surface);stroke-width:4px;pointer-events:none}
+.node{cursor:pointer;transition:opacity .15s}
+.node circle.dot{fill:var(--c);stroke:var(--surface);stroke-width:2}
+.node text{font-size:12px;fill:var(--ink);text-anchor:middle;paint-order:stroke;stroke:var(--surface);stroke-width:4px;pointer-events:none}
+.node.dim{opacity:.16}
+.node.sel circle.dot{stroke:var(--ink);stroke-width:3}
+.node .seen{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:3 3}
+.node .pin{fill:var(--ink);opacity:0}
+.node.pinned .pin{opacity:1}
+.edge.dim{opacity:.12}
+.hint{position:absolute;left:12px;bottom:10px;font-size:12px;color:var(--mute);background:var(--surface);padding:2px 6px;border-radius:4px}
+aside{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px;max-height:min(640px,calc(100vh - 170px));min-height:420px;overflow:auto}
+aside h2{font:600 22px/1.2 var(--display);margin:0;text-wrap:balance}
+.tag{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--c)}
+aside p{margin:0 0 8px;max-width:65ch}
+.lnk{font:inherit;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.sug{border:1px dashed var(--accent);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.sug b{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--accent)}
+del{background:var(--delbg);color:var(--del);text-decoration:line-through}
+ins{background:var(--insbg);color:var(--ins);text-decoration:none}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.cm{border-left:3px solid var(--line);padding:2px 0 2px 10px;font-size:14px}
+.cm small{color:var(--mute)}
+.trail{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12px;color:var(--mute);border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+.trail button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:99px;padding:1px 8px;cursor:pointer}
+.empty{color:var(--mute)}
+.cform{display:flex;gap:6px}
+.cform input{flex:1;font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);min-width:0}
+@media (max-width:820px){main{grid-template-columns:1fr}#stage{height:56vh}aside{max-height:none}.bar form{margin-left:0!important;width:100%}}
+</style>
+<main>
+  <div id="stage">
+    <svg id="svg" role="img" aria-label="Graph of linked notes about the Herculaneum scrolls"><g id="gE"></g><g id="gL"></g><g id="gN"></g></svg>
+    <div class="hint">Drag to move. Double-click to pin. Click to read.</div>
+  </div>
+  <aside id="panel" aria-live="polite"></aside>
+</main>
+
+<script>
+const TAGS={event:'Event',place:'Place',people:'People',method:'Method',text:'Text',note:'Note'};
+const N=[
+{id:'eruption',t:'Eruption of AD 79',g:'event',b:['Vesuvius buried Herculaneum under a surge of hot ash and volcanic material that later hardened into tuff, many metres deep.','The same event sealed the [[villa|Villa of the Papyri]] and preserved its [[scrolls|carbonized scrolls]].']},
+{id:'villa',t:'Villa of the Papyri',g:'place',b:['A large seaside villa at Herculaneum, named for the library found inside it.','Its collection leans heavily toward Greek texts, many by [[philodemus]]. Who owned it is still debated; [[piso]] is the common guess.']},
+{id:'scrolls',t:'Carbonized scrolls',g:'text',b:['Papyrus rolls charred by heat into brittle, blackened cylinders. Unrolling them by hand destroys most of them.','Reading one without opening it needs [[ct|X-ray tomography]] and a way to see the ink.']},
+{id:'weber',t:'Bourbon excavations',g:'event',b:['Tunnel digging in the 1750s found the villa and hundreds of scrolls. Karl Weber directed early work.','Early unrolling machines of the era damaged many [[scrolls]].']},
+{id:'philodemus',t:'Philodemus',g:'people',b:['An Epicurean philosopher and poet of the first century BC, whose writings fill much of the recovered library.','His ideas link to [[epicurus|Epicureanism]] and, indirectly, to the library at the [[villa]].']},
+{id:'epicurus',t:'Epicureanism',g:'text',b:['A philosophical school that taught ease of mind through modest pleasures and the absence of fear.','Texts of this school make up a large share of what has been read so far.']},
+{id:'piso',t:'The Piso hypothesis',g:'people',b:['A leading theory ties the villa to a Roman statesman of the Piso family, a patron of [[philodemus]].','It is an inference from the contents of the library, not an inscription.']},
+{id:'ct',t:'X-ray tomography',g:'method',b:['Scans build a 3D volume of a rolled scroll without touching it. Particle-accelerator sources give far finer detail than hospital scanners.','The volume must then be traced layer by layer in a step called [[segment|segmentation]].']},
+{id:'segment',t:'Segmentation',g:'method',b:['Tracing the winding surface of the papyrus through the scan so each layer can be flattened into a readable sheet.','Slow work, and a good target for [[ml|machine learning]].']},
+{id:'ml',t:'Ink detection with ML',g:'method',b:['Carbon ink and carbonized papyrus look almost the same in an X-ray. Models learn faint texture differences to show letters.','Output feeds the work of [[challenge|the Vesuvius Challenge]].']},
+{id:'challenge',t:'Vesuvius Challenge',g:'event',b:['An open competition launched in March 2023 with prizes for reading text inside unopened scrolls.','Early wins came from [[ml|ink detection]] and [[segment|better segmentation]]. In October 2023 a first word, πορφύρας ("purple"), was read inside a rolled scroll.','In February 2024 the grand prize went to a team that recovered about fifteen columns of text, probably by [[philodemus]] and about pleasure. In May 2025 the title of a still-rolled scroll was read for the first time: Philodemus, On Vices.']},
+{id:'naples',t:'Naples library',g:'place',b:['The national library in Naples holds most of the surviving scrolls and their catalogue.','Researchers visit to scan pieces for [[ct|tomography]].']}
+];
+const E=[['eruption','villa','buried'],['eruption','scrolls','charred'],['villa','scrolls','contained'],['villa','weber','found by'],['weber','scrolls','damaged'],['philodemus','villa','texts in'],['philodemus','epicurus','taught'],['piso','villa','owner?'],['piso','philodemus','patron of'],['scrolls','ct','scanned by'],['ct','segment','needs'],['segment','ml','aided by'],['ml','challenge','prize target'],['challenge','scrolls','reads'],['naples','scrolls','holds'],['naples','ct','hosts scans']];
+const SUG={ml:{i:1,n:'Carbon ink and carbonized papyrus look nearly identical in an X-ray. Models pick up subtle surface texture and crackle patterns to reveal letters.'},ct:{i:0,n:'Scans build a 3D volume of a rolled scroll without touching it. Synchrotron sources give much finer detail than hospital scanners.'}};
+const byId={};N.forEach(n=>{n.c=[];n.x=0;n.y=0;n.vx=0;n.vy=0;n.pin=false;byId[n.id]=n});
+const links=E.map(([a,b,l])=>({a:byId[a],b:byId[b],l}));
+const state={sel:null,hover:null,q:'',off:new Set(),trail:[]};
+const $=s=>document.querySelector(s),NS='http://www.w3.org/2000/svg';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const svg=$('#svg'),gE=$('#gE'),gL=$('#gL'),gN=$('#gN');
+let W=800,H=600,alpha=1;
+function mk(tag,at,p){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);p&&p.appendChild(e);return e}
+function deg(){N.forEach(n=>n.c=[]);links.forEach(l=>{l.a.c.push(l.b);l.b.c.push(l.a)})}
+function r(n){return 7+Math.min(n.c.length,6)*1.6}
+function build(){
+  deg();gE.innerHTML='';gL.innerHTML='';gN.innerHTML='';
+  links.forEach(l=>{l.el=mk('line',{class:'edge'},gE);l.lb=mk('text',{class:'elabel'},gL);l.lb.textContent=l.l;l.lb.style.display='none'});
+  N.forEach(n=>{
+    const g=mk('g',{class:'node',tabindex:0,role:'button','aria-label':n.t},gN);n.el=g;
+    g.style.setProperty('--c','var(--c-'+n.g+')');
+    n.seen=mk('circle',{class:'seen'},g);n.dot=mk('circle',{class:'dot'},g);n.pinEl=mk('circle',{class:'pin',r:2.5},g);
+    n.tx=mk('text',{},g);n.tx.textContent=n.t;
+    wire(n);
+  });
+  paint();
+}
+function wire(n){
+  const g=n.el;let down=null;
+  g.addEventListener('pointerdown',e=>{g.setPointerCapture(e.pointerId);down={x:e.clientX,y:e.clientY,moved:false};n.drag=true;alpha=Math.max(alpha,.3);e.preventDefault()});
+  g.addEventListener('pointermove',e=>{if(!down)return;if(Math.hypot(e.clientX-down.x,e.clientY-down.y)>4)down.moved=true;if(down.moved){const p=pt(e);n.x=p.x;n.y=p.y;n.vx=n.vy=0;alpha=Math.max(alpha,.3)}});
+  g.addEventListener('pointerup',e=>{n.drag=false;if(down&&!down.moved)select(n.id);down=null});
+  g.addEventListener('dblclick',()=>{n.pin=!n.pin;paint()});
+  g.addEventListener('mouseenter',()=>{state.hover=n.id;paint()});
+  g.addEventListener('mouseleave',()=>{state.hover=null;paint()});
+  g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(n.id)}if(e.key==='p'){n.pin=!n.pin;paint()}});
+}
+function pt(e){const b=svg.getBoundingClientRect();return{x:e.clientX-b.left,y:e.clientY-b.top}}
+function focusSet(){const id=state.hover||state.sel;if(!id)return null;const s=new Set([id]);byId[id].c.forEach(m=>s.add(m.id));return s}
+function matches(n){const q=state.q.trim().toLowerCase();if(!q)return true;return (n.t+' '+n.b.join(' ')).toLowerCase().includes(q)}
+function paint(){
+  const f=focusSet(),fid=state.hover||state.sel;
+  N.forEach(n=>{
+    const hidden=state.off.has(n.g)||!matches(n);
+    n.el.classList.toggle('dim',hidden||(f&&!f.has(n.id)));
+    n.el.classList.toggle('sel',n.id===state.sel);
+    n.el.classList.toggle('pinned',n.pin);
+    n.seen.style.display=state.trail.includes(n.id)?'':'none';
+    n.dot.setAttribute('r',r(n));n.seen.setAttribute('r',r(n)+5);n.pinEl.setAttribute('cy',0);
+  });
+  links.forEach(l=>{
+    const touch=fid&&(l.a.id===fid||l.b.id===fid);
+    l.el.classList.toggle('hot',!!touch);
+    l.el.classList.toggle('dim',(f&&!touch)||state.off.has(l.a.g)||state.off.has(l.b.g));
+    l.lb.style.display=touch?'':'none';
+  });
+  place();
+}
+function place(){
+  N.forEach(n=>{n.el.setAttribute('transform','translate('+n.x+','+n.y+')');n.tx.setAttribute('y',r(n)+15)});
+  links.forEach(l=>{l.el.setAttribute('x1',l.a.x);l.el.setAttribute('y1',l.a.y);l.el.setAttribute('x2',l.b.x);l.el.setAttribute('y2',l.b.y);
+    l.lb.setAttribute('x',(l.a.x+l.b.x)/2);l.lb.setAttribute('y',(l.a.y+l.b.y)/2-4)});
+}
+function step(){
+  if(alpha>0.003){
+    for(let i=0;i<N.length;i++){const a=N[i];
+      for(let j=i+1;j<N.length;j++){const b=N[j];let dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy+.01,d=Math.sqrt(d2);
+        const f=2600/d2*alpha;dx/=d;dy/=d;a.vx-=dx*f;a.vy-=dy*f;b.vx+=dx*f;b.vy+=dy*f}}
+    links.forEach(l=>{let dx=l.b.x-l.a.x,dy=l.b.y-l.a.y,d=Math.hypot(dx,dy)||1,f=(d-110)*.02*alpha;dx/=d;dy/=d;
+      l.a.vx+=dx*f;l.a.vy+=dy*f;l.b.vx-=dx*f;l.b.vy-=dy*f});
+    N.forEach(n=>{n.vx+=(W/2-n.x)*.012*alpha;n.vy+=(H/2-n.y)*.012*alpha;
+      if(!n.pin&&!n.drag){n.x+=n.vx;n.y+=n.vy}n.vx*=.6;n.vy*=.6;
+      n.x=Math.max(30,Math.min(W-30,n.x));n.y=Math.max(30,Math.min(H-34,n.y))});
+    alpha*=.985;place();
+  }
+  requestAnimationFrame(step);
+}
+function size(){const b=svg.getBoundingClientRect();W=b.width||800;H=b.height||600;alpha=Math.max(alpha,.5)}
+function select(id,fromTrail){
+  state.sel=id;
+  if(!fromTrail){const t=state.trail;if(t[t.length-1]!==id){const i=t.indexOf(id);if(i>=0)t.splice(i+1);else t.push(id)}}
+  panel();paint();
+}
+function body(n){return n.b.map((p,i)=>'<p>'+esc(p).replace(/\[\[(\w+)(?:\|([^\]]+))?\]\]/g,(m,id,l)=>byId[id]?'<button class="lnk" data-go="'+id+'">'+(l||esc(byId[id].t))+'</button>':(l||id))+'</p>').join('')}
+function diff(o,nw){const a=o.split(' '),b=nw.split(' ');let i=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;let j=0;while(j<a.length-i&&j<b.length-i&&a[a.length-1-j]===b[b.length-1-j])j++;
+  const pre=a.slice(0,i).join(' '),suf=a.slice(a.length-j).join(' '),d=a.slice(i,a.length-j).join(' '),n=b.slice(i,b.length-j).join(' ');
+  return esc(pre)+' '+(d?'<del>'+esc(d)+'</del> ':'')+(n?'<ins>'+esc(n)+'</ins> ':'')+esc(suf)}
+function panel(){
+  const P=$('#panel'),n=state.sel&&byId[state.sel];
+  if(!n){P.innerHTML='<h2>Pick a note</h2><p class="empty">Each dot is a short note. Lines show how notes relate. Click one to read it, then follow its links. Your path appears at the bottom.</p><p class="empty">Try <b>Machine learning</b>: it has a suggested edit waiting for review.</p>';return}
+  let h='<div><div class="tag" style="--c:var(--c-'+n.g+')">'+TAGS[n.g]+' · '+n.c.length+' links</div><h2>'+esc(n.t)+'</h2></div>'+body(n);
+  const s=SUG[n.id];
+  if(s)h+='<div class="sug"><b>Suggested by Claude</b><div>'+diff(n.b[s.i],s.n)+'</div><div class="row"><button class="btn primary" data-acc="1">Accept</button><button class="btn" data-rej="1">Dismiss</button></div></div>';
+  h+='<div><div class="tag" style="--c:var(--mute)">Connected</div><div class="row" style="margin-top:4px">'+n.c.map(m=>'<button class="chip" style="--c:var(--c-'+m.g+')" data-go="'+m.id+'"><i></i>'+esc(m.t)+'</button>').join('')+'</div></div>';
+  h+='<div><div class="tag" style="--c:var(--mute)">Comments</div>'+((n.cm||[]).map(c=>'<div class="cm">'+esc(c.x)+'<br><small>'+esc(c.w)+'</small></div>').join('')||'<div class="empty">None yet.</div>')+'<form class="cform" id="cf" autocomplete="off" style="margin-top:6px"><input id="ci" aria-label="Comment" placeholder="Add a comment"><button class="btn" type="submit">Post</button></form></div>';
+  h+='<div class="trail"><span>Trail:</span>'+state.trail.map((id,i)=>(i?'<span>›</span>':'')+'<button data-go="'+id+'">'+esc(byId[id].t)+'</button>').join('')+'</div>';
+  P.innerHTML=h;
+}
+$('#panel').addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;const n=byId[state.sel];
+  if(t.dataset.go){const id=t.dataset.go;if(state.trail.includes(id)&&t.closest('.trail'))select(id,true);else select(id)}
+  if(t.dataset.acc){const s=SUG[n.id];n.b[s.i]=s.n;delete SUG[n.id];panel()}
+  if(t.dataset.rej){delete SUG[n.id];panel()}
+});
+$('#panel').addEventListener('submit',e=>{e.preventDefault();if(e.target.id!=='cf')return;const v=$('#ci').value.trim();if(!v)return;const n=byId[state.sel];(n.cm=n.cm||[]).push({x:v,w:'You, just now'});panel();$('#ci').focus()});
+$('#q').addEventListener('input',e=>{state.q=e.target.value;paint()});
+$('#unpin').addEventListener('click',()=>{N.forEach(n=>n.pin=false);alpha=.6;paint()});
+$('#addf').addEventListener('submit',e=>{e.preventDefault();const v=$('#newt').value.trim();if(!v)return;
+  const id='n'+Date.now(),p=state.sel&&byId[state.sel];
+  const n={id,t:v,g:'note',b:['Empty note. Write something here.'],c:[],x:p?p.x+20:W/2,y:p?p.y+20:H/2,vx:0,vy:0,pin:false};
+  N.push(n);byId[id]=n;if(p)links.push({a:p,b:n,l:'relates to'});
+  $('#newt').value='';alpha=.8;build();select(id)});
+const ch=$('#chips');
+Object.keys(TAGS).forEach(k=>{const b=document.createElement('button');b.className='chip';b.style.setProperty('--c','var(--c-'+k+')');b.setAttribute('aria-pressed','true');b.innerHTML='<i></i>'+TAGS[k];
+  b.onclick=()=>{const on=b.getAttribute('aria-pressed')==='true';b.setAttribute('aria-pressed',String(!on));on?state.off.add(k):state.off.delete(k);paint()};ch.appendChild(b)});
+window.addEventListener('resize',size);
+size();
+N.forEach((n,i)=>{const a=i/N.length*Math.PI*2;n.x=W/2+Math.cos(a)*Math.min(W,H)*.3;n.y=H/2+Math.sin(a)*Math.min(W,H)*.3});
+build();panel();select('eruption');requestAnimationFrame(step);
+</script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+{
+  "title": "Dispatch control room (simulation)",
+  "kind": "single-page app: four views, a shared state store, a 300-line script, tables and a map drawn at run time (28 KB)",
+  "stresses": ["a long script: finding the one line behind a complaint about what is on screen", "a feature that needs markup, a lookup table and a row template to change together", "a patch whose text occurs several times in the script", "a rename across a button, a heading, help text and an internal id", "a default written in an attribute and in code", "a refactored file pushed from outside"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "section.view", "count": 4 }, { "at": "nav.tabs button", "count": 4 }, { "at": "#couriers th", "count": 6 }, { "at": "#couriers tbody tr", "exists": false }, { "at": "script", "count": 1 }], "scripts_ok": true, "verify": true }, "note": "Rows, KPI values, the map and the event feed do not exist in the file: the script draws them." },
+
+    { "do": "comment", "as": "marco", "name": "unit", "at": "#kpi-wait", "body": "@claude this says \"4.2 s\". Nobody is picked up in four seconds. Minutes?",
+      "agent": { "reply": "Yes: the number is already in minutes (seconds divided by 60), only the unit printed after it is wrong. Proposed: \"s\" becomes \"min\".", "intent": "Median pickup wait: print the unit as minutes", "kind": "typo", "ops": [{ "op": "patch", "block": "script", "find": "return (sec / 60).toFixed(1) + ' <small>s</small>';", "replace": "return (sec / 60).toFixed(1) + ' <small>min</small>';" }] },
+      "note": "The tile Marco comments on holds a dash in the file. The bug is in a formatting function 90 lines into the script.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "unit" }, "ops": 1 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "unit" }, "expect": { "status": 200, "html_has": "' <small>min</small>';", "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "km", "at": "#couriers", "body": "@claude add a Distance column (km today) between Late and Earned. Sortable like the others.",
+      "agent": { "reply": "Proposed three edits that only work together: the column heading, the value the table sorts by, and the cell in each row.", "intent": "Add a sortable Distance column to the couriers table",
+        "ops": [
+          { "op": "insert", "after": "#couriers th~Late", "html": "<th data-key=\"km\">Distance</th>" },
+          { "op": "patch", "block": "script", "find": "trips: (c) => c.trips, late: (c) => c.late, earned: (c) => earned(c),", "replace": "trips: (c) => c.trips, late: (c) => c.late, km: (c) => c.km, earned: (c) => earned(c)," },
+          { "op": "patch", "block": "script", "find": "'</td><td>' + c.late + '</td><td>' + fmtMoney(earned(c)) + '</td></tr>'", "replace": "'</td><td>' + c.late + '</td><td>' + c.km.toFixed(1) + ' km</td><td>' + fmtMoney(earned(c)) + '</td></tr>'" }
+        ] },
+      "note": "One feature, three places: a heading in the markup, a lookup table and a row template in the script. Accepting only the heading gives a column with shifted values.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "km" }, "ops": 3 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "km" }, "expect": { "status": 200, "blocks": [{ "at": "#couriers th", "count": 7 }], "order": [["#couriers th~Late", "#couriers th~Distance"], ["#couriers th~Distance", "#couriers th~Earned"]], "html_has": ["km: (c) => c.km,", "c.km.toFixed(1) + ' km</td><td>'"], "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "page", "at": "#couriers", "body": "@claude when I pick a status in the filter it should NOT jump back to page 1. Keep that only for the search box and the zone filter.",
+      "agent": { "reply": "Proposed.", "intent": "Do not reset the page when the status filter changes", "ops": [{ "op": "patch", "block": "script", "find": "S().table.page = 0; render(); });", "replace": "render(); });" }] },
+      "note": "The scripted answer is careless: the text it wants to replace occurs three times in the script (search, zone and status handlers). The engine does refuse an ambiguous patch, but only when someone accepts it: the proposal is opened and announced first.",
+      "expect": { "agent": { "replied": true }, "revs": 0 },
+      "wish": { "feature": "new", "why": "An edit that can never apply (here: a patch whose text occurs three times) should be refused when it is proposed, so the agent can correct itself at once.", "expect": { "open_proposals": 0 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "page" }, "note": "Refused as ambiguous, reported to the reviewer as \"stale\".", "expect": { "status": 409, "revs": 0 } },
+    { "do": "reply", "as": "ines", "thread": "page", "body": "can't accept, it says ambiguous (3 matches)",
+      "agent": { "reply": "The text I gave occurs in three handlers. Corrected to the status handler's own line.", "intent": "Do not reset the page when the status filter changes", "ops": [{ "op": "patch", "block": "script", "find": "S().table.status = e.target.value; S().table.page = 0; render(); });", "replace": "S().table.status = e.target.value; render(); });" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "page" }, "version": 2, "fresh": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "page" }, "expect": { "status": 200, "html_has": ["S().table.q = e.target.value; S().table.page = 0; render(); });", "S().table.zone = e.target.value; S().table.page = 0; render(); });", "S().table.status = e.target.value; render(); });"], "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "tab", "at": "nav.tabs button~Rules", "body": "@claude call this tab Settings",
+      "agent": { "reply": "Proposed in four places: the tab, the page heading, and the two help texts that refer to it by name. I kept the internal name (#rules in the address, \"rules\" in the script): renaming it would break saved links and is not visible.", "intent": "Rename the Rules view to Settings wherever a reader sees the name",
+        "ops": [
+          { "op": "replace", "block": "nav.tabs button~Rules", "html": "Settings" },
+          { "op": "replace", "block": "#h-rules", "html": "Settings" },
+          { "op": "patch", "block": "#view-live details p~Everything on this page is simulated", "find": "when the Rules allow it", "replace": "when the Settings allow it" },
+          { "op": "patch", "block": "#view-couriers details p", "find": "the rates on the Rules page", "replace": "the rates on the Settings page" }
+        ] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "tab" }, "ops": 4 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "tab" }, "expect": { "status": 200, "text_lacks": "Rules", "blocks": [{ "at": "nav.tabs button~Settings", "attr": { "data-view": "rules" } }, { "at": "#view-rules", "count": 1 }], "html_has": "const VIEWS = ['live', 'couriers', 'zones', 'rules'];", "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "radius", "at": "#r-radius", "body": "@claude default radius should be 500 m",
+      "agent": { "reply": "Proposed in both places it is written: the slider's starting value, and the defaults the Reset button goes back to.", "intent": "Default batching radius 400 m -> 500 m", "ops": [{ "op": "attr", "block": "#r-radius", "set": { "value": "500" } }, { "op": "patch", "block": "script", "find": "const DEFAULTS = { batch: 2, radius: 400,", "replace": "const DEFAULTS = { batch: 2, radius: 500," }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "radius" }, "ops": 2 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "radius" }, "expect": { "status": 200, "blocks": [{ "at": "#r-radius", "attr": { "value": "500", "max": "1000" } }], "html_has": "radius: 500, perKm: 0.95", "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "alert", "at": "#kpi-late", "body": "@claude the tile should turn red at 5%, not 8%",
+      "agent": { "reply": "Proposed: the threshold, and the sentence in the help text that states it.", "intent": "Late-deliveries alert at 5%", "ops": [{ "op": "patch", "block": "script", "find": "const LATE_ALERT = 0.08;", "replace": "const LATE_ALERT = 0.05;" }, { "op": "patch", "block": "p~A delivery counts as late", "find": "turns red above 8%", "replace": "turns red above 5%" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "patch", "block": "script", "find": "const LATE_ALERT = 0.08;", "replace": "const LATE_ALERT = 0.1;" }],
+      "regen": { "items": { "0": [{ "op": "patch", "block": "script", "find": "const LATE_ALERT = 0.1;", "replace": "const LATE_ALERT = 0.05;" }] } },
+      "note": "Ines changes the same constant by hand, to 10%. Marco's patch no longer finds its text: the proposal is out of date and is re-derived against the new line. The two people still disagree, which the reviewer now sees.",
+      "expect": { "ok": true, "proposal": { "ref": { "thread": "alert" }, "version": 2, "fresh": true, "ops": 2 } } },
+    { "do": "reject", "as": "ines", "proposal": { "thread": "alert" }, "reason": "10% agreed with ops on Tuesday.", "expect": { "status": 200, "html_has": "const LATE_ALERT = 0.1;", "text_has": "turns red above 8%" } },
+
+    { "do": "comment", "as": "marco", "name": "why", "at": "#r-batch", "body": "@claude why does Late deliveries climb when I drag Largest batch to 3?",
+      "agent": { "reply": "Because the simulation makes batches slower in two places. Each extra order adds 90 seconds before the courier leaves the restaurant, and 4 minutes to the delivery leg for every order after the first. With three orders on board, the first customer's food is 8 minutes later than it would have been alone, and the promise made to them does not move. No change proposed: this is the model doing what it was written to do." },
+      "note": "A question about behaviour that can only be answered by reading two functions in the script.",
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+    { "do": "comment", "as": "ines", "name": "label", "at": "div.rule~Largest batch", "body": "@claude \"Largest batch\" is jargon. Say \"Orders per courier\".",
+      "agent": { "reply": "I cannot propose this as an edit. The words sit in the same box as the slider and its value, and text that shares a block with other blocks cannot be changed in place. The paragraph under it (\"How many orders one courier may carry\") can be edited; the title needs the file to be pushed again." },
+      "note": "The label is text beside blocks (the slider, the value, the description): not editable in place.",
+      "expect": { "agent": { "replied": true, "proposed": false } },
+      "wish": { "feature": "new", "why": "Text directly inside a block that also contains blocks should be editable in place.", "expect": { "agent": { "proposed": true } } } },
+
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["function fmtWait(sec)", "function formatWait(sec)"], ["innerHTML = fmtWait(median", "innerHTML = formatWait(median"], ["<strong>Largest batch</strong>", "<strong>Orders per courier</strong>"], ["// ---------- formatting ----------", "// ---------- formatting (all numbers shown on screen go through these) ----------"]],
+      "note": "Robin makes the label change in the file, renames a function while he is there, and pushes. Everything said so far must still be attached to the right thing.",
+      "expect": { "status": 200, "html_has": ["function formatWait(sec)", "' <small>min</small>';", "km: (c) => c.km,", "radius: 500,"], "text_has": ["Orders per courier", "Settings"], "scripts_ok": true, "blocks": [{ "at": "#couriers th", "count": 7 }], "thread": [{ "ref": "km", "state": "ok" }, { "ref": "tab", "state": "edited" }, { "ref": "radius", "state": "ok" }, { "ref": "label", "state": ["ok", "edited"] }] } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

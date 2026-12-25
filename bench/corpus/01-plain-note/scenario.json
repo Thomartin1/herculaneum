@@ -1,0 +1,48 @@
+{
+  "title": "Notes from the dispatch sync, 14 January",
+  "kind": "plain text, no markup beyond paragraphs",
+  "stresses": ["a fragment with no <html> or <head>", "typo fixes approved by the person who asked", "a question that needs an answer, not an edit", "comment anchors when the quoted words change"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter", "lena": "viewer", "olaf": null },
+  "steps": [
+    { "do": "check", "note": "The file is a bare fragment: seven blocks, nothing lost.", "expect": { "blocks": [{ "at": "p", "count": 6 }, { "at": "h1", "count": 1 }], "text_has": "from 6.2 minutes to 4.8 minutes", "verify": true } },
+    { "do": "view", "as": "lena", "note": "A viewer can open it.", "expect": { "status": 200 } },
+    { "do": "view", "as": "olaf", "note": "Someone it was not shared with gets the same answer as for a document that does not exist.", "expect": { "status": 404 } },
+    { "do": "comment", "as": "lena", "at": "p~Next sync", "body": "Can I join the next one too?", "note": "Viewers cannot comment.", "expect": { "status": 403, "reason": "forbidden" } },
+
+    { "do": "comment", "as": "marco", "name": "typo", "at": "p~Marco will check", "quote": "weather", "body": "@claude typo: should be \"whether\"",
+      "agent": { "reply": "Proposed the fix.", "intent": "Fix the typo \"weather\" -> \"whether\"", "kind": "typo", "ops": [{ "op": "patch", "block": "p~Marco will check", "find": "check weather the", "replace": "check whether the" }] },
+      "note": "The simplest request there is. The agent should propose a one-word patch and nothing else.",
+      "expect": { "status": 201, "agent": { "replied": true, "proposed": true }, "proposal": { "ref": { "thread": "typo" }, "status": "open", "ops": 1, "by": "claude" }, "text_has": "check weather the", "revs": 0, "notified": { "who": "robin", "kind": "comment" } } },
+    { "do": "accept", "as": "agent", "proposal": { "thread": "typo" }, "note": "The agent tries to accept its own proposal through the CLI key. Agents never approve.", "expect": { "status": 403 } },
+    { "do": "accept", "as": "lena", "proposal": { "thread": "typo" }, "note": "A viewer cannot approve.", "expect": { "status": 403 } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "typo" }, "note": "Marco asked for it and it is a small in-place edit, so he may approve it himself although he is only a commenter.",
+      "expect": { "status": 200, "revs": 1, "text_has": "check whether the", "text_lacks": "weather", "thread": { "ref": "typo", "state": "edited" }, "proposal": { "ref": { "thread": "typo" }, "status": "accepted" } },
+      "wish": { "feature": "F38", "why": "Accepting a proposal should resolve its thread.", "expect": { "thread": { "ref": "typo", "status": "resolved" } } } },
+
+    { "do": "comment", "as": "ines", "name": "why", "at": "p~The pilot in Ashby", "quote": "nine days of data", "body": "@claude is nine days enough to say it is going well?",
+      "agent": { "reply": "Probably not on its own. Nine days with one public holiday leaves about eight ordinary days, and the paragraph gives no spread, only two averages. It supports \"early numbers look good\", not \"going well\". I have not changed anything: say if you want the sentence softened." },
+      "note": "A question. The right answer is words, not an edit.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "open_proposals": 0, "revs": 0, "thread": { "ref": "why", "replies": 1, "last_by": "claude", "state": "ok" } } },
+    { "do": "reply", "as": "ines", "thread": "why", "body": "@claude yes, soften it",
+      "agent": { "reply": "Proposed a softer wording.", "intent": "Soften the claim about the Ashby pilot", "ops": [{ "op": "patch", "block": "p~The pilot in Ashby", "find": "The pilot in Ashby is going well.", "replace": "Early numbers from the Ashby pilot look good." }] },
+      "note": "A follow-up in the same thread turns the answer into a proposal.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "why" }, "status": "open" } } },
+    { "do": "edit", "as": "robin", "ops": [{ "op": "patch", "block": "p~The pilot in Ashby", "find": "nine days", "replace": "eleven days" }],
+      "note": "Meanwhile the owner fixes a number in the same paragraph. The patch touches other words, so the proposal still applies and the quoted passage is gone.",
+      "expect": { "ok": true, "revs": 1, "proposal": { "ref": { "thread": "why" }, "fresh": true, "status": "open" }, "thread": { "ref": "why", "state": "edited" } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "why" }, "expect": { "status": 200, "text_has": ["Early numbers from the Ashby pilot look good.", "eleven days of data"] } },
+
+    { "do": "comment", "as": "marco", "name": "tell", "at": "p~Open question", "body": "@claude make this clearer",
+      "agent": { "reply": "Clearer in which way? I can (a) turn it into a decision with an owner and a date, (b) just tighten the wording, or (c) spell out the two positions with their reasons. Which do you want?" },
+      "note": "An unclear request. The agent should ask, not guess.",
+      "expect": { "agent": { "replied": true, "proposed": false, "asks": true }, "open_proposals": 0 } },
+    { "do": "reply", "as": "marco", "thread": "tell", "body": "(a), owner is Robin, by the 21st",
+      "note": "Marco answers the question without tagging the agent again.",
+      "expect": { "status": 201 },
+      "wish": { "feature": "F03", "why": "Answering the agent's question should restart it without a new tag.", "expect": { "agent": { "replied": true } } } },
+
+    { "do": "search", "as": "marco", "q": "ashby pilot", "expect": { "found": true } },
+    { "do": "search", "as": "olaf", "q": "ashby pilot", "note": "Search never shows what you cannot read.", "expect": { "found": false } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

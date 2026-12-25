@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Service status: delivery platform</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; color: #111827; }
+  .services { display: grid; gap: .8rem; }
+  details { border: 1px solid #e5e7eb; border-radius: 10px; padding: .6rem 1rem; }
+  summary { cursor: pointer; font-weight: 600; }
+  dialog { border: 0; border-radius: 12px; padding: 1.5rem; max-width: 26rem; box-shadow: 0 10px 40px #0004; }
+</style>
+</head>
+<body>
+<h1 data-b="b1">Service status</h1>
+<p data-b="b1" id="updated">Updated 14 January, 16:40 by the on-call engineer.</p>
+
+<template id="card-tpl">
+  <style>
+    :host { display: block; border: 1px solid #e5e7eb; border-radius: 12px; padding: .8rem 1rem; }
+    header { display: flex; justify-content: space-between; align-items: center; font-weight: 600; color: #1d4ed8; }
+    ::slotted(p) { margin: .4rem 0 0; color: #4b5563; }
+  </style>
+  <header><span id="name"></span><slot name="pill"></slot></header>
+  <slot></slot>
+</template>
+
+<div class="services">
+  <service-card name="Order matching" data-b="hello">
+    <status-pill slot="pill" state="ok">Operational</status-pill>
+    <p>Median matching time 1.8 s over the last hour.</p>
+  </service-card>
+  <service-card name="Courier app API">
+    <status-pill slot="pill" state="degraded">Degraded</status-pill>
+    <p>Location updates are delayed by up to 20 seconds in Ashby since 15:55.</p>
+  </service-card>
+  <service-card name="Payouts">
+    <status-pill slot="pill" state="ok">Operational</status-pill>
+    <p>Weekly payout run finished at 06:12.</p>
+  </service-card>
+</div>
+
+<h2>Incidents</h2>
+<details id="inc-1" open>
+  <summary>14 Jan: delayed location updates in Ashby</summary>
+  <p>A cache node was replaced at 15:50 and came back cold. Updates are queued, not lost.</p>
+  <p>Next update at 17:15.</p>
+</details>
+<details id="inc-2">
+  <summary>9 Jan: payouts ran 40 minutes late</summary>
+  <p>The bank's API returned errors for 35 minutes. No payout was missed.</p>
+</details>
+
+<p><button id="subscribe" type="button">Subscribe to updates</button></p>
+<dialog id="sub-dialog">
+  <h3>Subscribe</h3>
+  <p>We will email you when a service changes state. One email per change, nothing else.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<script>
+  customElements.define('status-pill', class extends HTMLElement {
+    connectedCallback() {
+      const colors = { ok: '#15803d', degraded: '#b45309', down: '#b91c1c' };
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = '<span style="font:600 12px system-ui;color:#fff;padding:2px 10px;border-radius:99px;background:' + (colors[this.getAttribute('state')] || '#6b7280') + '"><slot></slot></span>';
+    }
+  });
+  customElements.define('service-card', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' });
+      root.appendChild(document.getElementById('card-tpl').content.cloneNode(true));
+      root.getElementById('name').textContent = this.getAttribute('name');
+    }
+  });
+  document.getElementById('subscribe').addEventListener('click', () => document.getElementById('sub-dialog').showModal());
+</script>
+</body>
+</html>

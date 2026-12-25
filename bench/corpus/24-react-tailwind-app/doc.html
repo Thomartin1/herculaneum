@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shift planner, week 4</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+<div id="root"><p style="font:16px system-ui;padding:2rem;color:#475569">Loading the planner… If this message stays, the page could not load React from the network.</p></div>
+
+<script type="text/babel" data-presets="react">
+  const { useState, useMemo, useEffect, useRef } = React;
+
+  const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const SLOTS = [
+    { id: 'lunch', label: 'Lunch', hours: '11–14', length: 3, need: [3, 3, 3, 3, 4, 4, 3] },
+    { id: 'afternoon', label: 'Afternoon', hours: '14–17', length: 3, need: [1, 1, 1, 1, 2, 2, 2] },
+    { id: 'dinner', label: 'Dinner', hours: '17–21', length: 4, need: [4, 4, 4, 5, 6, 6, 5] },
+    { id: 'late', label: 'Late', hours: '21–24', length: 3, need: [1, 1, 1, 2, 3, 3, 1] },
+  ];
+  const PEOPLE = [
+    { id: 'ada', name: 'Ada Bell', max: 30, bike: 'cargo' }, { id: 'ben', name: 'Ben Castro', max: 24, bike: 'e-bike' },
+    { id: 'mina', name: 'Mina Diaz', max: 36, bike: 'e-bike' }, { id: 'omar', name: 'Omar Evans', max: 20, bike: 'cargo' },
+    { id: 'sara', name: 'Sara Fox', max: 30, bike: 'e-bike' }, { id: 'otto', name: 'Otto Grant', max: 16, bike: 'scooter' },
+    { id: 'hana', name: 'Hana Hale', max: 36, bike: 'e-bike' }, { id: 'vic', name: 'Vic Iyer', max: 24, bike: 'cargo' },
+  ];
+  const HOURLY = 14;
+
+  // A starting plan that leaves a few gaps on purpose.
+  function initialPlan() {
+    const plan = {};
+    const put = (slot, day, ids) => { plan[slot + ':' + day] = ids; };
+    DAYS.forEach((_, d) => {
+      put('lunch', d, ['ada', 'mina', 'hana'].slice(0, d === 6 ? 2 : 3));
+      put('afternoon', d, d >= 4 ? ['sara'] : ['ben']);
+      put('dinner', d, d % 2 ? ['sara', 'vic', 'omar', 'ben'] : ['mina', 'hana', 'vic', 'sara']);
+      put('late', d, d === 4 || d === 5 ? ['otto', 'ben'] : ['otto']);
+    });
+    return plan;
+  }
+
+  function hoursOf(plan, personId) {
+    let h = 0;
+    for (const slot of SLOTS) DAYS.forEach((_, d) => { if ((plan[slot.id + ':' + d] || []).includes(personId)) h += slot.length; });
+    return h;
+  }
+
+  function Badge({ tone, children }) {
+    const tones = { ok: 'bg-emerald-100 text-emerald-800', short: 'bg-rose-100 text-rose-800', over: 'bg-amber-100 text-amber-800', plain: 'bg-slate-100 text-slate-700' };
+    return <span className={'inline-block rounded-full px-2 py-0.5 text-xs font-medium ' + tones[tone]}>{children}</span>;
+  }
+
+  function Cell({ slot, day, ids, need, onOpen, highlight }) {
+    const missing = need - ids.length;
+    const tone = missing > 0 ? 'short' : missing < 0 ? 'over' : 'ok';
+    return (
+      <button type="button" onClick={onOpen}
+        className={'w-full text-left rounded-lg border p-2 transition hover:shadow ' + (missing > 0 ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-white')}>
+        <div className="flex items-center justify-between mb-1">
+          <span className="text-xs text-slate-500">{ids.length} of {need}</span>
+          <Badge tone={tone}>{missing > 0 ? missing + ' short' : missing < 0 ? Math.abs(missing) + ' extra' : 'covered'}</Badge>
+        </div>
+        <ul className="space-y-0.5">
+          {ids.map((id) => {
+            const p = PEOPLE.find((x) => x.id === id);
+            return <li key={id} className={'truncate text-sm ' + (highlight === id ? 'font-semibold text-indigo-700' : '')}>{p.name.split(' ')[0]}</li>;
+          })}
+          {ids.length === 0 && <li className="text-sm text-slate-400">Nobody yet</li>}
+        </ul>
+      </button>
+    );
+  }
+
+  function Editor({ slot, day, ids, plan, onToggle, onClose }) {
+    const ref = useRef(null);
+    useEffect(() => { ref.current && ref.current.focus(); }, []);
+    useEffect(() => {
+      const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+      window.addEventListener('keydown', onKey);
+      return () => window.removeEventListener('keydown', onKey);
+    }, [onClose]);
+    return (
+      <div className="fixed inset-0 z-20 grid place-items-center bg-slate-900/40 p-4" onClick={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={'Edit ' + slot.label + ' on ' + DAYS[day]} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-lg font-semibold">{slot.label}, {DAYS[day]}</h2>
+            <span className="text-sm text-slate-500">{slot.hours} · needs {slot.need[day]}</span>
+          </div>
+          <ul className="mt-3 divide-y divide-slate-100">
+            {PEOPLE.map((p, i) => {
+              const on = ids.includes(p.id);
+              const h = hoursOf(plan, p.id);
+              const wouldExceed = !on && h + slot.length > p.max;
+              return (
+                <li key={p.id} className="flex items-center gap-3 py-2">
+                  <input ref={i === 0 ? ref : null} id={'ed-' + p.id} type="checkbox" className="h-4 w-4" checked={on} onChange={() => onToggle(p.id)} />
+                  <label htmlFor={'ed-' + p.id} className="flex-1">{p.name} <span className="text-xs text-slate-400">{p.bike}</span></label>
+                  <span className={'text-xs ' + (wouldExceed ? 'text-amber-700' : 'text-slate-500')}>{h} / {p.max} h{wouldExceed ? ' · would go over' : ''}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mt-4 text-right"><button type="button" className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white" onClick={onClose}>Done</button></div>
+        </div>
+      </div>
+    );
+  }
+
+  function App() {
+    const [plan, setPlan] = useState(initialPlan);
+    const [open, setOpen] = useState(null); // { slot, day }
+    const [who, setWho] = useState('');
+    const [onlyGaps, setOnlyGaps] = useState(false);
+
+    const totals = useMemo(() => {
+      let gaps = 0, hours = 0;
+      for (const slot of SLOTS) DAYS.forEach((_, d) => {
+        const n = (plan[slot.id + ':' + d] || []).length;
+        gaps += Math.max(0, slot.need[d] - n); hours += n * slot.length;
+      });
+      const over = PEOPLE.filter((p) => hoursOf(plan, p.id) > p.max);
+      return { gaps, hours, cost: hours * HOURLY, over };
+    }, [plan]);
+
+    const toggle = (personId) => setPlan((prev) => {
+      const key = open.slot.id + ':' + open.day;
+      const cur = prev[key] || [];
+      return { ...prev, [key]: cur.includes(personId) ? cur.filter((x) => x !== personId) : [...cur, personId] };
+    });
+
+    const autoFill = () => setPlan((prev) => {
+      const next = { ...prev };
+      for (const slot of SLOTS) DAYS.forEach((_, d) => {
+        const key = slot.id + ':' + d; let ids = [...(next[key] || [])];
+        while (ids.length < slot.need[d]) {
+          const free = PEOPLE.filter((p) => !ids.includes(p.id) && hoursOf({ ...next, [key]: ids }, p.id) + slot.length <= p.max)
+            .sort((a, b) => hoursOf(next, a.id) / a.max - hoursOf(next, b.id) / b.max)[0];
+          if (!free) break;
+          ids = [...ids, free.id]; next[key] = ids;
+        }
+      });
+      return next;
+    });
+
+    return (
+      <div className="mx-auto max-w-6xl p-6">
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">Old Quay depot</p>
+            <h1 className="text-3xl font-bold tracking-tight">Shift planner, week 4</h1>
+            <p className="text-slate-500">19 to 25 January. Click a cell to change who works it.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={who} onChange={(e) => setWho(e.target.value)} aria-label="Highlight one person">
+              <option value="">Highlight nobody</option>
+              {PEOPLE.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} /> Only show gaps</label>
+            <button type="button" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500" onClick={autoFill}>Fill the gaps</button>
+            <button type="button" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm" onClick={() => setPlan(initialPlan())}>Start over</button>
+          </div>
+        </header>
+
+        <section className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label="Summary">
+          <div className="rounded-xl bg-white p-4 shadow-sm"><p className="text-xs uppercase tracking-wide text-slate-500">Shifts still open</p><p className={'text-3xl font-semibold ' + (totals.gaps ? 'text-rose-600' : 'text-emerald-600')}>{totals.gaps}</p></div>
+          <div className="rounded-xl bg-white p-4 shadow-sm"><p className="text-xs uppercase tracking-wide text-slate-500">Hours planned</p><p className="text-3xl font-semibold">{totals.hours}</p></div>
+          <div className="rounded-xl bg-white p-4 shadow-sm"><p className="text-xs uppercase tracking-wide text-slate-500">Guaranteed pay</p><p className="text-3xl font-semibold">{totals.cost.toLocaleString('en-GB')} €</p></div>
+          <div className="rounded-xl bg-white p-4 shadow-sm"><p className="text-xs uppercase tracking-wide text-slate-500">Over their hours</p><p className="text-3xl font-semibold">{totals.over.length ? totals.over.map((p) => p.name.split(' ')[0]).join(', ') : 'Nobody'}</p></div>
+        </section>
+
+        <div className="mt-5 overflow-x-auto">
+          <table className="w-full min-w-[56rem] border-separate border-spacing-2">
+            <thead><tr><th className="w-28 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Shift</th>{DAYS.map((d) => <th key={d} className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{d}</th>)}</tr></thead>
+            <tbody>
+              {SLOTS.map((slot) => (
+                <tr key={slot.id} className="align-top">
+                  <th className="text-left"><span className="block font-semibold">{slot.label}</span><span className="text-xs font-normal text-slate-500">{slot.hours}</span></th>
+                  {DAYS.map((_, d) => {
+                    const ids = plan[slot.id + ':' + d] || [];
+                    const hidden = onlyGaps && ids.length >= slot.need[d];
+                    return <td key={d}>{hidden ? <div className="h-full rounded-lg border border-dashed border-slate-200 p-2 text-xs text-slate-300">covered</div> : <Cell slot={slot} day={d} ids={ids} need={slot.need[d]} highlight={who} onOpen={() => setOpen({ slot, day: d })} />}</td>;
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <section className="mt-6 rounded-xl bg-white p-4 shadow-sm" aria-label="People">
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">People</h2>
+          <ul className="grid gap-x-6 gap-y-2 md:grid-cols-2">
+            {PEOPLE.map((p) => {
+              const h = hoursOf(plan, p.id); const pct = Math.min(100, Math.round((h / p.max) * 100));
+              return (
+                <li key={p.id} className="flex items-center gap-3">
+                  <span className="w-32 truncate text-sm">{p.name}</span>
+                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100"><span className={'block h-full ' + (h > p.max ? 'bg-amber-500' : 'bg-indigo-500')} style={{ width: pct + '%' }}></span></span>
+                  <span className="w-20 text-right text-xs text-slate-500">{h} / {p.max} h</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+        <p className="mt-4 text-xs text-slate-400">Invented people and numbers. Guaranteed pay is planned hours at {HOURLY} € an hour.</p>
+
+        {open && <Editor slot={open.slot} day={open.day} ids={plan[open.slot.id + ':' + open.day] || []} plan={plan} onToggle={toggle} onClose={() => setOpen(null)} />}
+      </div>
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

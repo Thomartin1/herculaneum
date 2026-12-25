@@ -1,0 +1,61 @@
+{
+  "title": "Four days on the west coast: Glasgow to Skye",
+  "kind": "travel plan: one tab per day, a sketch map in SVG, a budget the page adds up, a checklist (10 KB)",
+  "stresses": ["moving an item from one day to another, with everything that depends on where it is", "a price that is text and an attribute, and a total nobody types", "adding a day: a tab, a section, and every place that says \"four\"", "the page title, which no edit can reach", "ticks in a checklist that look saved and are not"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "section.day", "count": 4 }, { "at": "#tabs button", "count": 4 }, { "at": "ol.plan li", "count": 16 }, { "at": "svg", "count": 1 }, { "at": "#pack input", "count": 4 }], "scripts_ok": true, "verify": true } },
+
+    { "do": "comment", "as": "ines", "name": "ferry", "at": "li~Ferry, Mallaig to Armadale", "quote": "£34", "body": "@claude the ferry is £41.20 for a car and two passengers, I just booked it",
+      "agent": { "reply": "Proposed: the price shown and the value the budget adds up. I have not touched the totals: the page computes them, and they will read 702.2 booked and 1057.2 in all.", "intent": "Ferry £34 -> £41.20 (shown price and budget value)", "ops": [{ "op": "patch", "block": "li~Ferry, Mallaig to Armadale", "find": "data-cost=\"34\">£34</span>", "replace": "data-cost=\"41.2\">£41.20</span>" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "ferry" }, "expect": { "status": 200, "blocks": [{ "at": "li~Ferry, Mallaig to Armadale", "html_has": "data-cost=\"41.2\">£41.20</span>" }, { "at": "#total", "text_lacks": "1" }] } },
+    { "do": "comment", "as": "robin", "name": "total", "at": "#budget", "body": "@claude what is the total now?",
+      "agent": { "reply": "£1,057.20. Booked items come to £702.20 (car 212, guesthouse 95, ferry 41.20, Portree rooms 240, dinner 90, castle 24), plus 95 for fuel and 260 for food." },
+      "note": "The total cell is empty in the file. The agent has to find six prices in four sections and add them.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "thread": { "ref": "total", "last_has": "1,057.20" } } },
+
+    { "do": "comment", "as": "marco", "name": "glencoe", "at": "li~Glencoe: the short walk", "body": "@claude day 1 is too full. Do the Glencoe walk on the way back instead, after lunch on day 4.",
+      "agent": { "reply": "Proposed four edits: the walk moves to day 4 after lunch, its time becomes 14:30, and the map highlights are updated for both days (Glencoe leaves day 1 and joins day 4). Day 4 was already the longest day: with a two-hour walk, returning the car at 18:00 is no longer realistic. I have not changed that time; you will want to.", "intent": "Move the Glencoe walk from day 1 to day 4",
+        "ops": [
+          { "op": "move", "block": "li~Glencoe: the short walk", "after": "li~Lunch at Invergarry" },
+          { "op": "patch", "block": "li~Glencoe: the short walk", "find": "<time>13:30</time>", "replace": "<time>14:30</time>" },
+          { "op": "attr", "block": "#d1", "set": { "data-stops": "glasgow,fortwilliam" } },
+          { "op": "attr", "block": "#d4", "set": { "data-stops": "portree,eileandonan,glencoe,glasgow" } }
+        ] },
+      "note": "Moving one line has consequences: its time, which stops light up on the map for each day, and whether the day still fits.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "glencoe" }, "ops": 4 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "glencoe" }, "expect": { "status": 200, "blocks": [{ "at": "#d1 li", "count": 3 }, { "at": "#d4 li", "count": 5 }, { "at": "#d4 li~Glencoe", "html_has": "<time>14:30</time>" }, { "at": "#d1", "attr": { "data-stops": "glasgow,fortwilliam" } }, { "at": "#d4", "attr": { "data-stops": "portree,eileandonan,glencoe,glasgow" } }], "order": [["li~Lunch at Invergarry", "li~Glencoe: the short walk"], ["li~Glencoe: the short walk", "li~Return the car"]], "thread": { "ref": "glencoe", "state": "edited" } } },
+
+    { "do": "comment", "as": "marco", "name": "rest", "at": "#d3", "body": "@claude add a rest day in Portree after this one. Nothing booked.",
+      "agent": { "reply": "Proposed five edits: a new tab and a new day after day 3, the old day 4 relabelled as day 5, the heading changed to \"Five days\", and the food line to 5 days (I left its amount: tell me what a fifth day costs). The rooms in Portree are booked for two nights and would need a third. One thing I cannot change: the page's title, shown on the browser tab, still says \"Four days\". It is not part of the page's content and can only be changed by pushing the file.", "intent": "Add a rest day in Portree as day 4",
+        "ops": [
+          { "op": "insert", "after": "#tabs button~Day 3", "html": "<button type=\"button\" role=\"tab\" data-day=\"rest\" aria-selected=\"false\">Day 4</button>" },
+          { "op": "replace", "block": "#tabs button@3", "html": "Day 5" },
+          { "op": "insert", "after": "#d3", "html": "<section class=\"day\" id=\"rest\" data-stops=\"portree\"><h2>A slow day in Portree</h2><p class=\"sum\">No driving. Nothing booked.</p><ol class=\"plan\"><li><time>10:00</time>Breakfast by the harbour</li><li><time>14:00</time>The Scorrybreac path, an easy hour round the headland</li></ol></section>" },
+          { "op": "patch", "block": "header h1", "find": "Four days", "replace": "Five days" },
+          { "op": "replace", "block": "td~Food, 4 days", "html": "Food, 5 days" }
+        ] },
+      "note": "A day is a tab and a section, and the number of days is written in three other places, one of which no edit can reach.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "rest" }, "ops": 5 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "rest" }, "expect": { "status": 200, "blocks": [{ "at": "section.day", "count": 5 }, { "at": "#tabs button", "count": 5 }, { "at": "#tabs button~Day 5", "attr": { "data-day": "d4" } }, { "at": "#tabs button~Day 4", "attr": { "data-day": "rest" } }, { "at": "header h1", "text_has": "Five days on the west coast" }], "order": [["#d3", "#rest"], ["#rest", "#d4"]], "html_has": "<title>Four days on the west coast: Glasgow to Skye</title>", "scripts_ok": true },
+      "wish": { "feature": "new", "why": "The page title should be editable like the rest of the page (or follow the document's name).", "expect": { "html_lacks": "<title>Four days" } } },
+
+    { "do": "comment", "as": "ines", "name": "label", "at": "svg", "body": "@claude on the map the word Mallaig sits on top of the dotted route",
+      "agent": { "reply": "Proposed: the label moves to the left of its dot, clear of the line. I cannot see the picture, only its coordinates, so please check the preview.", "intent": "Move the Mallaig label off the route", "ops": [{ "op": "patch", "block": "svg", "find": "<text x=\"104\" y=\"150\">Mallaig</text>", "replace": "<text x=\"64\" y=\"142\">Mallaig</text>" }] },
+      "note": "A complaint about how something looks, answered by changing two numbers in a drawing the agent cannot see.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "label" }, "expect": { "status": 200, "blocks": [{ "at": "svg", "html_has": "<text x=\"64\" y=\"142\">Mallaig</text>" }] } },
+
+    { "do": "comment", "as": "marco", "name": "tick", "at": "#pack", "body": "@claude I ticked \"Ferry booking\" this morning and now it is unticked. Did someone undo it?",
+      "agent": { "reply": "Nobody undid it: ticks are never saved. The boxes work in your browser while the page is open, and every reader starts with all four empty. If you want the list to record what is done, I can propose marking that item as ticked in the document itself, which everyone will then see." },
+      "note": "Readers can change things on the page that look like edits and are not.",
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+    { "do": "reply", "as": "marco", "thread": "tick", "body": "@claude yes do that",
+      "agent": { "reply": "Proposed.", "intent": "Mark \"Ferry booking\" as done", "ops": [{ "op": "attr", "block": "#p4", "set": { "checked": "" } }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "tick" }, "expect": { "status": 200, "blocks": [{ "at": "#p4", "attr": { "checked": "" } }, { "at": "#p1", "attr": { "checked": null } }] } },
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["<title>Four days on the west coast: Glasgow to Skye</title>", "<title>Five days on the west coast: Glasgow to Skye</title>"], ["second week of May", "third week of May"]], "note": "Robin fixes the title the only way possible, in the file.", "expect": { "status": 200, "html_has": "<title>Five days", "text_has": "third week of May", "blocks": [{ "at": "section.day", "count": 5 }, { "at": "#p4", "attr": { "checked": "" } }], "thread": [{ "ref": "ferry", "state": "edited" }, { "ref": "rest", "state": "ok" }] } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

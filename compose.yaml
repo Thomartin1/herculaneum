@@ -1,0 +1,21 @@
+# Herculaneum on your own machine:  docker compose up -d --build   then  http://localhost:4180
+# Create your account:              docker compose exec app node src/admin.js add-user you@example.com "Your name"
+# Settings go in a .env file beside this one (see .env.example).
+name: herculaneum
+services:
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HERC_PUBLIC_URL: ${HERC_PUBLIC_URL:-http://localhost:4180}
+      HERC_PASSWORD: ${HERC_PASSWORD:-1}
+    ports:
+      - "127.0.0.1:${HERC_PORT:-4180}:4180" # this machine only; to serve others, use compose.cloud.yaml
+    volumes:
+      - data:/data
+volumes:
+  data:

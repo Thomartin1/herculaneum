@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Platform team board, sprint 3</title>
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; background: #e9edf2; color: #172b4d; }
+  h1 { font-size: 1.2rem; padding: 1rem 1.2rem 0; margin: 0; }
+  .board { display: grid; grid-template-columns: repeat(4, minmax(12rem, 1fr)); gap: .8rem; padding: 1rem 1.2rem; align-items: start; }
+  .col { background: #f4f5f7; border-radius: 8px; padding: .6rem; }
+  .col h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; margin: .2rem .3rem .6rem; color: #5e6c84; }
+  .card { background: #fff; border-radius: 6px; padding: .55rem .7rem; margin-bottom: .5rem; box-shadow: 0 1px 0 #091e4240; }
+  .card h3 { font-size: .9rem; margin: 0 0 .2rem; }
+  .card p { margin: 0; color: #5e6c84; font-size: .8rem; }
+  .tag { display: inline-block; font-size: .7rem; padding: 0 .4rem; border-radius: 3px; background: #dfe1e6; margin-right: .2rem; }
+  .tag.bug { background: #ffbdad; } .tag.p1 { background: #ff8f73; }
+  .card.blocked { border-left: 4px solid #de350b; }
+</style>
+</head>
+<body>
+<h1>Platform team board, sprint 3 (19 to 30 January)</h1>
+<div class="board">
+  <section class="col" id="todo">
+    <h2>To do (3)</h2>
+    <article class="card" id="c-park"><h3>Park early events for 30 s</h3><p><span class="tag">consumer</span> Unassigned · 3 pts</p></article>
+    <article class="card" id="c-dash"><h3>Dashboard for duplicate rate</h3><p><span class="tag">ops</span> Unassigned · 2 pts</p></article>
+    <article class="card" id="c-doc"><h3>Write the consumer guide</h3><p><span class="tag">docs</span> Lena · 2 pts</p></article>
+  </section>
+  <section class="col" id="doing">
+    <h2>In progress (2)</h2>
+    <article class="card" id="c-key"><h3>Add dedupe_key to order events</h3><p><span class="tag p1">P1</span> Marco · 5 pts</p></article>
+    <article class="card blocked" id="c-pay"><h3>Payout service adopts the wrapper</h3><p><span class="tag p1">P1</span> Ines · 8 pts · blocked on bank sandbox</p></article>
+  </section>
+  <section class="col" id="review">
+    <h2>In review (1)</h2>
+    <article class="card" id="c-tbl"><h3>handled_events table and cleanup job</h3><p><span class="tag">db</span> Robin · 3 pts</p></article>
+  </section>
+  <section class="col" id="done">
+    <h2>Done (2)</h2>
+    <article class="card" id="c-rfc"><h3>RFC 14 approved</h3><p><span class="tag">docs</span> Ines · 1 pt</p></article>
+    <article class="card" id="c-dup"><h3>Double payout on trip 88213</h3><p><span class="tag bug">bug</span> Marco · 2 pts</p></article>
+  </section>
+</div>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Herculaneum revision workflow: implementation review</title>
+<style>body{font:16px/1.55 Georgia,serif;max-width:46rem;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse}td,th{border:1px solid #8886;padding:.3rem .6rem;text-align:left;vertical-align:top}</style>
+<h1>Herculaneum revision workflow: implementation review</h1>
+<h2>Summary</h2>
+<p>The revision engine is built as a library, an HTTP server and a CLI. Conflicts are avoided by design, not resolved: edits address blocks by stable ID, history is one linear log with no branches, and a proposal that no longer applies is regenerated from its intent instead of merged.</p>
+<h2>How a change flows</h2>
+<p>A proposal is a short list of block-addressed operations plus the intent behind them. Nothing is merged line by line.</p>
+<ol>
+<li><p><strong>Edit or propose.</strong> Editors change a block directly, with a version check and a soft lock while someone has it open. Anyone with comment rights, including Claude, opens a proposal. One open proposal exists per comment thread: a follow-up comment revises it instead of creating a parallel one.</p></li>
+<li><p><strong>Overlap is shown immediately.</strong> If another open proposal touches the same block, both requesters see it when the second proposal is created.</p></li>
+<li><p><strong>Stale proposals refresh themselves.</strong> After any new revision, each open proposal that no longer applies is regenerated from its intent against the new head. If the target is gone, the proposal closes as obsolete.</p></li>
+<li><p><strong>Approval is of what was seen.</strong> Accepting passes the proposal version the reviewer saw. A refreshed proposal has a new version, so approving the old view is refused.</p></li>
+</ol>
+<p>Each block has two counters: one for its own content and one for anything inside it. Two edits to sibling paragraphs never conflict. Deleting a section does conflict with an edit inside it.</p>
+<h2>Not done</h2>
+<ul>
+<li>Live co-typing (planned as a Yjs text per block).</li>
+<li>Authentication, comment storage, and a richer UI.</li>
+<li>Quality of Claude-regenerated edits is untested.</li>
+</ul>

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Decision doc</title>
+<style>
+  :root{--ink:#16323a;--teal:#0f6b73;--paper:#fbfaf6;--line:#dfdbd0;--muted:#6a7478;--warn:#a2560b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 "Iowan Old Style","Palatino Linotype",Georgia,serif}
+  main{max-width:46rem;margin:0 auto;padding:3.5rem 1.5rem 5rem}
+  h1{font-size:2.3rem;line-height:1.15;margin:.2rem 0 .6rem;letter-spacing:-.01em}
+  h2{font-size:1.25rem;margin:2.4rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line)}
+  .kicker,.meta,th,label,button,.pill,figcaption{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+  .kicker{font-size:.75rem;letter-spacing:.14em;text-transform:uppercase;color:var(--teal);font-weight:600}
+  .meta{display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;font-size:.85rem;color:var(--muted);margin-bottom:1.6rem}
+  .meta b{color:var(--ink);font-weight:600}
+  .pill{display:inline-block;font-size:.75rem;font-weight:600;padding:.1rem .6rem;border-radius:99px;background:#e2efee;color:var(--teal)}
+  .hint{color:var(--muted);font-style:italic}
+  table{width:100%;border-collapse:collapse;font-size:.95rem;margin:.6rem 0}
+  th{font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:left;font-weight:600}
+  th,td{padding:.55rem .6rem .55rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+  .box{border:1px solid var(--line);border-left:4px solid var(--teal);background:#fff;padding:.9rem 1.1rem;border-radius:4px;margin:1rem 0}
+</style>
+</head><body><main>
+<div class="kicker">Decision doc</div>
+<h1>Title of the decision</h1>
+<div class="meta"><span><b>Owner</b> Name</span><span><b>Deciders</b> Names</span><span><b>Decide by</b> Date</span><span class="pill">Draft</span></div>
+
+<div class="box"><b>Recommendation.</b> <span class="hint">One or two sentences: what you propose and the main reason. A reader who stops here should know your position.</span></div>
+
+<h2>Context</h2>
+<p class="hint">What changed, and why a decision is needed now. Link the data rather than restating it.</p>
+
+<h2>Options</h2>
+<table>
+<thead><tr><th>Option</th><th>What it gives us</th><th>What it costs</th><th>Main risk</th></tr></thead>
+<tbody>
+<tr><td><b>A.</b> Name</td><td class="hint">Benefit</td><td class="hint">Cost, effort</td><td class="hint">Risk</td></tr>
+<tr><td><b>B.</b> Name</td><td class="hint">Benefit</td><td class="hint">Cost, effort</td><td class="hint">Risk</td></tr>
+<tr><td><b>C.</b> Do nothing</td><td class="hint">Benefit</td><td class="hint">Cost, effort</td><td class="hint">Risk</td></tr>
+</tbody></table>
+
+<h2>Why this option</h2>
+<p class="hint">The argument for the recommendation, including what would make you change your mind.</p>
+
+<h2>Open questions</h2>
+<ul><li class="hint">A question that deciders need to settle, with who can answer it.</li></ul>
+
+<h2>Decision log</h2>
+<table><thead><tr><th>Date</th><th>Decision</th><th>By</th></tr></thead>
+<tbody><tr><td class="hint">Date</td><td class="hint">What was decided</td><td class="hint">Who</td></tr></tbody></table>
+</main></body></html>

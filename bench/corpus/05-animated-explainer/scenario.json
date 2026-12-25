@@ -1,0 +1,56 @@
+{
+  "title": "How two orders become one trip",
+  "kind": "animated explainer: canvas animation, CSS keyframes, play and pause",
+  "stresses": ["requests about behaviour, answered by editing code", "two people changing different lines of the same script", "a proposal that would break the script", "comments on a canvas and on a button", "text that only exists once the script runs"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "script", "count": 1 }, { "at": "canvas", "count": 1 }, { "at": "button", "count": 2 }, { "at": "span.pulse", "exists": false }], "scripts_ok": true, "verify": true }, "note": "The pulsing dot is an inline span: part of the heading, not a block of its own." },
+
+    { "do": "comment", "as": "marco", "name": "slow", "at": "canvas", "body": "@claude way too fast, I can't read the labels before it's over. Half the speed.",
+      "agent": { "reply": "Proposed: SPEED 0.6 -> 0.3, so the full route takes about 33 seconds instead of 17.", "intent": "Halve the animation speed", "ops": [{ "op": "patch", "block": "script", "find": "const SPEED = 0.6;", "replace": "const SPEED = 0.3;" }] },
+      "note": "The comment is on the canvas; the change is in the script. The agent only receives the commented block, so it has to find the script some other way.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "slow" }, "ops": 1 } } },
+    { "do": "comment", "as": "ines", "name": "dot", "at": "canvas", "body": "@claude the courier dot is the same orange as the pulsing dot in the title. Make the courier white.",
+      "agent": { "reply": "Proposed.", "intent": "Courier dot in white", "kind": "restyle", "ops": [{ "op": "patch", "block": "script", "find": "ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.arc(x, y, 12", "replace": "ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 12" }] },
+      "note": "A second open proposal on the same script, on another line.",
+      "expect": { "agent": { "proposed": true }, "open_proposals": 2 } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "slow" }, "expect": { "status": 200, "html_has": "const SPEED = 0.3;", "scripts_ok": true, "proposal": { "ref": { "thread": "dot" }, "fresh": true, "status": "open" } }, "note": "Accepting one must not make the other out of date: they touch different text." },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "dot" }, "expect": { "status": 200, "html_has": ["ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 12", "const SPEED = 0.3;"], "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "motion", "at": "h1", "body": "@claude some people get dizzy. Respect the reduced-motion setting: no pulsing, and the animation starts paused.",
+      "agent": { "reply": "Proposed two edits: a media query that stops the pulse, and the animation starting paused (with the button reading Play) when the setting is on.", "intent": "Honour prefers-reduced-motion: no pulse, animation starts paused",
+        "ops": [
+          { "op": "patch", "block": "style", "find": "@keyframes pulse {", "replace": "@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }\n  @keyframes pulse {" },
+          { "op": "patch", "block": "script", "find": "let progress = 0, running = true, last = null;", "replace": "const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;\n  let progress = 0, running = !calm, last = null;\n  if (calm) document.getElementById('toggle').textContent = 'Play';" }
+        ] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "motion" }, "ops": 2 } } },
+    { "do": "preview", "as": "robin", "proposal": { "thread": "motion" }, "note": "The reviewer looks at the page as it would be.", "expect": { "status": 200, "body_has": ["prefers-reduced-motion", "running = !calm"] } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "motion" }, "expect": { "status": 200, "html_has": ["prefers-reduced-motion: reduce) { .pulse", "running = !calm"], "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "what", "at": "div.controls", "quote": "Heading to restaurant A", "body": "@claude this label says \"Heading to restaurant A\" in the page source but changes when it runs. Where do the other texts come from? I searched for \"Delivering order B\" and found nothing.",
+      "agent": { "reply": "They are in the script, in the PHASES list, and the script writes the current one into this label on every frame. Search only looks at text that is in the page before any script runs, so the four other labels are not found. To change one, edit PHASES." },
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+    { "do": "search", "as": "marco", "q": "Delivering order B", "note": "Documented limit: text that a script writes is not searchable.", "expect": { "found": false }, "wish": { "feature": "new", "why": "Strings a script shows on screen could be indexed.", "expect": { "found": true } } },
+    { "do": "search", "as": "marco", "q": "detour costs customer", "expect": { "found": true } },
+
+    { "do": "comment", "as": "ines", "name": "loop", "at": "#restart", "body": "@claude make it loop instead of stopping at the end",
+      "agent": { "reply": "Proposed.", "intent": "Loop the animation", "ops": [{ "op": "patch", "block": "script", "find": "progress = Math.min(1, progress + ((t - last) / 10000) * SPEED);", "replace": "progress = (progress + ((t - last) / 10000) * SPEED)) % 1;" }] },
+      "note": "The scripted answer has one bracket too many: the proposed script does not compile. Nothing checks that today.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "loop" }, "status": "open" } },
+      "wish": { "feature": "new", "why": "A proposal that leaves a script unable to compile should be refused, or at least flagged to the reviewer.", "expect": { "open_proposals": 0 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "loop" }, "note": "The reviewer accepts without spotting it, and the animation is dead for every reader.", "expect": { "status": 200, "scripts_ok": false } },
+    { "do": "revert", "as": "robin", "rev": "last", "apply": true, "note": "The owner undoes it.", "expect": { "ok": true, "scripts_ok": true, "html_has": "progress = Math.min(1, progress" } },
+
+    { "do": "comment", "as": "marco", "name": "legend", "at": "#steps", "body": "@claude add a legend under the animation: blue = order A, purple = order B, orange... well, white now = courier",
+      "agent": { "reply": "Proposed a legend between the controls and the steps.", "intent": "Add a colour legend under the animation", "ops": [{ "op": "insert", "after": "div.controls", "html": "<p class=\"legend\"><span style=\"background:#38bdf8\"></span>Order A <span style=\"background:#a78bfa\"></span>Order B <span style=\"background:#ffffff\"></span>Courier</p>" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "legend" }, "note": "Marco asked for it, but an insertion is structural: a commenter cannot approve it.", "expect": { "status": 403 } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "legend" }, "expect": { "status": 200, "blocks": [{ "at": "p.legend", "text_has": ["Order A", "Courier"] }], "order": [["div.controls", "p.legend"], ["p.legend", "#steps"]] } },
+
+    { "do": "comment", "as": "ines", "name": "three", "at": "li~The system checks", "quote": "less than three minutes", "body": "@claude it's two minutes since November",
+      "agent": { "reply": "Proposed.", "intent": "Detour limit: three minutes -> two minutes", "kind": "typo", "ops": [{ "op": "patch", "block": "li~The system checks", "find": "less than three minutes", "replace": "less than two minutes" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "three" }, "expect": { "status": 200, "text_has": "less than two minutes" } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0, "html_has": ["requestAnimationFrame(step);", "@keyframes pulse"] } }
+  ]
+}

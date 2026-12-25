@@ -1,0 +1,42 @@
+{
+  "title": "Keto Kitchen: partner one-pager",
+  "kind": "marketing page with embedded images (data: URIs), figures and captions",
+  "stresses": ["images are empty elements: everything about them is an attribute", "replacing a picture with a new embedded one (a whole picture as an attribute value in an op)", "the same picture embedded twice", "alternative text: missing, wrong, and whether search sees it", "an image inside a sentence", "history size when pictures do not change"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "img", "count": 4 }, { "at": "figure", "count": 2 }, { "at": "img.badge", "count": 1 }, { "at": "a", "exists": false }], "verify": true }, "note": "Unlike other inline content, an image is a block even in the middle of a sentence." },
+
+    { "do": "comment", "as": "marco", "name": "alt", "at": "#fig-dup img", "body": "@claude this image has no description for screen readers",
+      "agent": { "reply": "Proposed an alternative text based on the caption. I cannot see the picture itself, so check that it matches.", "intent": "Add alternative text to the second bag picture", "ops": [{ "op": "attr", "block": "#fig-dup img", "set": { "alt": "The same green delivery bag seen from another angle" } }] },
+      "note": "The agent is asked about a picture it cannot see. An honest answer says so.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "alt" }, "note": "An attribute change is not structural and touches one block: the commenter who asked may approve.", "expect": { "status": 200, "blocks": [{ "at": "#fig-dup img", "attr": { "alt": "The same green delivery bag seen from another angle", "width": "400" } }] } },
+    { "do": "search", "as": "marco", "q": "yellow meal box", "note": "\"A yellow meal box\" only appears as the alternative text of a picture.", "expect": { "status": 200 }, "wish": { "feature": "new", "why": "Alternative text describes the page's content and could be searchable.", "expect": { "found": true } } },
+
+    { "do": "comment", "as": "robin", "name": "hero", "at": "#hero", "body": "@claude swap the hero for the new illustration (hills). I pasted it in the thread context.",
+      "agent": { "reply": "Proposed: new picture, and a description to match.", "intent": "Replace the hero image with the hills illustration", "ops": [{ "op": "attr", "block": "#hero", "set": { "src": "@file:new-hero.txt", "alt": "Rolling hills under a low sun" } }] },
+      "note": "The op carries the whole picture as text. (\"@file:\" is the benchmark's way to read it from a file beside the scenario.)",
+      "expect": { "agent": { "proposed": true }, "blocks": [{ "at": "#hero", "attr": { "alt": "A green delivery bag with the word KETO on it" } }] } },
+    { "do": "preview", "as": "robin", "proposal": { "thread": "hero" }, "expect": { "status": 200, "body_has": "Rolling hills under a low sun" } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "hero" }, "expect": { "status": 200, "blocks": [{ "at": "#hero", "attr": { "alt": "Rolling hills under a low sun", "id": "hero", "width": "400" } }, { "at": "img", "count": 4 }] } },
+
+    { "do": "comment", "as": "ines", "name": "badge", "at": "#pitch", "quote": "Verified partner.", "body": "@claude they are not verified yet. Remove the badge and the words.",
+      "agent": { "reply": "Proposed.", "intent": "Remove the verified badge and label", "ops": [{ "op": "patch", "block": "#pitch", "find": " Verified partner.", "replace": "" }, { "op": "delete", "block": "img.badge" }] },
+      "note": "The sentence contains an image, so it is text beside a block: the words cannot be patched in place today, only the image can be deleted.",
+      "expect": { "agent": { "replied": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "badge" }, "expect": { "revs": 0 },
+      "wish": { "feature": "new", "why": "Text directly inside a block that also contains blocks (a paragraph with an image in it) should be editable in place.", "expect": { "status": 200, "blocks": [{ "at": "img.badge", "exists": false }, { "at": "#pitch", "text_lacks": "Verified partner" }] } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "badge" }, "items": [1], "note": "She can at least accept the half that applies: the image goes, the words stay.", "expect": { "status": 200, "blocks": [{ "at": "img.badge", "exists": false }, { "at": "#pitch", "text_has": "Verified partner." }] } },
+    { "do": "reply", "as": "ines", "thread": "badge", "body": "the words are still there",
+      "agent": { "reply": "With the image gone the paragraph is plain text again, so it can now be edited. Proposed.", "intent": "Remove the verified badge and label", "ops": [{ "op": "patch", "block": "#pitch", "find": " Verified partner.", "replace": "" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "badge" }, "expect": { "status": 200, "blocks": [{ "at": "#pitch", "text_lacks": "Verified", "text_has": "across the inner city." }] } },
+
+    { "do": "comment", "as": "marco", "name": "cap", "at": "#fig-box figcaption", "quote": "40 minutes", "body": "Supplier sheet says 35.", "expect": { "status": 201 } },
+    { "do": "propose", "as": "marco", "name": "dropdup", "intent": "Remove the placeholder figure until the real photo exists", "ops": [{ "op": "delete", "block": "#fig-dup" }], "expect": { "status": 201 } },
+    { "do": "accept", "as": "robin", "proposal": "dropdup", "expect": { "status": 200, "blocks": [{ "at": "img", "count": 2 }, { "at": "figure", "count": 1 }], "thread": [{ "ref": "alt", "state": "orphaned" }, { "ref": "cap", "state": "ok" }] } },
+    { "do": "edit", "as": "ines", "repeat": 5, "ops": [{ "op": "replace", "block": "#fig-box figcaption", "html": "The meal box: compostable, holds heat for 3{i} minutes." }], "note": "Five text edits on a page that carries pictures: each revision should cost about the size of the edit.", "expect": { "ok": true } },
+    { "do": "revert", "as": "robin", "rev": 3, "apply": true, "note": "Undo the hero swap (revision 3): the old picture comes back from history.", "expect": { "ok": true, "blocks": [{ "at": "#hero", "attr": { "alt": "A green delivery bag with the word KETO on it" } }] } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0, "thread": { "ref": "cap", "state": "edited" } } }
+  ]
+}

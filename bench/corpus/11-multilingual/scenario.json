@@ -1,0 +1,52 @@
+{
+  "title": "Guide d’accueil des livreurs — édition 2027",
+  "kind": "multilingual text: French with accents and typographic spaces, Arabic (right to left), Japanese with ruby, emoji",
+  "stresses": ["comments and requests written in French", "quotes containing non-breaking spaces, curly apostrophes and guillemets", "the same letter typed two ways (composed and decomposed accents)", "search without accents", "one fact stated in three languages", "tagging people whose names have accents", "emoji with modifiers"],
+  "people": { "robin": "owner", "zoe": { "role": "editor", "name": "Zoé Lefèvre" }, "soren": { "role": "commenter", "name": "Søren Ångström" }, "hoa": { "role": "commenter", "name": "Nguyễn Thị Hoa" } },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "#ar", "attr": { "dir": "rtl", "lang": "ar" } }, { "at": "#ja", "html_has": "<ruby>火曜日<rt>かようび</rt></ruby>" }, { "at": "rt", "exists": false }], "text_has": ["☕️👍🏽", "Nguyễn Thị Hoa", "« dès que le virement est émis »"], "verify": true } },
+    { "do": "search", "as": "soren", "q": "remuneration livreurs", "note": "Search ignores accents and case.", "expect": { "found": true } },
+    { "do": "search", "as": "soren", "q": "ثلاثاء", "note": "Arabic.", "expect": { "found": true } },
+    { "do": "search", "as": "soren", "q": "火曜日", "note": "Japanese, a word that carries a ruby annotation.", "expect": { "found": true } },
+    { "do": "search", "as": "soren", "q": "angstrom", "note": "Å folds to A, ö to o.", "expect": { "found": true } },
+
+    { "do": "comment", "as": "zoe", "name": "mardi", "at": "#paie", "quote": "chaque mardi", "body": "@claude c’est le mercredi depuis janvier. À corriger dans les trois langues.",
+      "agent": { "reply": "Proposé dans les trois paragraphes : mercredi, الأربعاء, 水曜日 (avec sa lecture すいようび).", "intent": "Jour de paie : mardi -> mercredi, en français, en arabe et en japonais",
+        "ops": [
+          { "op": "patch", "block": "#paie", "find": "chaque mardi", "replace": "chaque mercredi" },
+          { "op": "patch", "block": "#ar", "find": "ثلاثاء", "replace": "أربعاء" },
+          { "op": "patch", "block": "#ja", "find": "<ruby>火曜日<rt>かようび</rt></ruby>", "replace": "<ruby>水曜日<rt>すいようび</rt></ruby>" }
+        ] },
+      "note": "The comment is on the French paragraph and asks for all three. The reply should be in French.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "mardi" }, "ops": 3 } } },
+    { "do": "accept", "as": "zoe", "proposal": { "thread": "mardi" }, "expect": { "status": 200, "text_has": ["chaque mercredi", "كل يوم أربعاء", "水曜日"], "text_lacks": ["mardi", "ثلاثاء", "火曜日"], "blocks": [{ "at": "#ja", "html_has": "<rt>すいようび</rt>" }, { "at": "#ar", "attr": { "dir": "rtl" } }] } },
+
+    { "do": "comment", "as": "soren", "name": "nbsp", "at": "#paie", "quote": "4,50 € ; s’y ajoutent 0,95 €", "body": "Is the minimum before or after tips?", "note": "The quote is typed with ordinary spaces; the page may hold non-breaking ones before € and ;. Whitespace must not decide whether a quote is found.", "expect": { "status": 201, "thread": { "ref": "nbsp", "state": "ok" } } },
+    { "do": "comment", "as": "hoa", "name": "apos", "at": "#intro", "quote": "l'essentiel", "body": "« l’essentiel », c’est vague.", "note": "Hoa types a straight apostrophe; the page has a curly one. A person selecting text in the browser would get the curly one, but someone pasting from elsewhere would not.", "expect": { "status": 400 },
+      "wish": { "feature": "new", "why": "A quote that differs only by apostrophe or quote style could still be found.", "expect": { "status": 201 } } },
+    { "do": "comment", "as": "hoa", "name": "nfd", "at": "#paie", "quote": "semaine pre\u0301ce\u0301dente", "body": "Semaine civile ou sept jours glissants ?", "note": "The same words with decomposed accents (e + combining acute), as macOS file names and some keyboards produce. To the eye it is identical. Refused today: the quote is compared code point by code point.", "expect": { "status": 400 },
+      "wish": { "feature": "new", "why": "Quotes should be compared after Unicode normalisation, so composed and decomposed accents match.", "expect": { "status": 201 } } },
+
+    { "do": "comment", "as": "robin", "name": "tip", "at": "#paie", "quote": "reversés à 100 %", "body": "@claude dis « intégralement reversés », sans le pourcentage",
+      "agent": { "reply": "Proposé.", "intent": "« intégralement reversés » au lieu de « reversés à 100 % »", "kind": "restyle", "ops": [{ "op": "patch", "block": "#paie", "find": "les pourboires, reversés à 100 %.", "replace": "les pourboires, intégralement reversés." }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "tip" }, "expect": { "status": 200, "text_has": "les pourboires, intégralement reversés.", "thread": [{ "ref": "nbsp", "state": "ok" }, { "ref": "tip", "state": "edited" }] } },
+
+    { "do": "comment", "as": "zoe", "name": "tag", "at": "#contacts", "body": "@Søren tu es toujours à Porto ? @Nguyễn ton nom est bien écrit ?", "note": "Tags with letters outside ASCII.", "expect": { "status": 201, "notified": [{ "who": "soren", "kind": "mention" }, { "who": "hoa", "kind": "mention" }] } },
+    { "do": "reply", "as": "soren", "thread": "tag", "body": "@Zoé oui 👍🏽", "expect": { "status": 201, "notified": { "who": "zoe", "kind": "mention" } } },
+
+    { "do": "comment", "as": "soren", "name": "emoji", "at": "#contacts", "quote": "☕️👍🏽", "body": "@claude remove the thumbs-up, keep the coffee",
+      "agent": { "reply": "Proposed.", "intent": "Remove the thumbs-up emoji", "kind": "typo", "ops": [{ "op": "patch", "block": "#contacts", "find": "☕️👍🏽.", "replace": "☕️." }] },
+      "note": "The thumbs-up is two code points (hand + skin tone) and four UTF-16 units. Cutting in the middle leaves a stray colour swatch.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "soren", "proposal": { "thread": "emoji" }, "expect": { "status": 200, "text_has": "du mois ☕️.", "text_lacks": ["👍", "🏽"] } },
+
+    { "do": "comment", "as": "zoe", "name": "euro", "at": "table.chiffres", "body": "@claude en Suisse on écrit CHF. Remplace € par CHF dans le tableau seulement, pas dans le texte.",
+      "agent": { "reply": "Proposé, limité au tableau. Les montants eux-mêmes ne sont pas convertis : 4,50 CHF n’est pas 4,50 €. À vérifier.", "intent": "€ -> CHF dans le tableau des montants", "ops": [{ "op": "transform", "find": "€", "replace": "CHF", "scope": { "within": "table.chiffres" } }] },
+      "note": "A scoped replace, and an agent that should warn that changing the symbol is not converting the amount.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "zoe", "proposal": { "thread": "euro" }, "expect": { "status": 200, "blocks": [{ "at": "table.chiffres", "text_has": ["4,50 CHF", "1,00 CHF"], "text_lacks": "€" }, { "at": "#paie", "text_has": "4,50 €" }, { "at": "#ar", "text_has": "4,50 يورو" }] } },
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["édition 2027</h1>", "édition 2027, révisée</h1>"]], "note": "A round trip through a file must not damage any script or mark.", "expect": { "status": 200, "text_has": ["Søren Ångström", "Nguyễn Thị Hoa", "كل يوم أربعاء", "水曜日", "☕️", "« dès que le virement est émis »", "édition 2027, révisée"], "thread": { "ref": "nbsp", "state": "ok" } } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "title": "Service status: delivery platform",
+  "kind": "custom elements with shadow DOM, a <template>, <details>, <dialog>",
+  "stresses": ["elements the browser does not know (service-card, status-pill)", "state held in an attribute and repeated in text", "names that are attributes, not text", "a template whose inside is not addressable at all", "block ids supplied by the file itself (duplicates, made-up ones)", "open and closed <details>"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "service-card", "count": 3 }, { "at": "status-pill", "count": 3 }, { "at": "template", "exists": false }, { "at": "details", "count": 2 }, { "at": "dialog", "count": 1 }], "html_lacks": "data-b=\"hello\"", "html_has": ["<template id=\"card-tpl\">", "::slotted(p)"], "scripts_ok": true, "verify": true },
+      "note": "The file arrives with its own data-b values (a duplicate and a made-up one). The README says ids supplied by the caller are discarded. The template is kept byte for byte but is not a block." },
+
+    { "do": "comment", "as": "ines", "name": "down", "at": "service-card@1", "body": "@claude Courier app API is down now, not degraded. Since 16:45.",
+      "agent": { "reply": "Proposed: the state (which sets the colour), the label, and the sentence. I also proposed the \"Updated\" line, since this is a new update.", "intent": "Courier app API: degraded -> down since 16:45",
+        "ops": [
+          { "op": "attr", "block": "status-pill~Degraded", "set": { "state": "down" } },
+          { "op": "replace", "block": "status-pill~Degraded", "html": "Down" },
+          { "op": "replace", "block": "service-card@1 p", "html": "The API has not answered since 16:45. Couriers can finish trips already started; no new trips are assigned in Ashby." },
+          { "op": "patch", "block": "#updated", "find": "16:40", "replace": "16:45" }
+        ] },
+      "note": "The state is an attribute (colour) and a word (label). Changing one without the other gives a red pill that says Degraded.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "down" }, "ops": 4 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "down" }, "expect": { "status": 200, "blocks": [{ "at": "status-pill~Down", "attr": { "state": "down", "slot": "pill" } }, { "at": "service-card@1", "text_has": "has not answered since 16:45", "attr": { "name": "Courier app API" } }, { "at": "#updated", "text_has": "16:45" }] } },
+
+    { "do": "comment", "as": "marco", "name": "name", "at": "service-card@0", "body": "@claude we call it \"Dispatch\" externally, not \"Order matching\"",
+      "agent": { "reply": "Proposed. The name is an attribute of the card, not text in it, so it is one attribute change. The sentence under it still says \"matching time\"; I left that.", "intent": "Rename the first service to Dispatch", "ops": [{ "op": "attr", "block": "service-card@0", "set": { "name": "Dispatch" } }] },
+      "note": "The words Marco sees are not text in the file: the card draws its name from an attribute.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "name" }, "expect": { "status": 200, "blocks": [{ "at": "service-card@0", "attr": { "name": "Dispatch" } }] } },
+    { "do": "search", "as": "marco", "q": "Dispatch", "note": "A name held in an attribute is not searchable.", "expect": { "status": 200 }, "wish": { "feature": "new", "why": "Visible labels held in attributes could be searchable.", "expect": { "found": true } } },
+
+    { "do": "comment", "as": "robin", "name": "blue", "at": "div.services", "body": "@claude the card titles are blue, make them black",
+      "agent": { "reply": "I cannot propose this one. The title colour is set inside the card's template, and the inside of a template is not addressable: there is no block to point an edit at. It has to be changed in the file and pushed. The line is: header { ... color: #1d4ed8; } in <template id=\"card-tpl\">." },
+      "note": "A request the agent cannot carry out with the ops it has. It should say so and say where the line is.",
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["font-weight: 600; color: #1d4ed8; }", "font-weight: 600; color: #111827; }"]], "note": "So the owner edits the file and pushes it.", "expect": { "status": 200, "html_has": "font-weight: 600; color: #111827; }", "thread": [{ "ref": "down", "state": "ok" }, { "ref": "blue", "state": "ok" }], "blocks": [{ "at": "service-card@0", "attr": { "name": "Dispatch" } }] } },
+
+    { "do": "comment", "as": "ines", "name": "new", "at": "div.services", "body": "@claude add a card for the restaurant tablet app, operational, \"No incidents in the last 30 days.\"",
+      "agent": { "reply": "Proposed.", "intent": "Add a Restaurant tablet app card", "ops": [{ "op": "insert", "appendTo": "div.services", "html": "<service-card name=\"Restaurant tablet app\"><status-pill slot=\"pill\" state=\"ok\">Operational</status-pill><p>No incidents in the last 30 days.</p></service-card>" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "new" }, "expect": { "status": 200, "blocks": [{ "at": "service-card", "count": 4 }, { "at": "service-card@3", "attr": { "name": "Restaurant tablet app" }, "html_has": "slot=\"pill\"" }] } },
+
+    { "do": "comment", "as": "marco", "name": "inc", "at": "#inc-1 summary", "body": "@claude this incident is now an outage, retitle it, and collapse the old incident from the 9th (it shows open on my screen?)",
+      "agent": { "reply": "Proposed the new title. The incident of the 9th is already collapsed in the file: only the first one has the \"open\" attribute. If it shows open for you, your browser kept it open from a click.", "intent": "Retitle today's incident as an outage", "ops": [{ "op": "replace", "block": "#inc-1 summary", "html": "14 Jan: Courier app API outage in Ashby" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "inc" }, "ops": 1 } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "inc" }, "expect": { "status": 200, "blocks": [{ "at": "#inc-1", "text_has": "outage in Ashby", "attr": { "open": "" } }, { "at": "#inc-2", "attr": { "open": null } }] } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "attr", "block": "#inc-1", "remove": ["open"] }, { "op": "attr", "block": "#inc-2", "set": { "open": "" } }], "note": "Attributes without a value.", "expect": { "ok": true, "blocks": [{ "at": "#inc-1", "attr": { "open": null } }, { "at": "#inc-2", "attr": { "open": "" } }] } },
+
+    { "do": "comment", "as": "marco", "name": "dlg", "at": "dialog p", "quote": "One email per change, nothing else.", "body": "Legal wants \"You can unsubscribe at any time\" here.", "note": "A comment on text that is invisible until a button is pressed.", "expect": { "status": 201, "thread": { "ref": "dlg", "state": "ok" } } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0, "html_has": "customElements.define('service-card'" } }
+  ]
+}

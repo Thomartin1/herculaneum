@@ -1,0 +1,144 @@
+// Workspaces (organisations). "Everyone" on a document means everyone in its workspace.
+//   single  one workspace; everyone who may sign in joins it. The default, for a company hosting its own server.
+//   multi   each person starts with their own; they create others, invite by email, and may let a domain join by itself.
+// People removed from a workspace stay recorded as removed, so that automatic joining does not bring them back.
+import { isEmail } from './emails.js';
+
+export const DEFAULT_WORKSPACE = 'w1';
+export const ROLES = ['admin', 'member'];
+/** Domains anyone can get an address on: they never identify a company. */
+const PUBLIC_DOMAINS = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'hotmail.fr', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.fr', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.de', 'web.de', 'mail.com', 'yandex.com', 'zoho.com', 'fastmail.com', 'hey.com', 'orange.fr', 'free.fr', 'laposte.net', 'wanadoo.fr', 'sfr.fr', 't-online.de', 'qq.com', '163.com', 'privaterelay.appleid.com', 'private.icloud.com']);
+
+const domainOf = (email) => String(email ?? '').split('@')[1]?.toLowerCase() ?? '';
+const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const no = (reason, message) => ({ ok: false, reason, message });
+
+export class Workspaces {
+  constructor(store, { mode = 'single', admins = [], maxOwned = 0, now = () => Date.now() } = {}) {
+    if (!['single', 'multi'].includes(mode)) throw new Error('HERC_WORKSPACES must be "single" or "multi"');
+    Object.assign(this, { store, mode, admins: new Set(admins), maxOwned, now });
+  }
+  _log(ws, actor, type, data = {}) { this.store.appendAudit(`ws:${ws}`, { at: this.now(), actor, type, data }); }
+  _isAdmin(ws, user) { return this.store.workspaceRole(ws, user) === 'admin'; }
+
+  /** Every time a person shows up: take their invitations, apply domain joining, and make sure they have somewhere to work. */
+  arrive({ id, email = null, name = 'me' }) {
+    const s = this.store;
+    const invites = email ? s.workspaceInvitesFor(email) : [];
+    const domain = domainOf(email);
+    const joins = domain && this.mode === 'multi' ? s.workspacesJoinableBy(domain, id) : [];
+    const serverAdmin = !!email && this.admins.has(email);
+    const held = s.workspaceRole(DEFAULT_WORKSPACE, id, { removed: true });
+    const needsDefault = !held && (this.mode === 'single' || !email);
+    const needsOwn = this.mode === 'multi' && !!email && !invites.length && !joins.length && !s.workspacesOf(id).length;
+    const promote = serverAdmin && held === 'member';
+    if (!invites.length && !joins.length && !needsDefault && !needsOwn && !promote) return;
+    s.tx(() => {
+      for (const i of invites) {
+        s.putWorkspaceMember(i.workspaceId, id, i.role, this.now());
+        this._log(i.workspaceId, i.by, 'workspace.join', { user: id, via: 'invite', invite: i.id });
+        s.deleteWorkspaceInvite(i.id);
+      }
+      for (const ws of joins) {
+        s.putWorkspaceMember(ws, id, 'member', this.now());
+        this._log(ws, id, 'workspace.join', { user: id, via: 'domain' });
+      }
+      if (needsDefault) {
+        // Whoever runs the server from its own machine ("me") administers it until someone signs in and takes over.
+        const first = !this.admins.size && (!!email || id === 'me') && !s.workspaceMembers(DEFAULT_WORKSPACE).some((m) => m.role === 'admin');
+        s.putWorkspaceMember(DEFAULT_WORKSPACE, id, serverAdmin || first ? 'admin' : 'member', this.now());
+        this._log(DEFAULT_WORKSPACE, id, 'workspace.join', { user: id, via: 'sign-in' });
+      }
+      if (needsOwn) this._create(`${clean(name).slice(0, 60) || 'My'}'s space`, id);
+      if (promote) s.putWorkspaceMember(DEFAULT_WORKSPACE, id, 'admin', this.now());
+    });
+  }
+
+  list(user) { return this.store.workspacesOf(user); }
+  /** Where a new document goes when nothing is said. */
+  home(user) { return this.store.workspacesOf(user)[0]?.id ?? DEFAULT_WORKSPACE; }
+
+  _create(name, by) {
+    const id = `w${this.store.nextCounter('workspace')}`;
+    this.store.putWorkspace({ id, name, createdBy: by, at: this.now() });
+    this.store.putWorkspaceMember(id, by, 'admin', this.now());
+    this._log(id, by, 'workspace.create', { name });
+    return id;
+  }
+  create(name, by) {
+    if (this.mode !== 'multi') return no('forbidden', 'this server has a single workspace');
+    const n = clean(name);
+    if (!n || n.length > 80) return no('invalid', 'a workspace name has 1 to 80 characters');
+    if (this.maxOwned && this.store.countWorkspacesCreatedBy(by) >= this.maxOwned) return no('quota', `you can create at most ${this.maxOwned} workspaces`);
+    return { ok: true, id: this.store.tx(() => this._create(n, by)) };
+  }
+
+  view(ws, user) {
+    const role = this.store.workspaceRole(ws, user);
+    if (!role) return null;
+    const w = this.store.getWorkspace(ws);
+    return {
+      id: w.id, name: w.name, role, mode: this.mode, joinDomain: w.joinDomain,
+      members: this.store.workspaceMembers(ws), invites: role === 'admin' ? this.store.workspaceInvites(ws) : [],
+    };
+  }
+
+  /** `adminEmail` is the address of the admin doing it: a workspace can only open itself to its admin's own domain. */
+  update(ws, { name, joinDomain }, by, adminEmail) {
+    if (!this._isAdmin(ws, by)) return no('forbidden');
+    const w = this.store.getWorkspace(ws);
+    const next = { name: w.name, joinDomain: w.joinDomain };
+    if (name !== undefined) {
+      next.name = clean(name);
+      if (!next.name || next.name.length > 80) return no('invalid', 'a workspace name has 1 to 80 characters');
+    }
+    if (joinDomain !== undefined) {
+      const d = clean(joinDomain).toLowerCase().replace(/^@/, '') || null;
+      if (d) {
+        if (this.mode !== 'multi') return no('invalid', 'everyone who signs in already joins this workspace');
+        if (PUBLIC_DOMAINS.has(d)) return no('invalid', `anyone can get an address at ${d}, so it cannot open a workspace`);
+        if (d !== domainOf(adminEmail)) return no('invalid', 'you can only open the workspace to the domain of your own address');
+      }
+      next.joinDomain = d;
+    }
+    this.store.tx(() => { this.store.updateWorkspace(ws, next); this._log(ws, by, 'workspace.update', next); });
+    return { ok: true, ...next };
+  }
+
+  /** `user` is the account for this address when there is one; otherwise the invitation waits. */
+  add(ws, { email, user = null, role = 'member' }, by) {
+    if (!this._isAdmin(ws, by)) return no('forbidden');
+    if (!ROLES.includes(role)) return no('invalid', 'a role is admin or member');
+    const address = String(email ?? '').trim().toLowerCase();
+    if (!user && !isEmail(address)) return no('invalid', 'a valid email address is required');
+    if (user && role !== 'admin' && this._lastAdmin(ws, user)) return no('last-owner', 'a workspace needs at least one admin');
+    return this.store.tx(() => {
+      if (user) {
+        this.store.putWorkspaceMember(ws, user, role, this.now());
+        this._log(ws, by, 'workspace.member', { user, role });
+        return { ok: true };
+      }
+      const id = this.store.putWorkspaceInvite({ workspaceId: ws, email: address, role, by, at: this.now() });
+      this._log(ws, by, 'workspace.invite', { invite: id, role });
+      return { ok: true, invited: true, invite: id };
+    });
+  }
+  _lastAdmin(ws, user) {
+    const admins = this.store.workspaceMembers(ws).filter((m) => m.role === 'admin');
+    return admins.length === 1 && admins[0].id === user;
+  }
+  /** Admins remove anyone; anyone can leave. */
+  remove(ws, { user = null, invite = null }, by) {
+    if (invite !== null) {
+      if (!this._isAdmin(ws, by)) return no('forbidden');
+      if (!this.store.workspaceInvites(ws).some((i) => i.id === invite)) return no('invalid', 'no such invitation');
+      this.store.tx(() => { this.store.deleteWorkspaceInvite(invite); this._log(ws, by, 'workspace.uninvite', { invite }); });
+      return { ok: true };
+    }
+    if (!this._isAdmin(ws, by) && user !== by) return no('forbidden');
+    if (!this.store.workspaceRole(ws, user)) return no('invalid', 'not a member');
+    if (this._lastAdmin(ws, user)) return no('last-owner', 'a workspace needs at least one admin');
+    this.store.tx(() => { this.store.putWorkspaceMember(ws, user, 'removed', this.now()); this._log(ws, by, 'workspace.remove', { user }); });
+    return { ok: true };
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "title": "Q1 plan: fewer late deliveries",
+  "kind": "slide deck: one section per slide, keyboard navigation, speaker notes",
+  "stresses": ["reordering slides", "splitting a crowded slide in two", "a change of tone over many blocks, accepted in part", "a proposal that claims to be a restyle but changes structure", "merging bullets", "a proposal whose target is deleted by someone else"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "section.slide", "count": 6 }, { "at": "aside.notes", "count": 5 }], "scripts_ok": true, "verify": true } },
+
+    { "do": "comment", "as": "robin", "name": "tone", "at": "#s-plan", "body": "@claude this reads like an advert. Plain words, on this slide and anywhere else in the deck.",
+      "agent": { "reply": "Proposed three rewordings. The other slides were already plain. Each can be accepted on its own.", "intent": "Plain wording instead of sales language", "kind": "restyle",
+        "ops": [
+          { "op": "replace", "block": "li~revolutionary", "html": "A readiness signal that restaurants send when the bag is sealed, not when cooking ends." },
+          { "op": "replace", "block": "li~World-class", "html": "Entrance notes for the 200 busiest buildings." },
+          { "op": "replace", "block": "#s-end h1", "html": "Target: 5% late by the end of March." }
+        ] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "tone" }, "kind": "restyle", "ops": 3 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "tone" }, "items": [0, 1], "note": "He takes the two bullets and not the closing line.",
+      "expect": { "status": 200, "text_lacks": ["revolutionary", "World-class"], "text_has": "5% by the end of March.", "proposal": { "ref": { "thread": "tone" }, "status": "open", "ops": 1 } } },
+    { "do": "reject", "as": "robin", "proposal": { "thread": "tone" }, "reason": "I like the closing line as it is.", "expect": { "status": 200, "proposal": { "ref": { "thread": "tone" }, "status": "rejected" }, "text_has": "5% by the end of March." } },
+
+    { "do": "comment", "as": "marco", "name": "rain", "at": "li~Rain:", "quote": "fewer couriers are online", "body": "How many fewer? I have heard 15%.", "expect": { "status": 201 } },
+    { "do": "comment", "as": "ines", "name": "crowd", "at": "#s-why ul", "body": "@claude six bullets is a wall. Keep the two that matter on this slide, move the other four to a second slide called \"Smaller causes\".",
+      "agent": { "reply": "Proposed: a new slide after this one holding the four smaller causes, and the four removed from here. I could not move them: a move needs a destination that already exists, and the new slide does not exist until this is accepted. So they are retyped, and the comment on the rain bullet will lose its place.", "intent": "Split \"Why it happens\" into two slides",
+        "ops": [
+          { "op": "insert", "after": "#s-why", "html": "<section class=\"slide\" id=\"s-why2\"><h2>Smaller causes</h2><ul><li>Couriers wait at the wrong entrance of large buildings.</li><li>Rain: demand rises and fewer couriers are online.</li><li>Address pins that are off by a block in new neighbourhoods.</li><li>Handover to the customer takes longer in buildings without a lift.</li></ul><aside class=\"notes\"><p>Skip if short on time.</p></aside></section>" },
+          { "op": "delete", "block": "li~wrong entrance" }, { "op": "delete", "block": "li~Rain:" }, { "op": "delete", "block": "li~Address pins" }, { "op": "delete", "block": "li~without a lift" }
+        ] },
+      "note": "Ops address blocks that exist. Nothing can be moved into a block that the same proposal creates, so \"move these to a new slide\" becomes delete and retype.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "crowd" }, "ops": 5 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "crowd" },
+      "expect": { "status": 200, "blocks": [{ "at": "section.slide", "count": 7 }, { "at": "#s-why li", "count": 2 }, { "at": "#s-why2 li", "count": 4 }], "order": [["#s-why", "#s-why2"], ["#s-why2", "#s-plan"]], "scripts_ok": true, "thread": { "ref": "rain", "state": "orphaned" } },
+      "wish": { "feature": "new", "why": "Content that is only relocated into a new container should keep its identity, so comments on it follow.", "expect": { "thread": { "ref": "rain", "state": "ok" } } } },
+
+    { "do": "comment", "as": "marco", "name": "bullets", "at": "li~Cap batches at two", "body": "@claude make the plan slide match: bold lead-in for each bullet",
+      "agent": { "reply": "Proposed.", "intent": "Bold lead-ins on the plan slide", "kind": "restyle",
+        "ops": [{ "op": "replace", "block": "li~Cap batches at two", "html": "<strong>Smaller batches.</strong> Cap at two on Friday and Saturday evenings." }, { "op": "insert", "after": "li~Cap batches at two", "html": "<li><strong>Owner.</strong> Ines.</li>" }] },
+      "note": "The scripted answer calls itself a restyle and slips in a new bullet. A restyle may not change structure: the engine refuses, and the agent says so in the thread.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "open_proposals": 0, "thread": { "ref": "bullets", "last_by": "claude", "last_has": "restyle" }, "revs": 0 } },
+
+    { "do": "comment", "as": "ines", "name": "merge", "at": "#s-why2 ul", "body": "@claude pins and entrances are the same problem (finding the door). One bullet.",
+      "agent": { "reply": "Proposed merging the two.", "intent": "Merge the entrance and address-pin bullets", "ops": [{ "op": "merge", "block": "li~wrong entrance", "absorb": ["li~Address pins"], "html": "Finding the door: wrong entrance at large buildings, and address pins off by a block in new neighbourhoods." }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "comment", "as": "marco", "name": "pins", "at": "li~Address pins", "quote": "off by a block", "body": "Do we have a number for this?", "expect": { "status": 201 } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "merge" }, "note": "Marco's comment was on the bullet that gets absorbed. It should follow the text into the merged bullet.",
+      "expect": { "status": 200, "blocks": [{ "at": "#s-why2 li", "count": 3 }], "thread": { "ref": "pins", "state": "moved" } } },
+
+    { "do": "comment", "as": "marco", "name": "ask", "at": "#s-ask p", "quote": "Two engineers for six weeks", "body": "@claude say which team they come from: platform",
+      "agent": { "reply": "Proposed.", "intent": "Name the team the two engineers come from", "ops": [{ "op": "patch", "block": "#s-ask p", "find": "Two engineers for six weeks", "replace": "Two platform engineers for six weeks" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "edit", "as": "robin", "ops": [{ "op": "delete", "block": "#s-ask" }], "regen": { "obsolete": "The \"What we need\" slide was deleted." },
+      "note": "Robin deletes the whole slide before the proposal is reviewed. There is nothing left to change: the proposal closes itself and says why.",
+      "expect": { "ok": true, "blocks": [{ "at": "section.slide", "count": 6 }, { "at": "#s-ask", "exists": false }], "proposal": { "ref": { "thread": "ask" }, "status": "obsolete", "reason_has": "deleted" }, "open_proposals": 0, "thread": { "ref": "ask", "state": "orphaned" } } },
+
+    { "do": "comment", "as": "ines", "name": "order", "at": "#s-number", "body": "@claude open with the number, then the title slide",
+      "agent": { "reply": "Proposed.", "intent": "Put the 7.4% slide first", "ops": [{ "op": "move", "block": "#s-number", "after": "#bar" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "order" }, "expect": { "status": 200, "order": [["#s-number", "#s-title"], ["#bar", "#s-number"]] } },
+
+    { "do": "comment", "as": "marco", "name": "notes", "at": "#s-why aside", "quote": "about 60% of late minutes", "body": "@claude is this in the deck anywhere the audience can see it?",
+      "agent": { "reply": "No. It is only in the speaker notes of this slide, which the audience does not see unless you press N. If it matters, it could go under the two bullets." },
+      "note": "A question about hidden content (speaker notes).",
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0, "blocks": [{ "at": "section.slide", "count": 6 }] } }
+  ]
+}

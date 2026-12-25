@@ -1,0 +1,11 @@
+  /* what each step shows */
+  .stage[data-step="1"] #pin-a, .stage[data-step="2"] #pin-a, .stage[data-step="3"] #pin-a { opacity: 1; transform: none; }
+  .stage[data-step="2"] #pin-b, .stage[data-step="3"] #pin-b, .stage[data-step="4"] #pin-b { opacity: 1; transform: none; }
+  .stage[data-step="1"] #r1, .stage[data-step="2"] #r1, .stage[data-step="3"] #r1, .stage[data-step="4"] #r1, .stage[data-step="5"] #r1, .stage[data-step="6"] #r1 { stroke-dashoffset: 0; }
+  .stage[data-step="3"] #r2, .stage[data-step="4"] #r2, .stage[data-step="5"] #r2, .stage[data-step="6"] #r2 { stroke-dashoffset: 0; }
+  .stage[data-step="4"] #r3, .stage[data-step="5"] #r3, .stage[data-step="6"] #r3 { stroke-dashoffset: 0; }
+  .stage[data-step="6"] #r4 { stroke-dashoffset: 0; }
+  .stage[data-step="3"] #bag-a, .stage[data-step="4"] #bag-a { opacity: 1; }
+  .stage[data-step="4"] #bag-b, .stage[data-step="5"] #bag-b { opacity: 1; }
+  .stage[data-step="4"] .puddle, .stage[data-step="5"] .puddle, .stage[data-step="6"] .puddle { opacity: .35; }
+  .stage[data-step="5"] #home-a .door, .stage[data-step="6"] #home-a .door, .stage[data-step="6"] #home-b .door { fill: var(--lit); }

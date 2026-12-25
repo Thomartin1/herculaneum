@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How two orders become one trip</title>
+<style>
+  body { font: 16px/1.55 system-ui, sans-serif; background: #0f172a; color: #e2e8f0; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; }
+  canvas { width: 100%; height: auto; background: #1e293b; border-radius: 12px; display: block; }
+  .controls { display: flex; gap: .6rem; align-items: center; margin: .8rem 0 1.4rem; }
+  button { font: inherit; padding: .35rem .9rem; border-radius: 8px; border: 1px solid #475569; background: #334155; color: inherit; cursor: pointer; }
+  #phase { color: #94a3b8; font-size: .9rem; }
+  .pulse { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #f59e0b; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.8); opacity: .4; } }
+  ol li { margin: .4rem 0; }
+  .legend span { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin: 0 .3rem 0 .9rem; }
+</style>
+</head>
+<body>
+<h1><span class="pulse"></span> How two orders become one trip</h1>
+<p id="intro">When two orders from nearby restaurants are going the same way, one courier can carry both. The animation shows the courier collecting order A, then order B, then dropping them off in the order that keeps both customers waiting least.</p>
+
+<canvas id="stage" width="720" height="300" aria-label="Animation of a courier picking up two orders and delivering them"></canvas>
+<div class="controls">
+  <button id="toggle" type="button">Pause</button>
+  <button id="restart" type="button">Restart</button>
+  <span id="phase">Heading to restaurant A</span>
+</div>
+
+<ol id="steps">
+  <li>The courier accepts order A and rides to the first restaurant.</li>
+  <li>While the food is being packed, order B appears 400 metres away. The system checks that the detour costs customer A less than three minutes.</li>
+  <li>The courier picks up B, then delivers A first because A has been waiting longer.</li>
+  <li>B is delivered last. Both customers were told the new arrival time as soon as the batch was formed.</li>
+</ol>
+
+<script>
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  const SPEED = 0.6; // fraction of the route per ten seconds
+  const STOPS = [
+    { x: 60, y: 240, label: 'Start', color: '#94a3b8' },
+    { x: 220, y: 80, label: 'Restaurant A', color: '#38bdf8' },
+    { x: 380, y: 200, label: 'Restaurant B', color: '#a78bfa' },
+    { x: 540, y: 70, label: 'Customer A', color: '#38bdf8' },
+    { x: 660, y: 230, label: 'Customer B', color: '#a78bfa' },
+  ];
+  const PHASES = ['Heading to restaurant A', 'Heading to restaurant B', 'Delivering order A', 'Delivering order B', 'Done'];
+  let progress = 0, running = true, last = null;
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#475569'; ctx.setLineDash([6, 6]); ctx.beginPath();
+    STOPS.forEach((s, i) => (i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y))); ctx.stroke(); ctx.setLineDash([]);
+    for (const s of STOPS) {
+      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#e2e8f0'; ctx.font = '13px system-ui'; ctx.fillText(s.label, s.x - 30, s.y - 16);
+    }
+    const legs = STOPS.length - 1;
+    const at = Math.min(progress * legs, legs - 0.0001);
+    const i = Math.floor(at), f = at - i;
+    const x = STOPS[i].x + (STOPS[i + 1].x - STOPS[i].x) * f;
+    const y = STOPS[i].y + (STOPS[i + 1].y - STOPS[i].y) * f;
+    ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill();
+    document.getElementById('phase').textContent = progress >= 1 ? PHASES[4] : PHASES[i];
+  }
+
+  function step(t) {
+    if (last !== null && running) progress = Math.min(1, progress + ((t - last) / 10000) * SPEED);
+    last = t;
+    draw();
+    requestAnimationFrame(step);
+  }
+
+  document.getElementById('toggle').addEventListener('click', (e) => {
+    running = !running;
+    e.target.textContent = running ? 'Pause' : 'Play';
+  });
+  document.getElementById('restart').addEventListener('click', () => { progress = 0; running = true; document.getElementById('toggle').textContent = 'Pause'; });
+  requestAnimationFrame(step);
+</script>
+</body>
+</html>

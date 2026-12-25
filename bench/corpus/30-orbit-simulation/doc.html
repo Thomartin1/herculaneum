@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why orbits are ellipses: a small simulation</title>
+<style>
+  :root { --bg: #05070f; --panel: #0f1424; --ink: #e9ecf5; --muted: #8d96ad; --line: #232a40; --sun: #ffd166; --a: #4cc9f0; --b: #f72585; --c: #b8f2a1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 64rem; margin: 0 auto; padding: 2rem 1.2rem 4rem; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1.5rem; }
+  h1 { grid-column: 1 / -1; font-size: clamp(1.7rem, 4vw, 2.5rem); line-height: 1.15; margin: 0; }
+  .lede { grid-column: 1 / -1; color: var(--muted); max-width: 46rem; margin: 0; }
+  figure { margin: 0; }
+  canvas { width: 100%; height: auto; aspect-ratio: 1; display: block; background: radial-gradient(circle at 50% 50%, #0c1230, #05070f 70%); border: 1px solid var(--line); border-radius: 16px; touch-action: none; }
+  figcaption { color: var(--muted); font-size: .85rem; margin-top: .5rem; }
+  .controls { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1rem 1.2rem; display: grid; gap: .9rem; align-content: start; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: .2rem .8rem; align-items: center; }
+  .row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--a); }
+  .row output { font: 13px ui-monospace, Menlo, monospace; color: var(--muted); }
+  .buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+  button { font: inherit; background: #1a2140; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: .35rem .8rem; cursor: pointer; }
+  button:hover { border-color: var(--a); }
+  dl.readout { display: grid; grid-template-columns: auto 1fr; gap: .15rem .8rem; margin: 0; font: 13px ui-monospace, Menlo, monospace; } dl.readout dt { color: var(--muted); } dl.readout dd { margin: 0; }
+  .text { grid-column: 1 / -1; max-width: 46rem; }
+  .text h2 { font-size: 1.2rem; margin: 1.6rem 0 .3rem; }
+  .law { font: italic 1.25rem Georgia, serif; text-align: center; margin: 1rem 0; color: var(--sun); }
+  .legend i { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin: 0 .3rem 0 .8rem; vertical-align: -1px; }
+  @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Why orbits are ellipses</h1>
+  <p class="lede" id="lede">A planet is always falling towards its star and always missing. Change how hard you throw it and watch the shape of the miss.</p>
+
+  <figure>
+    <canvas id="sky" width="640" height="640" aria-label="Simulation of bodies orbiting a star, with their trails"></canvas>
+    <figcaption>Drag on the picture to throw a new body: the length of the drag sets its speed. Distances and sizes are not to scale.</figcaption>
+  </figure>
+
+  <div class="controls">
+    <div class="row"><label for="mass">Mass of the star</label><output id="o-mass"></output><input id="mass" type="range" min="0.4" max="2.5" step="0.1" value="1"></div>
+    <div class="row"><label for="speed">Time</label><output id="o-speed"></output><input id="speed" type="range" min="0" max="4" step="0.25" value="1"></div>
+    <div class="row"><label for="trail">Trail length</label><output id="o-trail"></output><input id="trail" type="range" min="0" max="600" step="20" value="300"></div>
+    <div class="buttons">
+      <button type="button" id="pause">Pause</button>
+      <button type="button" id="reset">Reset</button>
+      <button type="button" id="circle">Add a circular orbit</button>
+    </div>
+    <dl class="readout" id="readout">
+      <dt>Bodies</dt><dd id="r-n">–</dd>
+      <dt>Blue: period</dt><dd id="r-period">–</dd>
+      <dt>Blue: nearest / farthest</dt><dd id="r-apsides">–</dd>
+      <dt>Energy drift</dt><dd id="r-drift">–</dd>
+    </dl>
+    <p class="legend"><i style="background:var(--a)"></i>near-circle<i style="background:var(--b)"></i>long ellipse<i style="background:var(--c)"></i>yours</p>
+  </div>
+
+  <div class="text">
+    <h2>What you are looking at</h2>
+    <p id="p-force">Each body feels one force, pointing at the star, and that force weakens with the square of the distance:</p>
+    <p class="law">a = − G M r / |r|³</p>
+    <p id="p-ellipse">Nothing in that rule mentions ellipses. They appear because of it: with a force that falls off as the inverse square, every path that stays bound closes on itself after one turn, and the closed curve is an ellipse with the star at one focus. With any other power, the orbit would not close and the long axis would slowly swing round.</p>
+    <h2>Things to try</h2>
+    <ul id="try">
+      <li>Make the star heavier while the blue planet is at its farthest point. The orbit shrinks and speeds up.</li>
+      <li>Throw a body very gently from far away. It falls almost straight in, swings round, and climbs back out to where it started.</li>
+      <li>Set Time to 4 and watch the energy drift. It should stay under one part in a thousand.</li>
+    </ul>
+    <h2>How it is computed</h2>
+    <p id="p-method">Positions and velocities are advanced with the leapfrog method, 240 small steps per second of screen time. Leapfrog does not conserve energy exactly, but its error does not accumulate, which is why the orbits stay closed for as long as you care to watch.</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  const cv = document.getElementById('sky'), g = cv.getContext('2d');
+  const C = cv.width / 2;
+  const G = 4000000;          // strength of gravity in screen units
+  const SUBSTEPS = 4;         // integration steps per frame
+  const DT = 1 / 240;         // seconds per step
+  const COLORS = { a: '#4cc9f0', b: '#f72585', c: '#b8f2a1' };
+  const $ = (id) => document.getElementById(id);
+  let M = 1, running = true, bodies = [], drag = null, e0 = null, lastCross = null, period = null;
+
+  function circular(r, color) { const v = Math.sqrt(G * M / r); return { x: r, y: 0, vx: 0, vy: -v, color, trail: [], min: r, max: r }; }
+  function start() {
+    bodies = [circular(120, COLORS.a), { x: -90, y: 0, vx: 0, vy: 150, color: COLORS.b, trail: [], min: 90, max: 90 }];
+    e0 = null; lastCross = null; period = null;
+  }
+  function accel(b) { const r2 = b.x * b.x + b.y * b.y, r = Math.sqrt(r2), k = -G * M / (r2 * r); return [k * b.x, k * b.y]; }
+  function step(dt) {
+    for (const b of bodies) {
+      let [ax, ay] = accel(b);
+      b.vx += ax * dt / 2; b.vy += ay * dt / 2;
+      const yBefore = b.y;
+      b.x += b.vx * dt; b.y += b.vy * dt;
+      [ax, ay] = accel(b);
+      b.vx += ax * dt / 2; b.vy += ay * dt / 2;
+      const r = Math.hypot(b.x, b.y);
+      b.min = Math.min(b.min, r); b.max = Math.max(b.max, r);
+      if (b === bodies[0] && yBefore > 0 && b.y <= 0 && b.x > 0) { if (lastCross !== null) period = clock - lastCross; lastCross = clock; }
+    }
+    bodies = bodies.filter((b) => { const r = Math.hypot(b.x, b.y); return r > 8 && r < 2000; }); // swallowed by the star, or gone
+    clock += dt;
+  }
+  let clock = 0;
+  function energy() { let e = 0; for (const b of bodies) e += 0.5 * (b.vx * b.vx + b.vy * b.vy) - G * M / Math.hypot(b.x, b.y); return e; }
+
+  function draw() {
+    g.clearRect(0, 0, cv.width, cv.height);
+    const keep = Number($('trail').value);
+    for (const b of bodies) {
+      b.trail.push([b.x, b.y]); while (b.trail.length > keep) b.trail.shift();
+      g.strokeStyle = b.color; g.globalAlpha = 0.55; g.lineWidth = 1.5; g.beginPath();
+      b.trail.forEach(([x, y], i) => (i ? g.lineTo(C + x, C + y) : g.moveTo(C + x, C + y))); g.stroke(); g.globalAlpha = 1;
+      g.fillStyle = b.color; g.beginPath(); g.arc(C + b.x, C + b.y, 5, 0, 6.2832); g.fill();
+    }
+    const glow = g.createRadialGradient(C, C, 2, C, C, 26 + 8 * M);
+    glow.addColorStop(0, '#fff7d6'); glow.addColorStop(0.35, '#ffd166'); glow.addColorStop(1, 'rgba(255,209,102,0)');
+    g.fillStyle = glow; g.beginPath(); g.arc(C, C, 26 + 8 * M, 0, 6.2832); g.fill();
+    if (drag) { g.strokeStyle = COLORS.c; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(C + drag.x0, C + drag.y0); g.lineTo(C + drag.x1, C + drag.y1); g.stroke(); g.setLineDash([]); }
+  }
+  function readout() {
+    $('o-mass').textContent = M.toFixed(1) + ' suns'; $('o-speed').textContent = Number($('speed').value).toFixed(2) + '×'; $('o-trail').textContent = $('trail').value + ' points';
+    $('r-n').textContent = bodies.length;
+    $('r-period').textContent = period ? period.toFixed(2) + ' s' : 'measuring…';
+    const b = bodies[0]; $('r-apsides').textContent = b ? Math.round(b.min) + ' / ' + Math.round(b.max) : '–';
+    const e = energy(); if (e0 === null) e0 = e; $('r-drift').textContent = e0 ? (Math.abs((e - e0) / e0) * 100).toFixed(4) + ' %' : '–';
+  }
+  function frame() {
+    if (running) { const n = Math.round(SUBSTEPS * Number($('speed').value)); for (let i = 0; i < n; i++) step(DT); }
+    draw(); readout();
+    requestAnimationFrame(frame);
+  }
+
+  // throwing a body
+  const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width - C, (e.clientY - r.top) * cv.height / r.height - C]; };
+  cv.addEventListener('pointerdown', (e) => { const [x, y] = at(e); drag = { x0: x, y0: y, x1: x, y1: y }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => { if (drag) [drag.x1, drag.y1] = at(e); });
+  cv.addEventListener('pointerup', () => {
+    if (!drag) return;
+    bodies.push({ x: drag.x0, y: drag.y0, vx: (drag.x1 - drag.x0) * 1.5, vy: (drag.y1 - drag.y0) * 1.5, color: COLORS.c, trail: [], min: 1e9, max: 0 });
+    drag = null; e0 = null;
+  });
+  $('mass').addEventListener('input', (e) => { M = Number(e.target.value); e0 = null; bodies.forEach((b) => { b.min = 1e9; b.max = 0; }); });
+  $('pause').addEventListener('click', (e) => { running = !running; e.target.textContent = running ? 'Pause' : 'Resume'; });
+  $('reset').addEventListener('click', () => { M = 1; $('mass').value = 1; start(); });
+  $('circle').addEventListener('click', () => { bodies.push(circular(60 + Math.random() * 200, COLORS.c)); e0 = null; });
+  start();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

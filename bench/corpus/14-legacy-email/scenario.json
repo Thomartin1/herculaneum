@@ -1,0 +1,43 @@
+{
+  "title": "January partner newsletter",
+  "kind": "old-style HTML email: layout tables, <font> and <center>, unclosed paragraphs, entities, mail-merge placeholders",
+  "stresses": ["markup a parser has to repair (unclosed <p>, a table inside a paragraph)", "upper-case tags and presentational attributes", "entities (&amp; &nbsp; &mdash;) in text that gets patched", "a button that is a link in a table cell: its address has an ampersand", "lines separated by <br> inside one cell", "conditional comments and mail-merge placeholders must survive untouched"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "note": "Whatever the parser repaired, no content may be lost and the merge placeholders and Outlook comment must be intact.", "expect": { "text_has": ["Hi there,", "payouts land on Wednesdays", "jackets, gloves & overshoes", "Shop winter gear", "Q&A with the operations team", "© 2027"], "html_has": ["<!--[if mso]>", "unsubscribe?id=%%ID%%", "open.gif?id=%%ID%%", "utm_source=nl31&amp;utm_medium=email"], "blocks": [{ "at": "center", "count": 1 }, { "at": "font", "exists": false }, { "at": "#payday", "text_lacks": "Winter gear" }, { "at": "td", "count": 5 }], "verify": true } },
+
+    { "do": "comment", "as": "ines", "name": "cta", "at": "#cta", "body": "@claude the shop moved to https, and the button should say \"Get 30% off\"",
+      "agent": { "reply": "Proposed: https in the address, new label, tracking parameters kept.", "intent": "Button: https address and new label", "ops": [{ "op": "replace", "block": "#cta", "html": "<a href=\"https://shop.example/partners?utm_source=nl31&amp;utm_medium=email\" style=\"color:#ffffff;font-family:Arial;font-weight:bold;text-decoration:none\">Get 30% off</a>" }] },
+      "note": "The link is inline, so the edit rewrites the cell. Its inline style and the &amp; in the address must come through intact.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "cta" }, "expect": { "status": 200, "blocks": [{ "at": "#cta", "text_has": "Get 30% off", "html_has": ["href=\"https://shop.example/partners?utm_source=nl31&amp;utm_medium=email\"", "text-decoration:none", "bgcolor=\"#e4572e\""] }] } },
+
+    { "do": "comment", "as": "marco", "name": "amp", "at": "#gear", "quote": "jackets, gloves & overshoes", "body": "@claude add helmets to the list, and it's 25% not 30%",
+      "agent": { "reply": "Proposed both. The button I just saw in the thread history says \"Get 30% off\": that needs the same change, tell me if you want it.", "intent": "Gear discount 25%, and helmets in the list", "ops": [{ "op": "patch", "block": "#gear", "find": "30% off", "replace": "25% off" }, { "op": "patch", "block": "#gear", "find": "jackets, gloves &amp; overshoes", "replace": "jackets, gloves, helmets &amp; overshoes" }] },
+      "note": "The quote is how a person sees it (&); the source has &amp;. Two patches on one block in one proposal.",
+      "expect": { "status": 201, "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "amp" }, "expect": { "status": 200, "blocks": [{ "at": "#gear", "text_has": ["25% off", "jackets, gloves, helmets & overshoes", "until 31 January"], "html_has": "gloves, helmets &amp; overshoes" }], "text_has": "Get 30% off" } },
+
+    { "do": "comment", "as": "robin", "name": "date", "at": "#dates", "quote": "26 February", "body": "@claude the Q&A moved to 27 February, 18:00",
+      "agent": { "reply": "Proposed.", "intent": "Q&A moved to 27 February, 18:00", "kind": "typo", "ops": [{ "op": "patch", "block": "#dates", "find": "26 February – Q&amp;A with the operations team, online, 18:30", "replace": "27 February – Q&amp;A with the operations team, online, 18:00" }] },
+      "note": "One line among three in the same cell, separated by line breaks. The source had &ndash;; after parsing it is the character itself.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "date" }, "expect": { "status": 200, "blocks": [{ "at": "#dates", "text_has": ["12 February – Safety workshop", "27 February – Q&A with the operations team, online, 18:00", "5 March – Spring bike check"], "html_has": "<br>" }] } },
+
+    { "do": "comment", "as": "ines", "name": "dark", "at": "td~Partner News", "body": "@claude header should be our new green #0b5d3b",
+      "agent": { "reply": "Proposed.", "intent": "Header background in the new green", "kind": "restyle", "ops": [{ "op": "attr", "block": "td~Partner News", "set": { "bgcolor": "#0b5d3b" } }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "dark" }, "expect": { "status": 200, "blocks": [{ "at": "td~Partner News", "attr": { "bgcolor": "#0b5d3b", "align": "center" }, "html_has": "<font face=\"Arial\" color=\"#ffffff\" size=\"5\">" }] } },
+
+    { "do": "propose", "as": "marco", "name": "nofoot", "intent": "The tracking pixel is creepy, remove it", "ops": [{ "op": "delete", "block": "#footer img" }], "note": "The pixel is an image, so it is a block and can be deleted on its own. But it sits in the footer cell beside text.", "expect": { "status": 201 } },
+    { "do": "accept", "as": "robin", "proposal": "nofoot", "expect": { "status": 200, "html_lacks": "open.gif", "html_has": "unsubscribe?id=%%ID%%", "blocks": [{ "at": "#footer", "text_has": "Example Foods Ltd" }] } },
+    { "do": "comment", "as": "robin", "name": "year", "at": "#footer", "quote": "High Street 1, Marlow", "body": "@claude we moved: Harbour Road 4, Marlow",
+      "agent": { "reply": "Proposed.", "intent": "New company address in the footer", "kind": "typo", "ops": [{ "op": "patch", "block": "#footer", "find": "High Street 1, Marlow", "replace": "Harbour Road 4, Marlow" }] },
+      "note": "With the image gone, the footer is plain text and can be patched.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "year" }, "expect": { "status": 200, "text_has": "Harbour Road 4, Marlow © 2027" } },
+    { "do": "pull", "as": "robin", "name": "out" },
+    { "do": "push", "as": "robin", "from": "out", "strip_ids": true, "change": [["Issue 31", "Issue 32"]], "note": "Out to a file and back.", "expect": { "status": 200, "html_has": ["<!--[if mso]>", "unsubscribe?id=%%ID%%", "&amp;utm_medium=email"], "text_has": ["Issue 32", "Hi there,"], "thread": [{ "ref": "cta", "state": "edited" }, { "ref": "date", "state": "edited" }] } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bike maintenance agreement (draft 3)</title>
+<style>
+  body { font: 12pt/1.5 "Times New Roman", serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { text-align: center; font-size: 15pt; text-transform: uppercase; letter-spacing: .05em; }
+  ol.clauses { counter-reset: c; list-style: none; padding: 0; }
+  ol.clauses > li { counter-increment: c; margin-top: 1.2rem; }
+  ol.clauses > li > h2 { font-size: 12pt; margin: 0 0 .3rem; }
+  ol.clauses > li > h2::before { content: counter(c) ". "; }
+  ol.sub { counter-reset: s; list-style: none; padding-left: 1.6rem; }
+  ol.sub > li { counter-increment: s; margin: .3rem 0; }
+  ol.sub > li::before { content: counter(c) "." counter(s) " "; font-weight: bold; }
+  .sig { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-top: 3rem; }
+  .draft { color: #a00; text-align: center; font: 10pt system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<p class="draft">DRAFT 3 · not signed · fictional parties, for testing only</p>
+<h1>Bike maintenance agreement</h1>
+<p id="parties">Between <strong>Example Foods Ltd</strong> (the “Customer”) and <strong>Northway Bike Service Ltd</strong> (the “Supplier”).</p>
+<ol class="clauses">
+  <li id="k-scope"><h2>Scope</h2>
+    <ol class="sub">
+      <li>The Supplier maintains the Customer’s cargo bikes at the depots listed in Annex A.</li>
+      <li>Each bike receives a full service every 90 days and repairs on request.</li>
+    </ol>
+  </li>
+  <li id="k-times"><h2>Response times</h2>
+    <ol class="sub">
+      <li>The Supplier answers a repair request within 4 working hours.</li>
+      <li>A bike reported before 12:00 is back in service the next working day.</li>
+      <li>If the Supplier misses the time in clause 2.2 more than three times in a calendar month, clause 5.2 applies.</li>
+    </ol>
+  </li>
+  <li id="k-price"><h2>Prices and payment</h2>
+    <ol class="sub">
+      <li>Prices are those in Annex B and are fixed until 31 December 2027.</li>
+      <li>The Supplier invoices monthly. Payment is due 14 days from the invoice date.</li>
+    </ol>
+  </li>
+  <li id="k-liab"><h2>Liability</h2>
+    <ol class="sub">
+      <li>The Supplier’s total liability under this agreement is limited to EUR 50,000 (fifty thousand euros) per calendar year.</li>
+      <li>The limit in clause 4.1 does not apply to damage caused wilfully or by gross negligence.</li>
+    </ol>
+  </li>
+  <li id="k-term"><h2>Term and termination</h2>
+    <ol class="sub">
+      <li>This agreement runs from 1 March 2027 for 24 months.</li>
+      <li>The Customer may terminate with 30 days’ notice if clause 2.3 has applied in two consecutive months.</li>
+      <li>Either party may terminate with 90 days’ notice after the first 12 months.</li>
+    </ol>
+  </li>
+</ol>
+<div class="sig">
+  <p>For the Customer<br><br>______________________</p>
+  <p>For the Supplier<br><br>______________________</p>
+</div>
+</body>
+</html>

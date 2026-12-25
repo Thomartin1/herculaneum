@@ -1,0 +1,56 @@
+{
+  "title": "Plans and prices, 2027",
+  "kind": "tables: header, body, footer, spanning cells",
+  "stresses": ["editing one cell", "adding and reordering rows", "removing a whole column (many small ops, accepted in part)", "the same wording changed everywhere (transform) and approval of exactly what was seen", "a comment on a row that is then deleted", "numbers that must stay consistent across cells"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "tr", "count": 10 }, { "at": "td", "count": 31 }, { "at": "table", "count": 2 }], "verify": true } },
+
+    { "do": "comment", "as": "ines", "name": "price", "at": "td.num~10 €", "body": "@claude Team is 12 € from January, not 10",
+      "agent": { "reply": "Proposed. The add-on total (\"All three, 10 seats\") does not depend on the plan price, so I left it.", "intent": "Team plan price 10 € -> 12 €", "ops": [{ "op": "patch", "block": "td.num~10 €", "find": "10 €", "replace": "12 €" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "price" }, "ops": 1 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "price" }, "expect": { "status": 200, "blocks": [{ "at": "tr~Team", "text_has": "12 €", "text_lacks": "10 €" }, { "at": "tfoot", "text_has": "214 €" }] } },
+
+    { "do": "comment", "as": "marco", "name": "sso", "at": "tr~Business", "body": "@claude we need a plan between Team and Business: Growth, 17 €, 10 seats, 100 GB per seat, note says SSO included",
+      "agent": { "reply": "Proposed a Growth row between Team and Business.", "intent": "Add a Growth plan row between Team and Business", "ops": [{ "op": "insert", "after": "tr~Team", "html": "<tr><td>Growth</td><td class=\"num\">17 €</td><td class=\"num\">10</td><td>100 GB per seat</td><td>SSO included</td></tr>" }] },
+      "note": "A table row has to be parsed as a row: inserted as loose text it would lose its cells.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "sso" },
+      "expect": { "status": 200, "blocks": [{ "at": "#plans tbody tr", "count": 5 }, { "at": "tr", "count": 11 }, { "at": "tr~Growth", "html_has": ["<td class=\"num\"", "SSO included"] }, { "at": "td~SSO included", "count": 1 }], "order": [["tr~Team", "tr~Growth"], ["tr~Growth", "tr~Business"]] } },
+
+    { "do": "comment", "as": "robin", "name": "seat", "at": "#plans", "body": "@claude we say \"user\" everywhere else on the site, not \"seat\". Change it in the whole page.",
+      "agent": { "reply": "Proposed as one find-and-replace rule over the page, for \"seat\" and \"seats\". Review the list of places it touches.", "intent": "Say \"user\" instead of \"seat\" throughout the page", "kind": "restyle", "ops": [{ "op": "transform", "find": "seats", "replace": "users", "wholeWord": true }, { "op": "transform", "find": "seat", "replace": "user", "wholeWord": true }, { "op": "transform", "find": "Seats", "replace": "Users", "wholeWord": true, "caseSensitive": true }] },
+      "note": "A wording change across the page is one rule, not thirty edits. Case matters: \"Seats included\" is a column header.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "seat" }, "kind": "restyle", "fresh": true } } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "insert", "after": "tr~Agent edits", "html": "<tr><td>Guest seats</td><td class=\"num\">2 €</td><td>per seat, per month</td></tr>" }],
+      "note": "Before Robin approves, Ines adds a row that also says \"seat\". The rule would now change text he never saw.",
+      "expect": { "ok": true, "revs": 1 } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "seat" }, "seenVersion": 1, "note": "So the approval of the old view is refused, and the proposal shows the longer list.", "expect": { "status": 409, "revs": 0 } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "seat" },
+      "expect": { "status": 200, "text_lacks": ["seat", "Seat"], "text_has": ["Price per user", "Users included", "Guest users", "A user is a person who can comment or edit"], "blocks": [{ "at": "tr", "count": 12 }] } },
+
+    { "do": "comment", "as": "marco", "name": "ent", "at": "tr~Enterprise", "body": "Do we still sell the self-hosted option? Legal said to pause it.", "note": "A comment between people on a row.", "expect": { "status": 201, "thread": { "ref": "ent", "state": "ok" } } },
+    { "do": "edit", "as": "robin", "ops": [{ "op": "delete", "block": "tr~Enterprise" }], "note": "The owner deletes the row. The comment must not vanish with it.", "expect": { "ok": true, "blocks": [{ "at": "tr~Enterprise", "exists": false }], "thread": { "ref": "ent", "state": "orphaned", "status": "open" } } },
+    { "do": "reply", "as": "ines", "thread": "ent", "body": "Row is gone now. Resolving.", "expect": { "status": 201 } },
+    { "do": "resolve", "as": "marco", "thread": "ent", "note": "The person who opened a thread can resolve it.", "expect": { "status": 200, "thread": { "ref": "ent", "status": "resolved", "replies": 1 } } },
+
+    { "do": "comment", "as": "ines", "name": "notes", "at": "th~Notes", "body": "@claude remove the Notes column, it goes into the FAQ",
+      "agent": { "reply": "Proposed: the header cell and the four cells under it. You can accept them separately.", "intent": "Remove the Notes column from the Plans table", "ops": [{ "op": "delete", "block": "th~Notes" }, { "op": "delete", "block": "td~No history older than 30 days" }, { "op": "delete", "block": "td~Most teams start here" }, { "op": "delete", "block": "td~SSO included" }, { "op": "delete", "block": "td~Audit log, company sign-in" }] },
+      "note": "There is no column in HTML: removing one is a delete per cell, and the agent has to find them all.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "notes" }, "ops": 5 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "notes" }, "items": [0, 1, 2], "note": "Ines accepts three of the five and leaves two open (a half-removed column: allowed, and visible).",
+      "expect": { "status": 200, "proposal": { "ref": { "thread": "notes" }, "status": "open", "ops": 2 }, "blocks": [{ "at": "th~Notes", "exists": false }, { "at": "td~SSO included", "count": 1 }] } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "notes" }, "expect": { "status": 200, "proposal": { "ref": { "thread": "notes" }, "status": "accepted" }, "blocks": [{ "at": "td~SSO included", "exists": false }, { "at": "#plans", "text_lacks": ["Audit log", "Most teams"] }, { "at": "td", "count": 31 }, { "at": "#plans thead th", "count": 4 }] } },
+
+    { "do": "comment", "as": "marco", "name": "sum", "at": "tfoot", "quote": "214 €", "body": "@claude is this total still right?",
+      "agent": { "reply": "No. For 10 users: storage 4 €, agent edits 6 € x 10 = 60 €, priority support 150 €, so 214 € was right before, but the table now also lists Guest users (2 € each) and the label says \"All three\". Either keep 214 € and the label, or include guests. I have not changed anything." },
+      "note": "A question about arithmetic across cells. The agent should check the sum and answer, not edit.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "revs": 0 } },
+
+    { "do": "comment", "as": "robin", "name": "sort", "at": "#addons", "body": "@claude sort the add-ons by price, cheapest first",
+      "agent": { "reply": "Proposed two moves.", "intent": "Order the add-on rows by price, ascending", "ops": [{ "op": "move", "block": "tr~Guest users", "prependTo": "#addons tbody" }, { "op": "move", "block": "tr~Agent edits", "after": "tr~Extra storage" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "sort" }, "expect": { "status": 200, "order": [["tr~Guest users", "tr~Extra storage"], ["tr~Extra storage", "tr~Agent edits"], ["tr~Agent edits", "tr~Priority support"]], "blocks": [{ "at": "tr", "count": 11 }] } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0 } }
+  ]
+}

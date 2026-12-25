@@ -1,0 +1,51 @@
+{
+  "title": "Shift planner, week 4",
+  "kind": "React app written in JSX, compiled in the page by Babel, styled with Tailwind, all four loaded from CDNs (13 KB): the body is one empty element",
+  "stresses": ["the shape most AI-made pages have: no content in the markup at all", "every comment can only land on the root element or on the script", "nothing a reader sees can be quoted or searched", "every change is a patch inside 250 lines of JSX", "an expression that occurs twice", "a regenerated file pushed over the old one"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "script", "count": 5 }, { "at": "#root", "count": 1 }, { "at": "#root p", "count": 1 }, { "at": "button", "exists": false }, { "at": "table", "exists": false }], "scripts_ok": true, "verify": true }, "note": "Seven blocks in all: five script tags, the root element and its loading message. The planner itself (a table of 28 cells, buttons, a dialog) exists only once React has run." },
+    { "do": "view", "frame": true, "as": "marco", "note": "In the viewer React never loads (outside scripts are blocked), so what a reader sees is the loading message, for good.", "expect": { "status": 200, "header_has": "script-src 'unsafe-inline'" } },
+    { "do": "search", "as": "marco", "q": "shift planner", "note": "Found, through the title only.", "expect": { "found": true } },
+    { "do": "search", "as": "marco", "q": "Fill the gaps", "note": "A button label a reader would see. It is inside the JSX.", "expect": { "found": false }, "wish": { "feature": "new", "why": "Text that only exists inside scripts is all the text some pages have.", "expect": { "found": true } } },
+
+    { "do": "comment", "as": "marco", "name": "q", "at": "#root", "quote": "Only show gaps", "body": "This checkbox label is unclear.", "note": "Marco wants to comment on a label he sees on screen. It is not in the block he clicked, or in any block's text.", "expect": { "status": 400 },
+      "wish": { "feature": "new", "why": "On pages drawn by script, a comment should be able to quote what is on screen.", "expect": { "status": 201 } } },
+    { "do": "comment", "as": "marco", "name": "btn", "at": "#root", "body": "@claude the button \"Fill the gaps\" should say \"Auto-fill\"",
+      "agent": { "reply": "Proposed: the label is in the app's code, not in the page.", "intent": "Button label: Fill the gaps -> Auto-fill", "kind": "typo", "ops": [{ "op": "patch", "block": "script~const { useState", "find": "onClick={autoFill}>Fill the gaps</button>", "replace": "onClick={autoFill}>Auto-fill</button>" }] },
+      "note": "So he comments on the whole app and describes the button in words. The agent is handed the root element: an empty box with a loading message.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "btn" }, "expect": { "status": 200, "html_has": "onClick={autoFill}>Auto-fill</button>" } },
+
+    { "do": "comment", "as": "ines", "name": "night", "at": "script~const { useState", "body": "@claude add a Night slot, 00–02, needing one person on Friday and Saturday only",
+      "agent": { "reply": "Proposed one line in the list of slots. The grid, the totals and auto-fill all read that list, so nothing else changes. Nobody is planned on it yet, so it will show as two open shifts.", "intent": "Add a Night slot (00–02), one person on Friday and Saturday", "ops": [{ "op": "patch", "block": "script~const { useState", "find": "    { id: 'late', label: 'Late', hours: '21–24', length: 3, need: [1, 1, 1, 2, 3, 3, 1] },\n", "replace": "    { id: 'late', label: 'Late', hours: '21–24', length: 3, need: [1, 1, 1, 2, 3, 3, 1] },\n    { id: 'night', label: 'Night', hours: '00–02', length: 2, need: [0, 0, 0, 0, 1, 1, 0] },\n" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "comment", "as": "robin", "name": "rate", "at": "script~const { useState", "body": "@claude guaranteed pay is 15 € an hour from this week",
+      "agent": { "reply": "Proposed. The sentence at the bottom of the page prints the same constant, so it follows.", "intent": "Hourly guarantee 14 € -> 15 €", "ops": [{ "op": "patch", "block": "script~const { useState", "find": "const HOURLY = 14;", "replace": "const HOURLY = 15;" }] },
+      "note": "Two threads on the same block, because there is only one block to comment on. Each is about a different line.",
+      "expect": { "agent": { "proposed": true }, "open_proposals": 2 } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "rate" }, "expect": { "status": 200, "html_has": "const HOURLY = 15;", "proposal": { "ref": { "thread": "night" }, "fresh": true, "status": "open" } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "night" }, "expect": { "status": 200, "html_has": "{ id: 'night', label: 'Night', hours: '00–02', length: 2, need: [0, 0, 0, 0, 1, 1, 0] }," } },
+
+    { "do": "comment", "as": "marco", "name": "names", "at": "#root", "body": "@claude in the grid cells show full names, not first names",
+      "agent": { "reply": "Proposed.", "intent": "Full names in the grid cells", "ops": [{ "op": "patch", "block": "script~const { useState", "find": "p.name.split(' ')[0]", "replace": "p.name" }] },
+      "note": "The scripted answer names an expression that occurs twice: in the grid cell (the one meant) and in the \"Over their hours\" tile.",
+      "expect": { "agent": { "replied": true }, "revs": 0 },
+      "wish": { "feature": "new", "why": "An edit that can never apply should be refused when it is proposed.", "expect": { "open_proposals": 0 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "names" }, "note": "Refused at this point, as ambiguous.", "expect": { "status": 409, "revs": 0 } },
+    { "do": "reply", "as": "marco", "thread": "names", "body": "it won't apply (2 matches)",
+      "agent": { "reply": "The expression is also used in the \"Over their hours\" tile. Corrected to the grid cell only.", "intent": "Full names in the grid cells", "ops": [{ "op": "patch", "block": "script~const { useState", "find": "{p.name.split(' ')[0]}</li>", "replace": "{p.name}</li>" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "names" }, "expect": { "status": 200, "html_has": ["{p.name}</li>", "totals.over.map((p) => p.name.split(' ')[0]).join(', ')"] } },
+
+    { "do": "comment", "as": "robin", "name": "what", "body": "@claude what can someone do in this app? I need three bullets for the release note.",
+      "agent": { "reply": "- See the week as a grid of shifts, with each cell showing who works it and whether it is short.\n- Click a cell to add or remove people, with a warning when someone would go over their weekly hours.\n- Fill every open shift automatically, giving shifts first to whoever has the most hours left." },
+      "note": "A comment on the whole document. Everything needed to answer is in the script.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "thread": { "ref": "what", "state": "document" } } },
+
+    { "do": "push", "as": "robin", "strip_ids": true, "change": [["const HOURLY = 15;", "const HOURLY = 15;\n  const DEPOT = 'Old Quay depot';"], ["<p className=\"text-xs font-semibold uppercase tracking-widest text-indigo-600\">Old Quay depot</p>", "<p className=\"text-xs font-semibold uppercase tracking-widest text-indigo-600\">{DEPOT}</p>"], ["Loading the planner…", "Loading the shift planner…"], ["react@18.3.1/umd/react.production.min.js", "react@18.3.1/umd/react.development.js"]],
+      "note": "Robin asks his own AI tool for a small refactor and pushes the file it gives back: one script changed inside, one script tag with a new address, the loading text reworded.",
+      "expect": { "status": 200, "html_has": ["const DEPOT = 'Old Quay depot';", "Auto-fill</button>", "id: 'night'", "react.development.js"], "blocks": [{ "at": "script", "count": 5 }], "thread": [{ "ref": "btn", "state": "ok" }, { "ref": "night", "state": ["ok", "edited"] }, { "ref": "rate", "state": ["ok", "edited"] }] } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

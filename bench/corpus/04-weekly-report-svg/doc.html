@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ashby pilot: week 4 report</title>
+<style>
+  :root { --ink: #1b263b; --muted: #6b7280; --bar: #e07a1f; --good: #15803d; --bad: #b91c1c; --card: #f6f4ef; }
+  body { font: 15px/1.55 system-ui, sans-serif; color: var(--ink); max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.6rem; margin-bottom: .2rem; }
+  .sub { color: var(--muted); margin-top: 0; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; margin: 1.5rem 0; }
+  .card { background: var(--card); border-radius: 10px; padding: .9rem 1rem; }
+  .card h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0; }
+  .card .value { font-size: 1.9rem; font-weight: 650; margin: .2rem 0 0; }
+  .card .delta { margin: 0; font-size: .85rem; }
+  .delta.up { color: var(--good); } .delta.down { color: var(--bad); }
+  .card.warn { outline: 2px solid var(--bad); }
+  figure { margin: 1.5rem 0; }
+  figcaption { color: var(--muted); font-size: .85rem; }
+  svg .bar { fill: var(--bar); } svg text { font: 11px system-ui, sans-serif; fill: var(--ink); } svg .axis { stroke: #9ca3af; }
+</style>
+</head>
+<body>
+<h1>Ashby pilot: week 4 report</h1>
+<p class="sub">5 to 11 January. Prepared by Ines for the Thursday review.</p>
+
+<div class="cards">
+  <div class="card" id="kpi-orders"><h3>Orders</h3><p class="value">4,312</p><p class="delta up">+8% on week 3</p></div>
+  <div class="card" id="kpi-wait"><h3>Pickup wait, median</h3><p class="value">4.8 min</p><p class="delta up">down from 6.2 min before the pilot</p></div>
+  <div class="card" id="kpi-late"><h3>Late deliveries</h3><p class="value">7.1%</p><p class="delta down">+0.9 points on week 3</p></div>
+</div>
+
+<h2>Batched orders per hundred, by week</h2>
+<figure id="chart">
+  <svg viewBox="0 0 320 140" role="img" aria-label="Bar chart: batched orders per hundred, weeks 1 to 4: 31, 36, 24, 44">
+    <line class="axis" x1="30" y1="110" x2="310" y2="110"/>
+    <rect class="bar" x="50" y="48" width="40" height="62"/><text x="70" y="42" text-anchor="middle">31</text><text x="70" y="126" text-anchor="middle">Week 1</text>
+    <rect class="bar" x="115" y="38" width="40" height="72"/><text x="135" y="32" text-anchor="middle">36</text><text x="135" y="126" text-anchor="middle">Week 2</text>
+    <rect class="bar" x="180" y="62" width="40" height="48"/><text x="200" y="56" text-anchor="middle">24</text><text x="200" y="126" text-anchor="middle">Week 3</text>
+    <rect class="bar" x="245" y="22" width="40" height="88"/><text x="265" y="16" text-anchor="middle">44</text><text x="265" y="126" text-anchor="middle">Week 4</text>
+  </svg>
+  <figcaption>Share of orders delivered in a batch of two or more. Week 3 includes the public holiday on 6 January.</figcaption>
+</figure>
+
+<h2>What we saw</h2>
+<p>Batching recovered after the holiday week and reached its highest level so far. The p90 pickup wait is 11.5 minutes, which is where most complaints come from.</p>
+<p>Late deliveries rose for the second week. Most of the increase is on Friday and Saturday evenings, when batches of three are formed more often.</p>
+
+<h2>Next week</h2>
+<ul>
+  <li>Cap batches at two orders on Friday and Saturday after 18:00.</li>
+  <li>Add the p90 wait to this report.</li>
+</ul>
+</body>
+</html>

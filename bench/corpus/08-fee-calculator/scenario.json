@@ -1,0 +1,76 @@
+{
+  "title": "Delivery fee calculator (proposal for 2027)",
+  "kind": "interactive form: inputs, a select, a script that computes a result",
+  "stresses": ["a default value is an attribute, not text", "a rule stated in prose and again in code: both must change", "empty elements (inputs) cannot be rewritten, only their attributes", "labels are inline text of their container", "adding a field means markup plus code", "a question the agent can only answer by reading the script"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "input", "count": 3 }, { "at": "option", "count": 3 }, { "at": "label", "exists": false }, { "at": "output", "count": 1 }], "scripts_ok": true, "verify": true } },
+
+    { "do": "comment", "as": "marco", "name": "default", "at": "#km", "body": "@claude the typical trip is 3 km, start there",
+      "agent": { "reply": "Proposed.", "intent": "Default distance 2.5 km -> 3 km", "ops": [{ "op": "attr", "block": "#km", "set": { "value": "3" } }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "default" }, "expect": { "status": 200, "blocks": [{ "at": "#km", "attr": { "value": "3", "step": "0.5", "type": "number" } }] } },
+
+    { "do": "comment", "as": "ines", "name": "wrong", "at": "#basket", "body": "@claude default basket should be 22",
+      "agent": { "reply": "Done.", "intent": "Default basket 22 €", "ops": [{ "op": "replace", "block": "#basket", "html": "22" }] },
+      "note": "The scripted answer tries to write text into an input, which has no content. This can never apply. Today the proposal is opened anyway and the agent announces it as done.",
+      "expect": { "agent": { "replied": true }, "revs": 0, "blocks": [{ "at": "#basket", "attr": { "value": "18" } }] },
+      "wish": { "feature": "new", "why": "An edit that can never apply should be refused when it is proposed, so that the agent says so instead of \"Done\".", "expect": { "open_proposals": 0, "thread": { "ref": "wrong", "last_has": "couldn't" } } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "wrong" }, "note": "The reviewer clicks Accept on it and is told it is out of date, which it is not: it was never valid.", "expect": { "status": 409, "revs": 0 } },
+    { "do": "reply", "as": "ines", "thread": "wrong", "body": "it says out of date, try again",
+      "agent": { "reply": "An input has no text: its value is an attribute. Corrected.", "intent": "Default basket 22 €", "ops": [{ "op": "attr", "block": "#basket", "set": { "value": "22" } }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "wrong" }, "version": 2, "fresh": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "wrong" }, "expect": { "status": 200, "blocks": [{ "at": "#basket", "attr": { "value": "22" } }] } },
+
+    { "do": "comment", "as": "robin", "name": "perkm", "at": "li~Base fee 1.90", "quote": "0.92 € per km", "body": "@claude finance agreed 0.95 per km",
+      "agent": { "reply": "Proposed in both places: the rule as written, and the number the calculator uses. Changing only the sentence would leave the calculator on 0.92.", "intent": "Per-km rate 0.92 € -> 0.95 €, in the text and in the calculation",
+        "ops": [{ "op": "patch", "block": "li~Base fee 1.90", "find": "0.92 € per km", "replace": "0.95 € per km" }, { "op": "patch", "block": "script", "find": "perKm: 0.92", "replace": "perKm: 0.95" }] },
+      "note": "The rule is written twice, once for people and once for the machine. The comment is on the sentence.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "perkm" }, "ops": 2 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "perkm" }, "expect": { "status": 200, "text_has": "0.95 € per km", "html_has": "perKm: 0.95", "html_lacks": "0.92", "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "why", "at": "output", "body": "@claude with the defaults I get 4.75 €. Walk me through it?",
+      "agent": { "reply": "3 km in the city centre: base 1.90 + 3 x 0.95 = 4.75, times zone factor 1 = 4.75 €. No rain, and a 22 € basket is under the 25 € threshold, so nothing else applies." },
+      "note": "The figure on screen is computed by the script. The agent has to do the arithmetic from the rules.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "thread": { "ref": "why", "last_has": "4.75" } } },
+
+    { "do": "comment", "as": "ines", "name": "cap", "at": "li~never below", "body": "@claude there should also be a ceiling: never above 9 €. Add the rule and make the calculator apply it.",
+      "agent": { "reply": "Proposed: a new rule line, the cap in the settings, and the calculation applying it.", "intent": "Cap the fee at 9.00 €",
+        "ops": [
+          { "op": "insert", "after": "li~never below", "html": "<li class=\"rule\">The fee is never above 9.00 €.</li>" },
+          { "op": "patch", "block": "script", "find": "floor: 1.9 };", "replace": "floor: 1.9, cap: 9 };" },
+          { "op": "patch", "block": "script", "find": "f = Math.max(RULES.floor, f);", "replace": "f = Math.min(RULES.cap, Math.max(RULES.floor, f));" }
+        ] },
+      "note": "Two patches to the same script in one proposal.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "cap" }, "ops": 3 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "cap" }, "expect": { "status": 200, "blocks": [{ "at": "li.rule", "count": 6 }], "html_has": ["cap: 9 };", "Math.min(RULES.cap"], "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "label", "at": "div.field~Raining", "quote": "Raining (adds a surcharge)", "body": "@claude say how much",
+      "agent": { "reply": "Proposed.", "intent": "State the rain surcharge in the checkbox label", "ops": [{ "op": "patch", "block": "div.field~Raining", "find": "Raining (adds a surcharge)", "replace": "Raining (adds 1.00 €)" }] },
+      "note": "A label is inline, so it belongs to the field around it. But that field also holds the checkbox, which is a block, and text that sits beside a block cannot be patched, replaced or transformed.",
+      "expect": { "agent": { "replied": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "label" }, "note": "So the natural edit cannot be accepted.", "expect": { "revs": 0 },
+      "wish": { "feature": "new", "why": "Text directly inside a block that also contains blocks (a label beside its input, a list item with a sub-list) should be editable in place.", "expect": { "status": 200, "blocks": [{ "at": "div.field~Raining", "text_has": "adds 1.00 €" }] } } },
+    { "do": "reply", "as": "marco", "thread": "label", "body": "can't accept it. another way?",
+      "agent": { "reply": "The only way today is to replace the whole field: delete it and insert a new one. The checkbox becomes a new element, so anything attached to the old one is lost, and it is a structural change that an editor has to approve.", "intent": "State the rain surcharge in the checkbox label", "ops": [{ "op": "insert", "after": "div.field~Zone", "html": "<div class=\"field row\"><input id=\"rain\" type=\"checkbox\"><label for=\"rain\">Raining (adds 1.00 €)</label></div>" }, { "op": "delete", "block": "div.field~Raining" }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "label" }, "version": 2, "ops": 2 } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "label" }, "note": "A wording fix has become structural: the commenter who asked can no longer approve it.", "expect": { "status": 403 } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "label" }, "expect": { "status": 200, "blocks": [{ "at": "div.field~Raining", "text_has": "adds 1.00 €", "html_has": ["<label for=\"rain\">", "type=\"checkbox\""] }, { "at": "#rain", "count": 1 }], "thread": { "ref": "label", "state": "orphaned" } } },
+
+    { "do": "comment", "as": "robin", "name": "zone", "at": "option~Islands", "body": "@claude islands factor goes to 1.5, and rename it \"Islands and archipelago\"",
+      "agent": { "reply": "Proposed: the label and the factor.", "intent": "Islands zone: factor 1.4 -> 1.5, new label", "ops": [{ "op": "replace", "block": "option~Islands", "html": "Islands and archipelago" }, { "op": "attr", "block": "option~Islands", "set": { "value": "1.5" } }] },
+      "note": "Text and attribute of the same block, in one proposal.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "zone" }, "ops": 2 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "zone" }, "expect": { "status": 200, "blocks": [{ "at": "option~Islands and archipelago", "attr": { "value": "1.5" } }, { "at": "option", "count": 3 }] } },
+
+    { "do": "comment", "as": "ines", "name": "tip", "at": "form", "body": "@claude add an optional tip field, shown on its own line in the breakdown, not part of the fee",
+      "agent": { "reply": "Proposed: the field, and a breakdown line when the tip is above zero. The fee itself is unchanged.", "intent": "Add an optional tip field, listed in the breakdown",
+        "ops": [
+          { "op": "insert", "after": "div.field~Zone", "html": "<div class=\"field\"><label for=\"tip\">Tip in € (optional)</label><input id=\"tip\" type=\"number\" min=\"0\" step=\"0.5\" value=\"0\"></div>" },
+          { "op": "patch", "block": "script", "find": "$('breakdown').textContent = lines.join('\\n');", "replace": "const tip = Number($('tip').value);\n    if (tip > 0) lines.push('Tip for the courier: ' + tip.toFixed(2) + ' € (not part of the fee)');\n    $('breakdown').textContent = lines.join('\\n');" }
+        ] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "tip" }, "expect": { "status": 200, "blocks": [{ "at": "input", "count": 4 }, { "at": "#tip", "attr": { "value": "0" } }], "order": [["#zone", "#tip"], ["#tip", "#rain"]], "html_has": "Tip for the courier", "scripts_ok": true } },
+    { "do": "check", "expect": { "verify": true, "open_proposals": 0, "scripts_ok": true } }
+  ]
+}

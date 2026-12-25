@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Experiment 212: batching radius, results</title>
+<style>
+  body { font: 16px/1.6 "Latin Modern Roman", "Computer Modern", Georgia, serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h2 { margin-top: 2rem; }
+  math[display=block] { margin: 1rem 0; font-size: 1.15em; }
+  .eq { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  .eq span { color: #666; }
+  table { border-collapse: collapse; margin: 1rem 0; } th, td { padding: .3rem .9rem; border-bottom: 1px solid #ccc; text-align: right; } th:first-child, td:first-child { text-align: left; }
+  .refs li { font-size: .92rem; }
+  abbr { text-decoration: underline dotted; }
+</style>
+</head>
+<body>
+<h1>Experiment 212: batching radius</h1>
+<p class="abstract"><strong>Abstract.</strong> We widened the radius within which two orders may be batched from 400 m to 600 m in half of Ashby for three weeks. Courier utilisation rose by 4.1 points; mean delivery time rose by 38 seconds. Both effects are significant at the 5% level.</p>
+
+<h2>1. Setup</h2>
+<p>Zones were assigned to treatment by postcode parity. The unit of analysis is the order. We observed <i>n</i><sub>T</sub> = 21,480 treated and <i>n</i><sub>C</sub> = 20,912 control orders.</p>
+
+<h2>2. Model</h2>
+<p>Delivery time is modelled as</p>
+<div class="eq" id="eq1">
+  <math display="block"><mrow><msub><mi>y</mi><mi>i</mi></msub><mo>=</mo><mi>α</mi><mo>+</mo><mi>β</mi><msub><mi>T</mi><mi>i</mi></msub><mo>+</mo><msup><mi>γ</mi><mo>⊤</mo></msup><msub><mi>x</mi><mi>i</mi></msub><mo>+</mo><msub><mi>ε</mi><mi>i</mi></msub></mrow></math>
+  <span>(1)</span>
+</div>
+<p id="where">where <i>T</i><sub>i</sub> is 1 for treated zones and <i>x</i><sub>i</sub> holds hour of day, rain and distance. Standard errors are clustered by zone.</p>
+<p>The confidence interval for β is</p>
+<div class="eq" id="eq2">
+  <math display="block"><mrow><mover><mi>β</mi><mo>^</mo></mover><mo>±</mo><msub><mi>z</mi><mrow><mn>0.975</mn></mrow></msub><mo>·</mo><mfrac><mi>σ</mi><msqrt><mi>n</mi></msqrt></mfrac></mrow></math>
+  <span>(2)</span>
+</div>
+
+<h2>3. Results</h2>
+<table id="res">
+  <thead><tr><th>Outcome</th><th>Control</th><th>Treatment</th><th>Difference</th><th>95% CI</th></tr></thead>
+  <tbody>
+    <tr><td>Delivery time (s)</td><td>1,694</td><td>1,732</td><td>+38</td><td>[21, 55]</td></tr>
+    <tr><td>Utilisation (%)</td><td>61.3</td><td>65.4</td><td>+4.1</td><td>[3.2, 5.0]</td></tr>
+    <tr><td>Late deliveries (%)</td><td>6.8</td><td>7.0</td><td>+0.2</td><td>[−0.3, 0.7]</td></tr>
+  </tbody>
+</table>
+<p id="interp">The effect on late deliveries is not distinguishable from zero. At a wage of 14 € per courier-hour, 4.1 points of utilisation are worth about 0.21 € per order, against a cost in customer time that we do not price here.</p>
+
+<h2>4. Limitations</h2>
+<p>Three weeks in January say little about summer. Postcode parity is not random: odd postcodes in Ashby are slightly more central.<sup>[1]</sup></p>
+
+<h2>References</h2>
+<ol class="refs">
+  <li id="r1">Internal note 77, “Geography of Ashby postcodes”, 2025.</li>
+  <li id="r2">Abadie, Athey, Imbens, Wooldridge. “When should you adjust standard errors for clustering?” <abbr title="Quarterly Journal of Economics">QJE</abbr>, 2023.</li>
+</ol>
+</body>
+</html>

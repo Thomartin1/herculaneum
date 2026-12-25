@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plans and prices, 2027</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: #14213d; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: 600; padding: .5rem 0; }
+  th, td { border-bottom: 1px solid #d9dee8; padding: .55rem .7rem; text-align: left; vertical-align: top; }
+  thead th { background: #14213d; color: #fff; }
+  td.num, th.num { text-align: right; }
+  tfoot td { font-weight: 600; border-top: 2px solid #14213d; }
+  .note { color: #5c677d; font-size: 13px; }
+  tr.new td:first-child::after { content: " new"; font-size: 11px; color: #c1121f; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<h1>Plans and prices, 2027</h1>
+<p>Prices are per seat, per month, billed yearly. Monthly billing costs 20% more. All plans include unlimited viewers.</p>
+<table id="plans">
+  <caption>Plans</caption>
+  <thead>
+    <tr><th>Plan</th><th class="num">Price per seat</th><th class="num">Seats included</th><th>Storage</th><th>Notes</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Starter</td><td class="num">0 €</td><td class="num">3</td><td>2 GB</td><td>No history older than 30 days</td></tr>
+    <tr><td>Team</td><td class="num">10 €</td><td class="num">5</td><td>50 GB per seat</td><td>Most teams start here</td></tr>
+    <tr class="new"><td>Business</td><td class="num">22 €</td><td class="num">20</td><td>200 GB per seat</td><td>Audit log, company sign-in</td></tr>
+    <tr><td>Enterprise</td><td class="num" colspan="2">Ask us</td><td>Unlimited</td><td>Self-hosted option, named contact</td></tr>
+  </tbody>
+</table>
+<h2>Add-ons</h2>
+<table id="addons">
+  <caption>Add-ons, any paid plan</caption>
+  <thead><tr><th>Add-on</th><th class="num">Price</th><th>Unit</th></tr></thead>
+  <tbody>
+    <tr><td>Extra storage</td><td class="num">4 €</td><td>per 100 GB, per month</td></tr>
+    <tr><td>Agent edits</td><td class="num">6 €</td><td>per seat, per month</td></tr>
+    <tr><td>Priority support</td><td class="num">150 €</td><td>per workspace, per month</td></tr>
+  </tbody>
+  <tfoot><tr><td>All three, 10 seats</td><td class="num">214 €</td><td>per month</td></tr></tfoot>
+</table>
+<p class="note"><sup>1</sup> A seat is a person who can comment or edit. Viewers are free on every plan.</p>
+</body>
+</html>

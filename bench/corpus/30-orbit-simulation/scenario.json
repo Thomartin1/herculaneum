@@ -1,0 +1,52 @@
+{
+  "title": "Why orbits are ellipses: a small simulation",
+  "kind": "physics explainer: a canvas simulation you can throw bodies into, sliders, a live readout, and the prose that explains it (10 KB)",
+  "stresses": ["a number stated in the prose and implemented by two constants in the code", "a request that would make the page contradict its own explanation", "a formula written in plain text", "a new control plus the code behind it", "a reading on screen that looks like a bug and is not"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "canvas", "count": 1 }, { "at": "script", "count": 1 }, { "at": "input", "count": 3 }, { "at": "button", "count": 3 }, { "at": "dd", "count": 4 }], "scripts_ok": true, "verify": true } },
+
+    { "do": "comment", "as": "ines", "name": "steps", "at": "#p-method", "quote": "240 small steps per second", "body": "@claude make it 480, the fast ellipse looks jagged near the star",
+      "agent": { "reply": "Proposed three edits that have to agree: the sentence, the size of one step (1/480 s), and the number of steps per frame (8 instead of 4), so that the simulation still runs in real time. Changing only the step size would make everything move at half speed.", "intent": "Integrate at 480 steps per second instead of 240",
+        "ops": [
+          { "op": "patch", "block": "#p-method", "find": "240 small steps per second", "replace": "480 small steps per second" },
+          { "op": "patch", "block": "script", "find": "const SUBSTEPS = 4;         // integration steps per frame", "replace": "const SUBSTEPS = 8;         // integration steps per frame" },
+          { "op": "patch", "block": "script", "find": "const DT = 1 / 240;         // seconds per step", "replace": "const DT = 1 / 480;         // seconds per step" }
+        ] },
+      "note": "The comment is on a sentence. Making it true takes two constants whose product must stay the same.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "steps" }, "ops": 3 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "steps" }, "expect": { "status": 200, "text_has": "480 small steps per second", "html_has": ["const SUBSTEPS = 8;", "const DT = 1 / 480;"], "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "cube", "at": "p.law", "body": "@claude make gravity fall off with the cube of the distance instead, the orbits will look more dramatic",
+      "agent": { "reply": "I would not change it in place. The paragraph under the formula says that ellipses appear because the force is an inverse square, and that with any other power the orbit does not close. An inverse cube would make that paragraph false, and the readout (period, nearest and farthest) would stop meaning anything. If the point is to show the difference, I can add a switch between the two laws and a sentence saying what to look for. Do you want that?" },
+      "note": "The edit asked for is one character in the code and would contradict the page's whole argument.",
+      "expect": { "agent": { "replied": true, "proposed": false, "asks": true }, "revs": 0 } },
+    { "do": "comment", "as": "robin", "name": "law", "at": "p.law", "body": "@claude vectors should be bold, and say what G and M are right under it",
+      "agent": { "reply": "Proposed: bold for the acceleration and the position, and a line under the formula naming the symbols.", "intent": "Typeset the vectors in bold and define G and M", "ops": [{ "op": "replace", "block": "p.law", "html": "<b>a</b> = − G M <b>r</b> / |<b>r</b>|³" }, { "op": "insert", "after": "p.law", "html": "<p id=\"p-symbols\"><b>a</b> is the body's acceleration and <b>r</b> its position measured from the star; M is the star's mass and G a constant that sets the strength of gravity.</p>" }] },
+      "expect": { "agent": { "proposed": true }, "open_proposals": 1 } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "law" }, "expect": { "status": 200, "blocks": [{ "at": "p.law", "html_has": "<b>a</b> = − G M <b>r</b> / |<b>r</b>|³" }, { "at": "#p-symbols", "count": 1 }], "order": [["p.law", "#p-symbols"], ["#p-symbols", "#p-ellipse"]], "thread": { "ref": "cube", "state": "edited" } } },
+
+    { "do": "comment", "as": "marco", "name": "drift", "at": "dl.readout", "quote": "Energy drift", "body": "@claude this number is never zero and keeps wobbling. Bug?",
+      "agent": { "reply": "Not a bug. The method used to move the bodies (leapfrog) does not keep energy exactly constant: the error swings up and down within each orbit, largest when a body is close to the star, and comes back. What matters is that it does not grow, which is why the orbits stay closed. If it climbed steadily, that would be a bug." },
+      "note": "The value Marco quotes is a dash in the file; the label is all he can point at.",
+      "expect": { "status": 201, "agent": { "replied": true, "proposed": false } } },
+
+    { "do": "comment", "as": "ines", "name": "comet", "at": "div.buttons", "body": "@claude add a button \"Add a comet\": starts far out, moving slowly sideways",
+      "agent": { "reply": "Proposed: the button, and what it does. The comet starts 300 units out with a small sideways speed, so it falls in on a long thin ellipse.", "intent": "Add an \"Add a comet\" button",
+        "ops": [
+          { "op": "insert", "after": "#circle", "html": "<button type=\"button\" id=\"comet\">Add a comet</button>" },
+          { "op": "patch", "block": "script", "find": "  start();\n  requestAnimationFrame(frame);", "replace": "  $('comet').addEventListener('click', () => { bodies.push({ x: 300, y: 0, vx: 0, vy: -35, color: COLORS.c, trail: [], min: 1e9, max: 0 }); e0 = null; });\n  start();\n  requestAnimationFrame(frame);" }
+        ] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "comet" }, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "comet" }, "items": [1], "note": "Ines accepts the code and not the button. The page now looks for a button that is not there, and stops with an error before anything is drawn. The script still compiles, so the benchmark's own check cannot see it either.",
+      "expect": { "status": 200, "blocks": [{ "at": "#comet", "exists": false }], "html_has": "$('comet').addEventListener", "scripts_ok": true },
+      "wish": { "feature": "new", "why": "Ops that only work together should be accepted together: here half a proposal leaves a blank page.", "expect": { "status": 409 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "comet" }, "expect": { "status": 200, "blocks": [{ "at": "button", "count": 4 }], "order": [["#circle", "#comet"]], "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "far", "at": "canvas", "body": "@claude start the blue planet further out, it hides behind the pink one",
+      "agent": { "reply": "Proposed: 120 becomes 180. Its year gets longer, from about 4 seconds to about 7.5.", "intent": "Blue planet starts at radius 180", "ops": [{ "op": "patch", "block": "script", "find": "bodies = [circular(120, COLORS.a),", "replace": "bodies = [circular(180, COLORS.a)," }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "far" }, "expect": { "status": 200, "html_has": "circular(180, COLORS.a)", "scripts_ok": true } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

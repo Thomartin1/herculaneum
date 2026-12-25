@@ -1,0 +1,336 @@
+// Open sign-up for the alpha: a public front page, sign-up by a confirmed email link behind Cloudflare Turnstile,
+// limits per address and per person, a cap on accounts, and the operator's review of each account.
+// Mail goes to a list, Turnstile's verification and Have I Been Pwned to local stand-ins; everything else is the real server over HTTP.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { startServer } from '../src/server.js';
+import { authConfig } from '../src/auth.js';
+import { serverSettings, TERMS_VERSION } from '../src/settings.js';
+import { run } from '../src/admin.js';
+import { browser } from './helpers.js';
+
+const GOOD = 'valid-token';
+const HTML = '<h1>Plan du trimestre</h1><p>Budget, calendrier, risques.</p>';
+
+/** Cloudflare's verification endpoint, as a server that accepts one token. */
+async function turnstile() {
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    let raw = ''; req.on('data', (c) => { raw += c; });
+    req.on('end', () => { const b = JSON.parse(raw); asked.push(b); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success: b.response === GOOD, 'error-codes': b.response === GOOD ? [] : ['invalid-input-response'] })); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}/siteverify`, asked, close: () => server.close() };
+}
+
+/** Have I Been Pwned's range API: this one password is in a breach. The requests it receives are kept to see what was sent. */
+const BREACHED = 'password1234567';
+function pwned() {
+  const real = globalThis.fetch; const urls = [];
+  const sha = createHash('sha1').update(BREACHED).digest('hex').toUpperCase();
+  globalThis.fetch = async (u, o) => {
+    if (!String(u).startsWith('https://api.pwnedpasswords.com/range/')) return real(u, o);
+    urls.push(String(u));
+    const prefix = String(u).split('/range/')[1];
+    return new Response(`0018A45C4D1DEF81644B54AB7F969B88D65:1\r\n${prefix === sha.slice(0, 5) ? `${sha.slice(5)}:3730471` : '00D4F6E8FA6EECAD2A3AA415EEC418D38EC:2'}\r\n`);
+  };
+  return { urls, restore: () => { globalThis.fetch = real; } };
+}
+
+async function world({ env = {}, rates = {}, docRates = {} } = {}) {
+  const ts = await turnstile(); const hibp = pwned(); const mail = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-'));
+  const full = {
+    SMTP_URL: 'smtp://unused', MAIL_FROM: 'herculaneum@example.org', HERC_PASSWORD: '1', HERC_NOTIFY: 'operator@example.org',
+    HERC_TURNSTILE_SITE_KEY: '1x00000000000000000000AA', HERC_TURNSTILE_SECRET: 'secret', HERC_TURNSTILE_VERIFY_URL: ts.url, HERC_DATA: dir, ...env,
+  };
+  const config = authConfig(full); Object.assign(config.rates, rates);
+  const settings = serverSettings({ HERC_WORKSPACES: 'multi', HERC_OPERATOR: 'Maison Lumière SAS', HERC_CONTACT: 'contact@example.org', ...env }); Object.assign(settings.rates, docRates);
+  const app = await startServer({ port: 0, dataDir: dir, dbFile: path.join(dir, 'herculaneum.db'), config, settings, mailer: async (m) => mail.push(m) });
+  const base = `http://127.0.0.1:${app.port}`;
+  const said = [];
+  const admin = (...args) => run(args, { env: { ...full, PORT: String(app.port) }, out: (x) => said.push(x) }).then(() => said.at(-1));
+  /** Ask for a link as `b`, with a good Turnstile token; the token of the mail that came, or null when none did. */
+  const ask = async (b, email, token = GOOD) => {
+    const before = mail.length;
+    const r = await b.post('/api/auth/sign-in/magic-link', { email, callbackURL: '/' }, token ? { 'x-captcha-response': token } : {});
+    const m = mail.slice(before).find((x) => x.to === email.toLowerCase());
+    return { r, token: m ? new URL(m.text.match(/https?:\S+/)[0]).searchParams.get('token') : null };
+  };
+  const confirm = (b, token) => b.get(`/api/auth/magic-link/verify?token=${token}&callbackURL=%2F&errorCallbackURL=%2Flogin`);
+  /** A person with an account and a signed-in browser. */
+  const join = async (email) => {
+    const b = browser(base); const { token } = await ask(b, email);
+    const v = await confirm(b, token);
+    return { b, verify: v, id: (await b.get('/api/me')).body.id };
+  };
+  /** The terminal's way in: a code, approved in the browser, exchanged for a bearer token. Resolves with the exchange's answer. */
+  const device = async (b) => {
+    const t = browser(base);
+    const code = (await t.post('/api/auth/device/code', { client_id: 'herc-cli' })).body;
+    await b.get(`/api/auth/device?user_code=${code.user_code}`);
+    const approved = await b.post('/api/auth/device/approve', { userCode: code.user_code });
+    const poll = () => t.post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: code.device_code, client_id: 'herc-cli' });
+    return { approved, poll, code };
+  };
+  const authDb = () => new DatabaseSync(path.join(dir, 'auth.db'));
+  const close = () => { app.server.close(); ts.close(); hibp.restore(); fs.rmSync(dir, { recursive: true, force: true }); };
+  return { ...app, base, mail, ask, confirm, join, device, admin, authDb, ts, hibp, close, dir };
+}
+
+test('front page: a stranger reads what it is and can sign up; only this page may be indexed', async () => {
+  const w = await world();
+  try {
+    const out = browser(w.base);
+    const home = await out.get('/');
+    assert.equal(home.status, 200);
+    assert.match(home.body, /Share an HTML page/); assert.match(home.body, /Get an account/); assert.match(home.body, /type="email"/);
+    for (const href of ['/terms', '/privacy', '/legal-notice']) assert.match(home.body, new RegExp(`href="${href}"`));
+    assert.match(home.body, /id="ts"/, 'the Turnstile widget is on the sign-up form');
+    assert.match(home.body, /challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
+    for (const p of ['/terms', '/privacy', '/legal-notice']) assert.equal((await out.get(p)).status, 200, p);
+
+    const raw = await fetch(`${w.base}/`);
+    assert.doesNotMatch(raw.headers.get('x-robots-tag') ?? '', /noindex/);
+    const csp = raw.headers.get('content-security-policy');
+    assert.match(csp, /script-src 'nonce-[^']+' https:\/\/challenges\.cloudflare\.com/);
+    assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    for (const p of ['/login', '/terms', '/privacy', '/legal-notice', '/health']) assert.match((await fetch(`${w.base}${p}`)).headers.get('x-robots-tag') ?? '', /noindex/, `${p} is not indexed`);
+    assert.equal((await out.get('/robots.txt')).body, 'User-agent: *\nAllow: /$\nDisallow: /\n');
+
+    const ann = await w.join('ann.lefevre@example.org');
+    await ann.b.post('/api/docs', { title: 'Plan du trimestre', html: HTML });
+    const mine = await ann.b.get('/');
+    assert.match(mine.body, /Plan du trimestre/); assert.doesNotMatch(mine.body, /Get an account/);
+    assert.match((await fetch(`${w.base}/d/d1`, { redirect: 'manual' })).headers.get('location') ?? '', /^\/login/, 'documents stay behind sign-in');
+  } finally { w.close(); }
+});
+
+test('sign-up: Turnstile first, then the emailed link confirms the address; the operator hears of each account once', async () => {
+  const w = await world({ env: { ALLOWED_DOMAINS: 'example.org' } });
+  try {
+    const b = browser(w.base);
+    assert.equal((await w.ask(b, 'ann@example.org', null)).r.status, 400, 'no token');
+    assert.equal((await w.ask(b, 'ann@example.org', 'forged')).r.status, 403, 'a token Cloudflare refuses');
+    assert.equal(w.mail.length, 0, 'no mail before the check passes');
+    assert.equal((await w.ask(b, 'eve@evil.org')).r.status, 403, 'the email domain rule still applies');
+    assert.equal(w.mail.length, 0);
+
+    const { r, token } = await w.ask(b, 'Ann@example.org');
+    assert.equal(r.status, 200); assert.ok(token);
+    assert.equal((await b.get('/api/me')).status, 401, 'asking for a link signs nobody in');
+    assert.equal(w.mail.filter((m) => m.to === 'operator@example.org').length, 0, 'nothing to review before the address is confirmed');
+    assert.equal((await w.confirm(b, token)).status, 302);
+    const me = (await b.get('/api/me')).body; assert.equal(me.email, 'ann@example.org');
+    const told = w.mail.filter((m) => m.to === 'operator@example.org');
+    assert.equal(told.length, 1); assert.match(told[0].text, /ann@example\.org/); assert.match(told[0].text, /admin suspend ann@example\.org/);
+
+    const again = browser(w.base); const second = await w.ask(again, 'ann@example.org');
+    await w.confirm(again, second.token);
+    assert.equal((await again.get('/api/me')).status, 200);
+    assert.equal(w.mail.filter((m) => m.to === 'operator@example.org').length, 1, 'signing in again is not a new account');
+  } finally { w.close(); }
+});
+
+test('accounts are capped; a full service sends no link to a new address and refuses a link already sent', async () => {
+  const w = await world({ env: { HERC_MAX_ACCOUNTS: '2' } });
+  try {
+    await w.join('ann@example.org');
+    const late = browser(w.base); const pending = await w.ask(late, 'zoe@example.org');
+    await w.join('bob@example.org');
+    const sent = w.mail.length;
+    const full = await w.ask(browser(w.base), 'chloe@example.org');
+    assert.equal(full.r.status, 403); assert.match(full.r.body.message, /full/); assert.equal(w.mail.length, sent);
+    const v = await w.confirm(late, pending.token);
+    assert.match(v.location ?? '', /error=accounts_full/);
+    assert.equal((await late.get('/api/me')).status, 401);
+    const known = await w.ask(browser(w.base), 'ann@example.org');
+    assert.equal(known.r.status, 200, 'people who have an account still sign in');
+  } finally { w.close(); }
+});
+
+test('limits: emailed links and new accounts per address, documents and uploads per person and per address', async () => {
+  const w = await world({ rates: { accountsPerIp: 2, linksPerIp: 4, linksPerAddress: 2 }, docRates: { createPerUser: 2, createPerIp: 3, bytesPerUser: 2000, bytesPerIp: 4000 } });
+  try {
+    // links per address: the third request for one address in a day is refused, before the shorter ten-minute rule
+    const b = browser(w.base);
+    assert.equal((await w.ask(b, 'ann@example.org')).r.status, 200);
+    assert.equal((await w.ask(b, 'ann@example.org')).r.status, 200);
+    const third = await w.ask(b, 'ann@example.org');
+    assert.equal(third.r.status, 429); assert.match(third.r.body.message, /Try again later/);
+    // links per caller address: the fourth link of the hour, whoever it is for
+    assert.equal((await w.ask(b, 'bob@example.org')).r.status, 200);
+    assert.equal((await w.ask(b, 'chloe@example.org')).r.status, 429, 'the hour allows four links from one address');
+  } finally { w.close(); }
+
+  const x = await world({ rates: { accountsPerIp: 2 }, docRates: { createPerUser: 2, createPerIp: 4, bytesPerUser: 2000, bytesPerIp: 4000 } });
+  try {
+    const ann = await x.join('ann@example.org'); const bob = await x.join('bob@example.org');
+    const late = browser(x.base); const { token } = await x.ask(late, 'chloe@example.org');
+    assert.match((await x.confirm(late, token)).location ?? '', /error=rate_limited/, 'a third account from one address in a day');
+    assert.equal((await late.get('/api/me')).status, 401);
+
+    assert.equal((await ann.b.post('/api/docs', { title: 'Un', html: HTML })).status, 201);
+    assert.equal((await ann.b.post('/api/docs', { title: 'Deux', html: HTML })).status, 201);
+    assert.equal((await ann.b.post('/api/docs', { title: 'Trois', html: HTML })).status, 429, 'a person makes two documents an hour');
+    assert.equal((await bob.b.post('/api/docs', { title: 'Quatre', html: HTML })).status, 201, 'another person still can');
+    assert.equal((await bob.b.post('/api/docs', { title: 'Cinq', html: HTML })).status, 429, 'but the address has had four tries in the hour');
+    assert.equal((await ann.b.get('/api/docs')).status, 200, 'reading is not limited by this');
+
+    const big = `<p>${'x'.repeat(1500)}</p>`;
+    assert.equal((await ann.b.post('/api/docs/d1/rewrite', { html: big })).status, 200);
+    assert.equal((await ann.b.post('/api/docs/d1/rewrite', { html: big.replace('x', 'y') })).status, 429, 'about 2 KB of text an hour per person');
+  } finally { x.close(); }
+});
+
+test('the operator reviews: suspended, unsuspended, denied and unconfirmed people on pages, API, bearer tokens and the device flow', async () => {
+  const w = await world();
+  try {
+    const ann = await w.join('ann@example.org');
+    await ann.b.post('/api/docs', { title: 'Plan du trimestre', html: HTML });
+    const link = (await ann.b.post('/api/docs/d1/access', { link: true })).body.link.replace(/^https?:\/\/[^/]+/, w.base);
+    const bearer = async (state) => {
+      const d = await w.device(ann.b);
+      assert.equal(d.approved.status, 200, `${state}: the code is approved ${JSON.stringify([d.code, d.approved.body])}`);
+      const token = (await d.poll()).body.access_token; assert.ok(token, state);
+      return { authorization: `Bearer ${token}` };
+    };
+    // What a person can reach: pages, the API, a terminal's bearer token. `open` says whether they should get through.
+    const reach = async (b, auth, open, state) => {
+      const code = (r) => (open ? r.status === 200 : r.status === 401 || r.status === 302);
+      for (const p of ['/d/d1', '/account', '/workspaces']) assert.ok(code(await b.get(p)), `${state}: page ${p}`);
+      assert.equal((await b.get('/')).body.includes('Get an account'), !open, `${state}: the home page`);
+      for (const p of ['/api/me', '/api/docs', '/api/docs/d1']) assert.ok(code(await b.get(p)), `${state}: API ${p}`);
+      assert.equal((await browser(w.base).get('/api/docs/d1', auth)).status, open ? 200 : 401, `${state}: bearer token`);
+    };
+
+    const held = await bearer('confirmed');
+    await reach(ann.b, held, true, 'confirmed');
+    assert.equal((await fetch(link)).status, 200);
+
+    // an approved code that is not yet exchanged
+    const waiting = await w.device(ann.b);
+    await w.admin('suspend', 'ann@example.org');
+    await reach(ann.b, held, false, 'suspended');
+    assert.equal((await fetch(link)).status, 404, 'suspended: the share link stops answering');
+    assert.notEqual((await waiting.poll()).status, 200, 'suspended: an approved code gets no token');
+    const again = browser(w.base); const asked = await w.ask(again, 'ann@example.org');
+    assert.equal(asked.r.status, 200); assert.equal(asked.token, null, 'suspended: no link is sent');
+    const old = browser(w.base); const lateLink = w.mail.length;
+    await w.admin('unsuspend', 'ann@example.org');
+    const fresh = await w.ask(old, 'ann@example.org'); assert.ok(fresh.token && w.mail.length > lateLink);
+    await w.admin('suspend', 'ann@example.org');
+    await w.confirm(old, fresh.token);
+    assert.equal((await old.get('/api/me')).status, 401, 'suspended: a link sent earlier opens nothing');
+
+    await w.admin('unsuspend', 'ann@example.org');
+    const back = await w.ask(ann.b, 'ann@example.org'); await w.confirm(ann.b, back.token);
+    const newToken = await bearer('unsuspended');
+    await reach(ann.b, newToken, true, 'unsuspended');
+    assert.equal((await fetch(link)).status, 404, 'unsuspended: links stay off until the operator allows them');
+
+    // between the operator's flag and the sign-out of their sessions, nothing is approved for them either
+    const live = await w.join('dora@example.org');
+    w.engine.store.suspend(live.id, Date.now());
+    const sneaky = await w.device(live.b);
+    assert.equal(sneaky.approved.status, 403, 'suspended: a device code is not approved, session or not');
+    assert.equal((await live.b.get('/api/me')).status, 401);
+    w.engine.store.unsuspend(live.id);
+
+    // unconfirmed: an account whose address was never confirmed holds no access, whatever session it has
+    const bob = await w.join('bob@example.org'); const bobBearer = (await (async () => { const d = await w.device(bob.b); return { authorization: `Bearer ${(await d.poll()).body.access_token}` }; })());
+    const db = w.authDb(); db.prepare('UPDATE "user" SET emailVerified = 0 WHERE email = ?').run('bob@example.org'); db.close();
+    assert.equal((await bob.b.get('/api/me')).status, 401, 'unconfirmed: API');
+    assert.equal((await bob.b.get('/account')).status, 302, 'unconfirmed: pages');
+    assert.equal((await browser(w.base).get('/api/me', bobBearer)).status, 401, 'unconfirmed: bearer token');
+    assert.equal((await w.device(bob.b)).approved.status, 403, 'unconfirmed: a real pending device code is not approved');
+
+    // denied: the account is erased, and the links of documents only they owned die even when they had been allowed again; a co-owner keeps theirs
+    await w.admin('allow-link', 'd1');
+    assert.equal((await fetch(link)).status, 200);
+    await ann.b.post('/api/docs', { title: 'Calendrier', html: HTML });
+    const shared = (await ann.b.post('/api/docs/d2/access', { link: true })).body.link.replace(/^https?:\/\/[^/]+/, w.base);
+    assert.equal((await ann.b.post('/api/docs/d2/members', { user: 'bob@example.org', role: 'owner' })).status, 200);
+    await w.admin('deny', 'ann@example.org');
+    await reach(ann.b, newToken, false, 'denied');
+    assert.equal(await w.auth.findByEmail('ann@example.org'), null);
+    assert.match(w.engine.store.getUser(ann.id).display_name, /^erased-/);
+    assert.equal((await fetch(link)).status, 404);
+    assert.equal((await fetch(shared)).status, 200, 'a document with another owner keeps its link');
+    assert.equal(w.engine.doc('d2').members[bob.id].role, 'owner');
+  } finally { w.close(); }
+});
+
+test('the first sign-in records the version of the terms and the date; later sign-ins keep it', async () => {
+  const w = await world();
+  try {
+    const before = Date.now();
+    const ann = await w.join('ann@example.org');
+    const first = w.engine.store.termsOf(ann.id);
+    assert.equal(first.version, TERMS_VERSION); assert.ok(first.at >= before && first.at <= Date.now());
+    const b = browser(w.base); await w.confirm(b, (await w.ask(b, 'ann@example.org')).token);
+    assert.deepEqual(w.engine.store.termsOf(ann.id), first);
+    const terms = (await browser(w.base).get('/terms')).body;
+    assert.match(terms, new RegExp(`Version ${TERMS_VERSION}`));
+    assert.match((await browser(w.base).get('/login')).body, /By signing in you accept the terms/);
+  } finally { w.close(); }
+  const bare = await world({ env: { HERC_OPERATOR: '' } });
+  try {
+    const ann = await bare.join('ann@example.org');
+    assert.equal(bare.engine.store.termsOf(ann.id), null, 'no terms are published, so none is accepted');
+  } finally { bare.close(); }
+});
+
+test('passwords set under Account are checked against breaches, sending a hash prefix only', async () => {
+  const w = await world();
+  try {
+    const ann = await w.join('ann@example.org');
+    const refused = await ann.b.post('/api/account/password', { password: BREACHED });
+    assert.equal(refused.status, 400); assert.match(refused.body.message, /compromised/);
+    assert.equal(await w.auth.hasPassword(ann.id), false);
+    assert.equal((await ann.b.post('/api/account/password', { password: 'une-phrase-peu-probable-93' })).status, 200);
+    assert.equal(await w.auth.hasPassword(ann.id), true);
+    const sha = createHash('sha1').update(BREACHED).digest('hex').toUpperCase();
+    assert.equal(w.hibp.urls[0], `https://api.pwnedpasswords.com/range/${sha.slice(0, 5)}`);
+    for (const u of w.hibp.urls) assert.match(u, /\/range\/[0-9A-F]{5}$/, 'five characters of the hash, nothing else');
+    const changed = await ann.b.post('/api/auth/change-password', { currentPassword: 'une-phrase-peu-probable-93', newPassword: BREACHED });
+    assert.equal(changed.status, 400); assert.match(changed.body.message, /compromised/, "Better Auth's own change-password route is checked too");
+    assert.equal((await ann.b.post('/api/auth/change-password', { currentPassword: 'une-phrase-peu-probable-93', newPassword: 'une-autre-phrase-rare-71' })).status, 200);
+    assert.equal((await browser(w.base).post('/api/auth/herc/password', { userId: ann.id, password: 'x'.repeat(20) })).status, 404, 'the password endpoint has no address on the web');
+  } finally { w.close(); }
+});
+
+test('admin users: sign-up date, confirmed state, terms and usage of each account', async () => {
+  const w = await world();
+  try {
+    const ann = await w.join('ann@example.org'); await w.join('bob@example.org');
+    await ann.b.post('/api/docs', { title: 'Plan du trimestre', html: HTML });
+    const db = w.authDb(); db.prepare('UPDATE "user" SET emailVerified = 0 WHERE email = ?').run('bob@example.org'); db.close();
+    await w.admin('suspend', 'bob@example.org');
+    const rows = await w.admin('users');
+    const today = new Date().toISOString().slice(0, 10);
+    const a = rows.find((r) => r.email === 'ann@example.org'); const b = rows.find((r) => r.email === 'bob@example.org');
+    assert.deepEqual({ ...a, bytes: undefined }, { email: 'ann@example.org', signedUp: today, confirmed: true, suspended: false, terms: { version: TERMS_VERSION, on: today }, docs: 1, bytes: undefined });
+    assert.ok(a.bytes >= HTML.length);
+    assert.equal(b.confirmed, false); assert.equal(b.suspended, true); assert.equal(b.docs, 0);
+  } finally { w.close(); }
+});
+
+test('a company server (sign-up limited to its domains) keeps its defaults: no front page, no alpha limits', async () => {
+  const w = await world({ env: { ALLOWED_DOMAINS: 'example.org' }, rates: { accountsPerIp: 1, linksPerIp: 1, linksPerAddress: 1 }, docRates: { createPerUser: 1, createPerIp: 1, bytesPerUser: 100, bytesPerIp: 100 } });
+  try {
+    const home = await fetch(`${w.base}/`, { redirect: 'manual' });
+    assert.equal(home.status, 302); assert.match(home.headers.get('location'), /^\/login/);
+    const ann = await w.join('ann@example.org');
+    for (const who of ['bob@example.org', 'chloe@example.org']) assert.ok((await w.join(who)).id, `${who} gets an account despite one link and one account per address`);
+    for (const t of ['Un', 'Deux', 'Trois']) assert.equal((await ann.b.post('/api/docs', { title: t, html: HTML.repeat(3) })).status, 201, t);
+    assert.equal((await ann.b.post('/api/docs/d1/rewrite', { html: HTML.repeat(5) })).status, 200);
+  } finally { w.close(); }
+});

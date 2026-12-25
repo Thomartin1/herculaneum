@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RFC 14: Order events that can be delivered twice</title>
+<style>
+  body { font: 16px/1.65 Charter, Georgia, serif; max-width: 46rem; margin: 2.5rem auto; padding: 0 1.2rem; color: #222; }
+  h1, h2, h3 { font-family: system-ui, sans-serif; line-height: 1.25; }
+  h2 { margin-top: 2.6rem; border-bottom: 1px solid #ddd; padding-bottom: .3rem; }
+  pre { background: #f6f8fa; padding: .9rem 1rem; overflow: auto; border-radius: 8px; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; }
+  #toc { background: #fafafa; border: 1px solid #eee; padding: .6rem 1.2rem; font-family: system-ui, sans-serif; font-size: .92rem; }
+  dt { font-weight: 600; margin-top: .7rem; }
+  .fn { font-size: .88rem; color: #555; }
+  table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: .3rem .6rem; }
+</style>
+</head>
+<body>
+<h1>RFC 14: Order events that can be delivered twice</h1>
+<p class="meta">Status: draft · Author: Ines · Reviewers: Robin, Marco · Last call: 6 February</p>
+<nav id="toc">
+  <ol>
+    <li><a href="#summary">Summary</a></li>
+    <li><a href="#problem">Problem</a></li>
+    <li><a href="#terms">Terms</a></li>
+    <li><a href="#design">Design</a></li>
+    <li><a href="#storage">Storage</a></li>
+    <li><a href="#rollout">Rollout</a></li>
+    <li><a href="#alternatives">Alternatives considered</a></li>
+    <li><a href="#open">Open questions</a></li>
+  </ol>
+</nav>
+
+<h2 id="summary">1. Summary</h2>
+<p>Every consumer of order events must tolerate receiving the same event more than once. We add a dedupe key to each event and a small table that remembers which keys a consumer has already handled. Producers stay as they are, apart from filling in the key.</p>
+
+<h2 id="problem">2. Problem</h2>
+<p>The message bus promises at-least-once delivery. In practice a consumer sees a duplicate about once in 40,000 events, mostly after a broker restart. For most consumers that is harmless. For three of them it is not:</p>
+<ul>
+  <li>The payout service paid a courier twice for the same trip on 11 occasions in 2026.</li>
+  <li>The notification service sent "your order is on its way" twice, which generates support contacts.</li>
+  <li>The stock service decremented an item twice and marked it sold out while it was on the shelf.</li>
+</ul>
+<p>Each team has patched its own consumer in its own way. Two of the three patches rely on the event timestamp, which is not unique.<sup><a href="#fn1">1</a></sup></p>
+
+<h2 id="terms">3. Terms</h2>
+<dl>
+  <dt>Dedupe key</dt>
+  <dd>A string that is the same for every delivery of one event and different for any two events.</dd>
+  <dt>Consumer</dt>
+  <dd>A service that reads order events from the bus and acts on them.</dd>
+  <dt>Handled</dt>
+  <dd>The consumer has finished acting on the event and recorded its dedupe key in the same transaction.</dd>
+</dl>
+
+<h2 id="design">4. Design</h2>
+<h3 id="design-key">4.1 The key</h3>
+<p>The dedupe key is the order id, the event type and a per-order sequence number, joined with colons. The producer already has all three.</p>
+<pre><code>{
+  "type": "order.picked_up",
+  "order_id": "ord_8Zk2",
+  "seq": 4,
+  "dedupe_key": "ord_8Zk2:order.picked_up:4",
+  "at": "2027-01-14T18:02:11Z"
+}</code></pre>
+<h3 id="design-consumer">4.2 The consumer</h3>
+<p>A consumer wraps its handler like this. The insert and the handler's own writes are one transaction, so a crash between them cannot leave an event half handled.</p>
+<pre><code>begin
+  insert into handled_events (consumer, dedupe_key) values ($1, $2)
+    on conflict do nothing
+  if rows_inserted == 0 { rollback; return }   // seen before
+  handle(event)                                  // payout, stock, ...
+commit</code></pre>
+<p>A consumer whose side effect is outside the database (sending a push notification, calling a bank) cannot get this guarantee from a transaction alone. Those consumers pass the dedupe key to the outside system as its idempotency key where one exists, and accept a rare duplicate where it does not.</p>
+<h3 id="design-order">4.3 Ordering</h3>
+<p>This RFC does not make events arrive in order. A consumer that needs order compares <code>seq</code> with the last one it handled for that order and parks anything that arrives early for up to 30 seconds.</p>
+
+<h2 id="storage">5. Storage</h2>
+<p>One row per consumer and event. At today's volume that is about 9 million rows a day across all consumers. Rows older than 14 days are deleted nightly: a duplicate has never been seen more than 6 hours after the original.</p>
+<table>
+  <thead><tr><th>Column</th><th>Type</th><th>Note</th></tr></thead>
+  <tbody>
+    <tr><td><code>consumer</code></td><td>text</td><td>Service name</td></tr>
+    <tr><td><code>dedupe_key</code></td><td>text</td><td>Primary key together with consumer</td></tr>
+    <tr><td><code>handled_at</code></td><td>timestamptz</td><td>For the nightly cleanup</td></tr>
+  </tbody>
+</table>
+
+<h2 id="rollout">6. Rollout</h2>
+<ol>
+  <li>Producers add <code>dedupe_key</code> to every order event. Consumers ignore it.</li>
+  <li>The payout service adopts the wrapper. We compare its duplicate count with the last quarter.</li>
+  <li>Stock and notifications follow two weeks later.</li>
+  <li>Remaining consumers adopt it when they next change their handler. No deadline.</li>
+</ol>
+
+<h2 id="alternatives">7. Alternatives considered</h2>
+<p><strong>Exactly-once delivery from the bus.</strong> The broker offers it, at roughly 30% lower throughput and only within one cluster. We run two.</p>
+<p><strong>Dedupe in a shared library with an in-memory cache.</strong> Loses its memory on restart, which is exactly when duplicates arrive.</p>
+<p><strong>Do nothing central; document the problem.</strong> This is the situation today, and it produced three different partial fixes.</p>
+
+<h2 id="open">8. Open questions</h2>
+<ul>
+  <li>Is 14 days of retention more than we need? Seven would halve the table.</li>
+  <li>Should the wrapper live in the platform library or be copied into each service?</li>
+  <li>Who owns the nightly cleanup job?</li>
+</ul>
+
+<p class="fn" id="fn1">1. Two events for one order can carry the same timestamp when they are produced in the same millisecond, which happens for "accepted" and "assigned" in about 2% of orders.</p>
+</body>
+</html>

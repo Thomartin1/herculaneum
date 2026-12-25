@@ -1,0 +1,44 @@
+{
+  "title": "Hill Street lending library: catalogue",
+  "kind": "Vue app whose template is written in the page: placeholders like {{ b.title }} in the markup, data in a JSON block, the library from a CDN (7 KB)",
+  "stresses": ["markup that is a template: the blocks exist, but hold placeholders, not what readers see", "framework attributes (v-for, :class, @click)", "data in JSON, edited by patch", "removing a column from a template", "a page that depends on a library the viewer blocks"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "th", "count": 5 }, { "at": "tbody tr", "count": 1 }, { "at": "tbody td", "count": 5 }, { "at": "script", "count": 3 }], "html_has": ["{{ b.title }}", "v-for=\"b in shown\"", "@click=\"sortBy('title')\"", ":class=\"b.out ? 'out' : 'in'\""], "scripts_ok": true, "verify": true }, "note": "One table row in the file stands for every book. Framework attributes survive ingestion as written." },
+    { "do": "search", "as": "marco", "q": "lending library", "expect": { "found": true } },
+    { "do": "search", "as": "marco", "q": "Piranesi", "note": "A book title. It is in the data block.", "expect": { "found": false }, "wish": { "feature": "new", "why": "Text in JSON data blocks is what readers see on screen.", "expect": { "found": true } } },
+    { "do": "comment", "as": "marco", "name": "q1", "at": "td.title", "quote": "Piranesi", "body": "This one is back, I saw it on the shelf.", "note": "Marco clicks the title cell of a book and quotes its title. The cell holds a placeholder.", "expect": { "status": 400 },
+      "wish": { "feature": "new", "why": "On pages drawn by script, a comment should be able to quote what is on screen.", "expect": { "status": 201 } } },
+    { "do": "comment", "as": "marco", "name": "back", "at": "td.title", "body": "@claude Piranesi is back on the shelf",
+      "agent": { "reply": "Proposed, in the list of books: Piranesi is no longer marked as out.", "intent": "Piranesi returned", "ops": [{ "op": "patch", "block": "script#books", "find": "\"title\": \"Piranesi\", \"author\": \"Susanna Clarke\", \"year\": 2020, \"genre\": \"Novel\", \"out\": \"21 February\", \"who\": \"no. 22\" }", "replace": "\"title\": \"Piranesi\", \"author\": \"Susanna Clarke\", \"year\": 2020, \"genre\": \"Novel\", \"out\": null, \"who\": null }" }] },
+      "note": "The comment lands on a template cell that stands for all ten books. The agent is handed \"{{ b.title }}\".",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "back" }, "expect": { "status": 200, "html_has": "\"genre\": \"Novel\", \"out\": null, \"who\": null }", "html_lacks": "21 February", "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "add", "at": "script#books", "body": "@claude new donation: The Overstory, Richard Powers, 2018, a novel",
+      "agent": { "reply": "Proposed as book 11, on the shelf.", "intent": "Add The Overstory to the catalogue", "ops": [{ "op": "patch", "block": "script#books", "find": "\"genre\": \"Novel\", \"out\": null, \"who\": null }\n]", "replace": "\"genre\": \"Novel\", \"out\": null, \"who\": null },\n  { \"id\": 11, \"title\": \"The Overstory\", \"author\": \"Richard Powers\", \"year\": 2018, \"genre\": \"Novel\", \"out\": null, \"who\": null }\n]" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "add" }, "expect": { "status": 200, "html_has": "{ \"id\": 11, \"title\": \"The Overstory\"", "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "col", "at": "th~Status", "body": "@claude call this column \"Where is it\"",
+      "agent": { "reply": "Proposed.", "intent": "Rename the Status column", "kind": "typo", "ops": [{ "op": "replace", "block": "th~Status", "html": "Where is it" }] },
+      "note": "Column headings are ordinary text in the template: the one part of this page that edits like a document.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "col" }, "expect": { "status": 200, "blocks": [{ "at": "th~Where is it", "attr": { "@click": "sortBy('out')" } }] } },
+
+    { "do": "comment", "as": "ines", "name": "year", "at": "td.year", "body": "@claude put the year in brackets after the title and drop the Year column",
+      "agent": { "reply": "Proposed three edits: the title cell also prints the year, the year cell goes, and so does its heading. Sorting by year is lost with the heading.", "intent": "Show the year after the title and remove the Year column", "ops": [{ "op": "patch", "block": "td.title", "find": "{{ b.title }}", "replace": "{{ b.title }} ({{ b.year }})" }, { "op": "delete", "block": "td.year" }, { "op": "delete", "block": "th~Year" }] },
+      "note": "Editing a template: one change to a placeholder, two deletions.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "year" }, "ops": 3 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "year" }, "expect": { "status": 200, "blocks": [{ "at": "th", "count": 4 }, { "at": "tbody td", "count": 4 }, { "at": "td.title", "text_has": "{{ b.title }} ({{ b.year }})" }], "thread": { "ref": "year", "state": "orphaned" } } },
+
+    { "do": "edit", "as": "ines", "ops": [{ "op": "attr", "block": "th~Title", "set": { "@click": "sortBy('year')" } }], "note": "Ines wants a click on Title to sort by year now. The attribute she needs to change is called @click, and attribute names must start with a letter.", "expect": { "ok": false },
+      "wish": { "feature": "new", "why": "Attribute names that frameworks use (@click, #ref) should be editable, since they are kept on ingestion.", "expect": { "ok": true } } },
+    { "do": "comment", "as": "robin", "name": "in", "at": "#app div.bar", "body": "@claude tick \"On the shelf now\" by default",
+      "agent": { "reply": "Proposed: the starting value is in the app's data, not on the checkbox.", "intent": "Show only books on the shelf by default", "ops": [{ "op": "patch", "block": "script~createApp", "find": "onlyIn: false,", "replace": "onlyIn: true," }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "in" }, "expect": { "status": 200, "html_has": "onlyIn: true,", "scripts_ok": true } },
+    { "do": "view", "frame": true, "as": "marco", "note": "In the viewer the library is blocked: readers get the fallback sentence and none of the above.", "expect": { "status": 200, "header_has": "script-src 'unsafe-inline'" } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0, "html_has": ["v-for=\"b in shown\"", "<main id=\"app\" v-cloak"] } }
+  ]
+}

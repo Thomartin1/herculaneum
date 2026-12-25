@@ -1,0 +1,60 @@
+{
+  "title": "New joiner handbook",
+  "kind": "several pages in one file: side menu, one section shown at a time",
+  "stresses": ["a rename that lives in three places (menu, heading, cross-reference) plus the address it links to", "adding, moving and deleting a whole page with its menu entry", "comments on pages that are hidden by default", "threads between people: edit, delete, resolve, reopen", "the read-only link"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter", "olaf": null },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "section.page", "count": 4 }, { "at": "#menu li", "count": 4 }, { "at": "nav a", "exists": false }], "scripts_ok": true, "verify": true }, "note": "Menu links are inline: each belongs to its list item." },
+    { "do": "search", "as": "marco", "q": "parental leave", "note": "Text on a page that is hidden until you click is still found.", "expect": { "found": true } },
+
+    { "do": "comment", "as": "ines", "name": "leave", "at": "#time-off h1", "body": "@claude HR calls this \"Leave\" now, not \"Time off\". Rename the page.",
+      "agent": { "reply": "Proposed: the menu entry, the page heading and the mention on the First week page. I kept the address (#time-off) so existing links keep working. The body text still says \"time off\" in two places where it is a common noun; tell me if those should change too.", "intent": "Rename the \"Time off\" page to \"Leave\" everywhere it is named",
+        "ops": [
+          { "op": "patch", "block": "#menu li~Time off", "find": "Time off", "replace": "Leave" },
+          { "op": "patch", "block": "#time-off h1", "find": "Time off", "replace": "Leave" },
+          { "op": "patch", "block": "div.tip p", "find": "<a href=\"#time-off\">time off</a>", "replace": "<a href=\"#time-off\">leave</a>" }
+        ] },
+      "note": "The comment is on the heading only. A good answer finds the menu entry and the cross-reference on another page, and says what it decided about the address.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "leave" }, "ops": 3 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "leave" },
+      "expect": { "status": 200, "blocks": [{ "at": "#menu", "text_has": "Leave", "text_lacks": "Time off" }, { "at": "#time-off h1", "text_has": "Leave" }, { "at": "div.tip", "text_has": "Book your leave", "html_has": "href=\"#time-off\"" }, { "at": "section#time-off", "count": 1 }], "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "exp", "at": "li~HR tool", "quote": "expenses", "body": "@claude there is nothing about how to claim expenses. Add a page: receipts within 30 days, anything above 200 € needs approval first, paid with the next salary.",
+      "agent": { "reply": "Proposed an Expenses page after Leave, with its menu entry.", "intent": "Add an Expenses page (menu entry and section)",
+        "ops": [
+          { "op": "insert", "after": "#menu li~Leave", "html": "<li><a href=\"#expenses\">Expenses</a></li>" },
+          { "op": "insert", "after": "section#time-off", "html": "<section class=\"page\" id=\"expenses\"><h1>Expenses</h1><p>Upload receipts in the HR tool within 30 days of paying. Anything above 200 € needs your manager's approval before you buy it.</p><p>Approved claims are paid with your next salary.</p></section>" }
+        ] },
+      "note": "A page is two things: a section and a menu entry. One without the other is a broken page.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "exp" }, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "exp" }, "items": [0], "note": "Ines accepts the menu entry only, by mistake: the menu now points at a page that does not exist.", "expect": { "status": 200, "blocks": [{ "at": "#menu li", "count": 5 }, { "at": "section.page", "count": 4 }], "proposal": { "ref": { "thread": "exp" }, "status": "open", "ops": 1 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "exp" }, "expect": { "status": 200, "blocks": [{ "at": "section.page", "count": 5 }, { "at": "section#expenses", "text_has": "within 30 days" }], "order": [["section#time-off", "section#expenses"], ["section#expenses", "section#tools"]], "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "first", "at": "section#tools", "body": "@claude people need Tools on day one. Put it right after First week, in the menu too.",
+      "agent": { "reply": "Proposed two moves.", "intent": "Move the Tools page to second position, in the menu and in the page order", "ops": [{ "op": "move", "block": "#menu li~Tools", "after": "#menu li~First week" }, { "op": "move", "block": "section#tools", "after": "section#first-week" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "first" }, "expect": { "status": 200, "order": [["#menu li~First week", "#menu li~Tools"], ["#menu li~Tools", "#menu li~Leave"], ["section#first-week", "section#tools"], ["section#tools", "section#time-off"]], "thread": { "ref": "exp", "state": "ok" } } },
+
+    { "do": "comment", "as": "marco", "name": "sick", "at": "p~If you are sick", "quote": "before 10:00", "body": "Is that 10:00 local time? I'm in Lisbon half the year.", "expect": { "status": 201, "notified": { "who": "robin", "kind": "comment" } } },
+    { "do": "reply", "as": "ines", "thread": "sick", "body": "@Marco local to your manager, I think. @Robin can you confirm?", "note": "People tag each other by first name.", "expect": { "status": 201, "notified": [{ "who": "marco", "kind": "mention" }, { "who": "robin", "kind": "mention" }] } },
+    { "do": "reply", "as": "robin", "thread": "sick", "body": "Your own local time.", "expect": { "status": 201, "notified": { "who": "ines", "kind": "reply" } } },
+    { "do": "edit_comment", "as": "marco", "thread": "sick", "body": "Is that 10:00 in my time zone or my manager's? I'm in Lisbon half the year.", "expect": { "status": 200 } },
+    { "do": "edit_comment", "as": "ines", "thread": "sick", "body": "hijacked", "note": "Nobody edits someone else's comment.", "expect": { "status": 403 } },
+    { "do": "resolve", "as": "marco", "thread": "sick", "expect": { "status": 200, "thread": { "ref": "sick", "status": "resolved", "replies": 2 } } },
+    { "do": "reply", "as": "ines", "thread": "sick", "body": "Should we write that in the page though?", "expect": { "status": 201 },
+      "wish": { "feature": "F38", "why": "Replying to a resolved thread should reopen it.", "expect": { "thread": { "ref": "sick", "status": "open" } } } },
+
+    { "do": "comment", "as": "marco", "name": "who", "at": "section#who p", "body": "The buddy is not always in the welcome email, mine wasn't.", "expect": { "status": 201 } },
+    { "do": "propose", "as": "ines", "name": "dropwho", "intent": "\"Who to ask\" duplicates the Tools page, remove it", "ops": [{ "op": "delete", "block": "section#who" }, { "op": "delete", "block": "#menu li~Who to ask" }], "expect": { "status": 201 } },
+    { "do": "accept", "as": "robin", "proposal": "dropwho", "note": "The page goes, with Marco's comment on it. The comment is kept, marked as having lost its place, with the text it was about.",
+      "expect": { "status": 200, "blocks": [{ "at": "section.page", "count": 4 }, { "at": "#menu li", "count": 4 }], "thread": { "ref": "who", "state": "orphaned", "status": "open" }, "text_lacks": "welcome email" } },
+
+    { "do": "access", "as": "ines", "link": true, "note": "Only the owner shares by link.", "expect": { "status": 403 } },
+    { "do": "access", "as": "robin", "link": true, "expect": { "status": 200 } },
+    { "do": "open_link", "frame": true, "note": "Anyone with the address reads the handbook without an account. No comments, no names.", "expect": { "status": 200, "body_has": ["First week", "Expenses"], "body_lacks": ["Lisbon", "Marco", "bench.test"] } },
+    { "do": "access", "as": "robin", "link": false, "expect": { "status": 200 } },
+    { "do": "open_link", "note": "Turned off, the address is dead.", "expect": { "status": 404 } },
+    { "do": "view", "as": "olaf", "expect": { "status": 404 } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

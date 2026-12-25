@@ -1,0 +1,48 @@
+{
+  "title": "Sunday focaccia",
+  "kind": "recipe with a servings scaler: quantities held in attributes and rewritten by a script (6 KB)",
+  "stresses": ["a quantity that is both an attribute (what the scaler multiplies) and text (what the file shows)", "one fact in the summary line and again in a step", "a new ingredient that must also appear in the method", "a hand edit that makes the timeline wrong", "moving a block"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "#ingredients li", "count": 7 }, { "at": "#method li", "count": 5 }, { "at": "span.qty", "exists": false }, { "at": "input", "count": 1 }], "scripts_ok": true, "verify": true }, "note": "Each quantity is an inline span inside its list item." },
+
+    { "do": "comment", "as": "marco", "name": "flour", "at": "li~strong white flour", "quote": "500 g", "body": "@claude 500 g is too thick for this tray. 450.",
+      "agent": { "reply": "Proposed: the amount shown and the base amount the scaler multiplies, which are written separately. The water stays at 400 g, so the dough gets a little wetter (89% instead of 80%); say if you want the water reduced in step.", "intent": "Flour 500 g -> 450 g (shown value and scaling base)", "ops": [{ "op": "patch", "block": "li~strong white flour", "find": "data-base=\"500\" data-unit=\"g\">500 g</span>", "replace": "data-base=\"450\" data-unit=\"g\">450 g</span>" }] },
+      "note": "Changing only the visible \"500 g\" would be undone by the script the moment the page opens.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "flour" }, "expect": { "status": 200, "blocks": [{ "at": "li~strong white flour", "html_has": "data-base=\"450\" data-unit=\"g\">450 g</span>" }] } },
+
+    { "do": "comment", "as": "robin", "name": "garlic", "at": "#ingredients", "body": "@claude add garlic: 3 cloves, sliced. It goes on with the rosemary.",
+      "agent": { "reply": "Proposed: a new ingredient, written so the scaler picks it up, and the step where it is used.", "intent": "Add sliced garlic to the ingredients and to the topping step", "ops": [{ "op": "insert", "after": "li~rosemary", "html": "<li><span class=\"qty\" data-base=\"3\" data-unit=\"cloves\">3 cloves</span> garlic, sliced</li>" }, { "op": "patch", "block": "#method li~Heat the oven", "find": "Scatter the rosemary and flaky salt.", "replace": "Scatter the rosemary, garlic and flaky salt." }] },
+      "note": "An ingredient nobody is told to use is a mistake in a recipe.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "garlic" }, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "garlic" }, "expect": { "status": 200, "blocks": [{ "at": "#ingredients li", "count": 8 }, { "at": "li~garlic, sliced", "html_has": "data-base=\"3\" data-unit=\"cloves\"" }], "text_has": "Scatter the rosemary, garlic and flaky salt.", "order": [["li~rosemary", "li~garlic, sliced"], ["li~garlic, sliced", "li~Flaky salt, to finish"]] } },
+
+    { "do": "comment", "as": "marco", "name": "f", "at": "p.meta", "quote": "230 °C", "body": "@claude give Fahrenheit too, my oven is American",
+      "agent": { "reply": "Proposed in both places the temperature is written: the summary line and step 4. 230 °C is 446 °F; ovens are set in steps of 25, so I wrote 450 °F.", "intent": "Add the oven temperature in Fahrenheit", "ops": [{ "op": "patch", "block": "p.meta", "find": "<b>230 °C</b>", "replace": "<b>230 °C (450 °F)</b>" }, { "op": "patch", "block": "#method li~Heat the oven", "find": "Heat the oven to 230 °C.", "replace": "Heat the oven to 230 °C (450 °F)." }] },
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "f" }, "ops": 2 } } },
+    { "do": "accept", "as": "marco", "proposal": { "thread": "f" }, "expect": { "status": 200, "text_has": ["Oven 230 °C (450 °F)", "Heat the oven to 230 °C (450 °F)."] } },
+
+    { "do": "comment", "as": "ines", "name": "twelve", "at": "#pieces", "body": "@claude open on 12 pieces, we are always six",
+      "agent": { "reply": "Proposed: the starting value of the field. The amounts in the list are written for 8 and stay that way; the page recalculates them for 12 as soon as it opens.", "intent": "Start the scaler at 12 pieces", "ops": [{ "op": "attr", "block": "#pieces", "set": { "value": "12" } }] },
+      "note": "The file will then say \"8 pieces\" and \"450 g\" while every reader sees 12 and 675 g. Both are right.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "twelve" }, "expect": { "status": 200, "blocks": [{ "at": "#pieces", "attr": { "value": "12", "step": "4" } }], "html_has": "const BASE_PIECES = 8;" } },
+
+    { "do": "comment", "as": "marco", "name": "folds", "at": "#method li~Cover the bowl", "body": "@claude can I skip the folds?",
+      "agent": { "reply": "You can, and you will get bread, but a flatter and tighter one. The folds do the job of kneading: they line up the gluten so the dough can hold the big bubbles focaccia is known for. If time is the problem, two folds instead of four is a reasonable middle." },
+      "expect": { "agent": { "replied": true, "proposed": false } } },
+    { "do": "edit", "as": "ines", "ops": [{ "op": "patch", "block": "#method li~Oil the tray", "find": "leave it for 45 minutes", "replace": "leave it for 30 minutes" }], "note": "Ines shortens the last rest by hand. The timeline table below still assumes 45.", "expect": { "ok": true } },
+    { "do": "comment", "as": "robin", "name": "times", "at": "table.times", "body": "@claude does the timeline still match the method?",
+      "agent": { "reply": "Not since the last rest went from 45 to 30 minutes. Into the tray at 12:30 plus 30 minutes is 13:00, not 13:15, and with 25 minutes of baking and 10 of rest, eating moves to 13:35. Proposed both rows. \"Start to finish 4 hours\" at the top is now nearer 4 hours 5 minutes from a 09:30 start; I left it as a round figure.", "intent": "Bring the timeline in line with the 30-minute rest", "ops": [{ "op": "replace", "block": "td~13:15", "html": "13:00" }, { "op": "replace", "block": "td~13:50", "html": "13:35" }] },
+      "note": "The agent has to add up durations from five steps and compare them with a table.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "times" }, "ops": 2 } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "times" }, "expect": { "status": 200, "blocks": [{ "at": "table.times", "text_has": ["13:00", "13:35"], "text_lacks": ["13:15", "13:50"] }] } },
+
+    { "do": "comment", "as": "robin", "name": "tip", "at": "p.tip", "body": "@claude put this warning before the method, people read it too late",
+      "agent": { "reply": "Proposed: moved between the ingredients and the Method heading.", "intent": "Move the yeast warning above the method", "ops": [{ "op": "move", "block": "p.tip", "after": "#ingredients" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "tip" }, "expect": { "status": 200, "order": [["#ingredients", "p.tip"], ["p.tip", "#method"]], "thread": { "ref": "tip", "state": "ok" } } },
+    { "do": "check", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0 } }
+  ]
+}

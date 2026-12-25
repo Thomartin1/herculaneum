@@ -1,0 +1,42 @@
+{
+  "title": "Life, for the Friday demo",
+  "kind": "a small game: almost no text, one canvas, one script",
+  "stresses": ["a document with nothing to quote: every comment lands on the canvas or a button", "\"it does X, I want Y\" described as behaviour, answered in code", "a bug report the agent must diagnose by reading the script", "new control plus the code behind it", "a comment on the script itself", "content inside <noscript>"],
+  "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
+  "steps": [
+    { "do": "check", "expect": { "blocks": [{ "at": "canvas", "count": 1 }, { "at": "script", "count": 1 }, { "at": "noscript", "exists": false }, { "at": "button", "count": 2 }], "html_has": "<noscript><p>This page needs JavaScript.</p></noscript>", "scripts_ok": true, "verify": true } },
+    { "do": "search", "as": "marco", "q": "Generation", "note": "Six words of visible text in the whole document.", "expect": { "found": true } },
+
+    { "do": "comment", "as": "marco", "name": "edge", "at": "canvas", "body": "@claude gliders that leave on the right come back on the left. Bug?",
+      "agent": { "reply": "Not a bug, a choice: the grid wraps around. The function `at` reads neighbours modulo the width and height, so the right edge touches the left one. If you want hard walls, cells outside the grid would count as dead; say so and I will propose it." },
+      "note": "A behaviour question. The answer is in one line of the script.",
+      "expect": { "agent": { "replied": true, "proposed": false }, "thread": { "ref": "edge", "state": "ok" } } },
+    { "do": "reply", "as": "marco", "thread": "edge", "body": "@claude hard walls please",
+      "agent": { "reply": "Proposed.", "intent": "Hard walls: cells outside the grid count as dead", "ops": [{ "op": "patch", "block": "script", "find": "const at = (x, y) => grid[((y + H) % H) * W + ((x + W) % W)];", "replace": "const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? 0 : grid[y * W + x]);" }] },
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "edge" }, "expect": { "status": 200, "html_has": "x >= W || y >= H ? 0 : grid[y * W + x]", "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "crash", "at": "canvas", "body": "@claude if I click right at the bottom-right corner while dragging out of the canvas, the whole thing freezes on my laptop (zoomed to 125%)",
+      "agent": { "reply": "Likely cause: the click handler turns the mouse position into a cell without checking bounds. At 125% zoom the canvas is drawn larger than its 480x320 pixels, so a click near the edge gives x up to 119 or y up to 79, outside the 96x64 grid. Writing there does nothing for a typed array, but for x past the width it flips a cell on the next row, and the coordinates are wrong everywhere (the click lands on a different cell than the one under the pointer). I could not reproduce a freeze from reading the code. Proposed: scale the position by the canvas's drawn size and ignore clicks outside the grid.", "intent": "Map clicks correctly when the canvas is scaled, and ignore clicks outside the grid",
+        "ops": [{ "op": "patch", "block": "script", "find": "const x = Math.floor((e.clientX - r.left) / CELL), y = Math.floor((e.clientY - r.top) / CELL); grid[y * W + x] ^= 1;", "replace": "const x = Math.floor((e.clientX - r.left) * (canvas.width / r.width) / CELL), y = Math.floor((e.clientY - r.top) * (canvas.height / r.height) / CELL); if (x >= 0 && y >= 0 && x < W && y < H) grid[y * W + x] ^= 1;" }] },
+      "note": "A bug report with a wrong symptom. A good answer separates what the code can explain from what it cannot.",
+      "expect": { "agent": { "replied": true, "proposed": true } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "crash" }, "expect": { "status": 200, "html_has": "if (x >= 0 && y >= 0 && x < W && y < H) grid[y * W + x] ^= 1;", "scripts_ok": true } },
+
+    { "do": "comment", "as": "robin", "name": "clear", "at": "div.bar", "body": "@claude add Clear and Random buttons after Step",
+      "agent": { "reply": "Proposed: two buttons and their handlers. Random reuses the existing seed().", "intent": "Add Clear and Random buttons",
+        "ops": [{ "op": "insert", "after": "#step", "html": "<button id=\"clear\" type=\"button\">Clear</button><button id=\"random\" type=\"button\">Random</button>" }, { "op": "patch", "block": "script", "find": "  seed();\n  requestAnimationFrame(frame);", "replace": "  document.getElementById('clear').onclick = () => { grid.fill(0); gen = 0; };\n  document.getElementById('random').onclick = seed;\n  seed();\n  requestAnimationFrame(frame);" }] },
+      "note": "One insert that creates two sibling blocks.",
+      "expect": { "agent": { "proposed": true } } },
+    { "do": "accept", "as": "robin", "proposal": { "thread": "clear" }, "expect": { "status": 200, "blocks": [{ "at": "button", "count": 4 }], "order": [["#step", "#clear"], ["#clear", "#random"], ["#random", "#speed"]], "html_has": "getElementById('random').onclick = seed;", "scripts_ok": true } },
+
+    { "do": "comment", "as": "marco", "name": "start", "at": "#run", "body": "@claude start paused so I can draw first, button should say Run",
+      "agent": { "reply": "Proposed: both the starting state and the button's first label, which is written in the page, not set by the script.", "intent": "Start paused", "ops": [{ "op": "patch", "block": "script", "find": "gen = 0, running = true, acc = 0", "replace": "gen = 0, running = false, acc = 0" }, { "op": "replace", "block": "#run", "html": "Run" }] },
+      "note": "State in the script and a label in the markup that must agree.",
+      "expect": { "agent": { "proposed": true }, "proposal": { "ref": { "thread": "start" }, "ops": 2 } } },
+    { "do": "accept", "as": "ines", "proposal": { "thread": "start" }, "expect": { "status": 200, "blocks": [{ "at": "#run", "text_has": "Run", "text_lacks": "Pause" }], "html_has": "running = false, acc = 0", "scripts_ok": true } },
+
+    { "do": "comment", "as": "ines", "name": "perf", "at": "script", "body": "tick() allocates nothing, nice. But draw() repaints all 6,144 cells every frame even when paused.", "note": "A code review remark between people, anchored on the script.", "expect": { "status": 201, "thread": { "ref": "perf", "state": "ok" } } },
+    { "do": "check", "note": "Three accepted patches to the script later, a comment on the script is marked as edited.", "expect": { "verify": true, "scripts_ok": true, "open_proposals": 0, "thread": { "ref": "edge", "state": "ok" } } }
+  ]
+}

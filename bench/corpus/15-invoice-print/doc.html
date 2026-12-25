@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invoice 2027-0042</title>
+<style>
+  @page { size: A4; margin: 18mm; }
+  body { font: 11pt/1.45 "Helvetica Neue", Arial, sans-serif; color: #111; max-width: 170mm; margin: 10mm auto; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111; padding-bottom: 6mm; }
+  h1 { font-size: 20pt; margin: 0; }
+  .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; margin: 8mm 0; }
+  .parties h2 { font-size: 8pt; text-transform: uppercase; letter-spacing: .08em; color: #666; margin: 0 0 1mm; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-size: 8pt; text-transform: uppercase; color: #666; border-bottom: 1px solid #111; padding: 2mm 0; }
+  td { padding: 2mm 0; border-bottom: 1px solid #ddd; }
+  .r { text-align: right; }
+  tfoot td { border: 0; } tfoot tr.total td { font-weight: 700; font-size: 13pt; border-top: 2px solid #111; }
+  .pay { margin-top: 10mm; font-size: 10pt; }
+  @media print { .screen-only { display: none; } body { margin: 0; } tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<p class="screen-only">Draft. Print or save as PDF once approved.</p>
+<header>
+  <div><h1>Invoice</h1><p id="num">No. 2027-0042 · Date 15 January 2027 · Due 14 February 2027</p></div>
+  <p id="from"><strong>Northway Bike Service Ltd</strong><br>Company no. 00000000<br>Mill Lane 0, Marlow</p>
+</header>
+<div class="parties">
+  <div><h2>Bill to</h2><p id="to">Example Foods Ltd<br>Accounts payable<br>High Street 1, Marlow</p></div>
+  <div><h2>Reference</h2><p id="ref">Fleet maintenance, depot Old Quay, December 2026<br>Your order PO-7731</p></div>
+</div>
+<table id="lines">
+  <thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr></thead>
+  <tbody>
+    <tr id="l1"><td>Full service, cargo bike</td><td class="r">6</td><td class="r">89.00</td><td class="r">534.00</td></tr>
+    <tr id="l2"><td>Brake pad set, hydraulic</td><td class="r">14</td><td class="r">18.50</td><td class="r">259.00</td></tr>
+    <tr id="l3"><td>Tyre, 20 inch, puncture resistant</td><td class="r">8</td><td class="r">42.00</td><td class="r">336.00</td></tr>
+    <tr id="l4"><td>Call-out, weekend</td><td class="r">1</td><td class="r">120.00</td><td class="r">120.00</td></tr>
+  </tbody>
+  <tfoot>
+    <tr id="sub"><td colspan="3" class="r">Subtotal</td><td class="r">1,249.00</td></tr>
+    <tr id="vat"><td colspan="3" class="r">VAT 20%</td><td class="r">249.80</td></tr>
+    <tr id="tot" class="total"><td colspan="3" class="r">Total EUR</td><td class="r">1,498.80</td></tr>
+  </tfoot>
+</table>
+<p class="pay" id="pay">Payment within 30 days to IBAN XX00 0000 0000 0000 00, reference 2027 0042. Late interest 8% a year.</p>
+</body>
+</html>

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courier earnings review, 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root { --ink: #18212f; --muted: #5d6b7e; --line: #dfe5ec; --bg: #fbfaf7; --card: #fff; --hel: #0f766e; --tre: #c2410c; --tku: #6d28d9; --base: #94a3b8; --dist: #0ea5e9; --tips: #f59e0b; --bonus: #10b981; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 Inter, system-ui, sans-serif; }
+  .wrap { max-width: 58rem; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
+  h1, h2 { font-family: Fraunces, Georgia, serif; font-weight: 600; line-height: 1.15; }
+  h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); margin: .3rem 0 1rem; }
+  h2 { font-size: 1.6rem; margin: 3.5rem 0 .6rem; }
+  .eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--hel); }
+  .lede { font-size: 1.15rem; color: var(--muted); max-width: 44rem; }
+  .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 2rem 0; }
+  .key { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1rem 1.2rem; }
+  .key b { display: block; font: 600 2rem/1.1 Fraunces, Georgia, serif; }
+  .key span { color: var(--muted); font-size: .9rem; }
+  figure { margin: 1.4rem 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem 1.2rem .9rem; }
+  figure .plot { position: relative; height: 320px; }
+  figure.small .plot { height: 260px; }
+  figcaption { font-size: .88rem; color: var(--muted); margin-top: .8rem; }
+  .two { display: grid; grid-template-columns: 3fr 2fr; gap: 1rem; }
+  .nolib { display: none; position: absolute; inset: 0; place-items: center; text-align: center; color: var(--muted); font-size: .92rem; border: 1px dashed var(--line); border-radius: 10px; padding: 1rem; }
+  body.nolib .nolib { display: grid; } body.nolib canvas { visibility: hidden; }
+  details { margin-top: .6rem; font-size: .88rem; } summary { cursor: pointer; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin-top: .5rem; font-variant-numeric: tabular-nums; } th, td { text-align: right; padding: .25rem .6rem; border-bottom: 1px solid var(--line); } th:first-child, td:first-child { text-align: left; }
+  .method { background: #f1efe8; border-radius: 14px; padding: 1.2rem 1.4rem; font-size: .92rem; }
+  @media (max-width: 720px) { .keys, .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">Partner economics · annual review</p>
+  <h1>What couriers earned in 2026</h1>
+  <p class="lede" id="lede">Median earnings per online hour rose in all three cities, most of it in the second half of the year after the distance rate went from 0.85 € to 0.95 € per kilometre. Tips are now the second-largest part of pay in Marlow.</p>
+
+  <div class="keys">
+    <div class="key" id="k-hel"><b>17.90 €</b><span>median per online hour, Marlow, December</span></div>
+    <div class="key" id="k-up"><b>+11%</b><span>Marlow, December on January</span></div>
+    <div class="key" id="k-tips"><b>21%</b><span>of Marlow pay came from tips</span></div>
+  </div>
+
+  <h2 id="h-trend">Hourly earnings through the year</h2>
+  <p>Each line is the median across couriers who were online at least twenty hours that month. The step in July is the new distance rate.</p>
+  <figure id="fig-trend">
+    <div class="plot"><canvas id="c-trend" role="img" aria-label="Line chart: median earnings per online hour by month, for Marlow, Ashby and Dunmere"></canvas><p class="nolib">The chart library could not be loaded here. The numbers are in the table below.</p></div>
+    <figcaption>Median earnings per online hour, in euros. Source: payout ledger.</figcaption>
+    <details><summary>Data</summary>
+      <table id="t-trend"><thead><tr><th>Month</th><th>Marlow</th><th>Ashby</th><th>Dunmere</th></tr></thead><tbody></tbody></table>
+    </details>
+  </figure>
+
+  <h2 id="h-mix">Where the money comes from</h2>
+  <p>The base fee is the same everywhere. Distance matters most in Dunmere, where trips are longer; tips matter most in Marlow.</p>
+  <div class="two">
+    <figure id="fig-mix">
+      <div class="plot"><canvas id="c-mix" role="img" aria-label="Stacked bar chart: share of pay from base fee, distance, tips and bonuses in each city"></canvas><p class="nolib">The chart library could not be loaded here.</p></div>
+      <figcaption>Share of total pay by component, full year.</figcaption>
+    </figure>
+    <figure id="fig-shift" class="small">
+      <div class="plot"><canvas id="c-shift" role="img" aria-label="Doughnut chart: online hours by part of the day"></canvas><p class="nolib">The chart library could not be loaded here.</p></div>
+      <figcaption>Online hours by part of the day, all cities.</figcaption>
+    </figure>
+  </div>
+
+  <h2 id="h-spread">Busy hours pay better, up to a point</h2>
+  <p>Each dot is one courier's December. Earnings climb with trips per hour until about 2.6, then flatten: beyond that, trips are short and the distance part shrinks.</p>
+  <figure id="fig-spread">
+    <div class="plot"><canvas id="c-spread" role="img" aria-label="Scatter chart: earnings per hour against trips per hour, one dot per courier, December"></canvas><p class="nolib">The chart library could not be loaded here.</p></div>
+    <figcaption>120 couriers sampled at random from those online at least twenty hours. Marlow only.</figcaption>
+  </figure>
+
+  <h2>Method</h2>
+  <div class="method">
+    <p>"Online hour" means an hour with the app open and available, whether or not a trip was in progress. Earnings include tips and bonuses and exclude the courier's own costs.</p>
+    <p>All figures in this document are invented for testing.</p>
+  </div>
+</div>
+
+<script>
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DATA = {
+    trend: {
+      Marlow: [16.1, 16.0, 16.3, 16.2, 16.4, 16.5, 17.3, 17.4, 17.2, 17.5, 17.6, 17.9],
+      Ashby: [14.2, 14.4, 14.3, 14.6, 14.5, 14.7, 15.6, 15.5, 15.8, 15.7, 15.9, 16.0],
+      Dunmere: [13.8, 13.7, 14.0, 13.9, 14.1, 14.0, 15.1, 15.3, 15.2, 15.4, 15.3, 15.6],
+    },
+    mix: { cities: ['Marlow', 'Ashby', 'Dunmere'], base: [38, 41, 39], distance: [33, 39, 44], tips: [21, 13, 11], bonus: [8, 7, 6] },
+    shift: { labels: ['Lunch', 'Afternoon', 'Dinner', 'Late'], hours: [22, 14, 47, 17] },
+  };
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const COLORS = { Marlow: css('--hel'), Ashby: css('--tre'), Dunmere: css('--tku') };
+
+  // The table under the first chart is filled from the same numbers as the chart.
+  document.querySelector('#t-trend tbody').innerHTML = MONTHS.map((m, i) => '<tr><td>' + m + '</td>' + Object.keys(DATA.trend).map((c) => '<td>' + DATA.trend[c][i].toFixed(1) + '</td>').join('') + '</tr>').join('');
+
+  // A repeatable cloud of points for the scatter chart.
+  function sample(n) {
+    let seed = 42; const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+    return Array.from({ length: n }, () => {
+      const trips = 1.2 + rnd() * 2.4;
+      const earn = 9.5 + 4.1 * Math.min(trips, 2.6) + 0.6 * Math.max(0, trips - 2.6) + (rnd() - 0.5) * 3.2;
+      return { x: Number(trips.toFixed(2)), y: Number(earn.toFixed(2)) };
+    });
+  }
+
+  if (typeof Chart === 'undefined') {
+    document.body.classList.add('nolib');
+  } else {
+    Chart.defaults.font.family = 'Inter, system-ui, sans-serif';
+    Chart.defaults.color = css('--muted');
+    Chart.defaults.plugins.legend.labels.usePointStyle = true;
+    const euro = (v) => v.toFixed(2) + ' €';
+
+    new Chart(document.getElementById('c-trend'), {
+      type: 'line',
+      data: { labels: MONTHS, datasets: Object.keys(DATA.trend).map((city) => ({ label: city, data: DATA.trend[city], borderColor: COLORS[city], backgroundColor: COLORS[city], tension: 0.25, pointRadius: 3, borderWidth: 2.5 })) },
+      options: {
+        maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        scales: { y: { suggestedMin: 13, suggestedMax: 19, ticks: { callback: (v) => v + ' €' }, grid: { color: css('--line') } }, x: { grid: { display: false } } },
+        plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => c.dataset.label + ': ' + euro(c.parsed.y) } } },
+      },
+    });
+
+    const part = (label, key, color) => ({ label, data: DATA.mix[key], backgroundColor: css(color), borderRadius: 4 });
+    new Chart(document.getElementById('c-mix'), {
+      type: 'bar',
+      data: { labels: DATA.mix.cities, datasets: [part('Base fee', 'base', '--base'), part('Distance', 'distance', '--dist'), part('Tips', 'tips', '--tips'), part('Bonuses', 'bonus', '--bonus')] },
+      options: {
+        maintainAspectRatio: false, indexAxis: 'y',
+        scales: { x: { stacked: true, max: 100, ticks: { callback: (v) => v + '%' }, grid: { color: css('--line') } }, y: { stacked: true, grid: { display: false } } },
+        plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => c.dataset.label + ': ' + c.parsed.x + '%' } } },
+      },
+    });
+
+    new Chart(document.getElementById('c-shift'), {
+      type: 'doughnut',
+      data: { labels: DATA.shift.labels, datasets: [{ data: DATA.shift.hours, backgroundColor: ['#fcd34d', '#fdba74', css('--hel'), '#312e81'], borderWidth: 0 }] },
+      options: { maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => c.label + ': ' + c.parsed + '% of hours' } } } },
+    });
+
+    new Chart(document.getElementById('c-spread'), {
+      type: 'scatter',
+      data: { datasets: [{ label: 'One courier', data: sample(120), backgroundColor: 'rgba(15,118,110,.45)', pointRadius: 4 }] },
+      options: {
+        maintainAspectRatio: false,
+        scales: { x: { title: { display: true, text: 'Trips per online hour' }, min: 1, max: 4, grid: { color: css('--line') } }, y: { title: { display: true, text: 'Earnings per online hour (€)' }, grid: { color: css('--line') } } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => c.parsed.x + ' trips/h, ' + euro(c.parsed.y) + '/h' } } },
+      },
+    });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Four days on the west coast: Glasgow to Skye</title>
+<style>
+  :root { --sea: #12355b; --moss: #3d6b4f; --heather: #7d5a8c; --sand: #f5efe3; --ink: #1c2530; --muted: #63707d; --line: #d9d2c3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--sand); color: var(--ink); font: 16px/1.55 "Avenir Next", system-ui, sans-serif; }
+  header { background: var(--sea); color: #fff; padding: 2.2rem 1.5rem 4.5rem; }
+  header h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.8rem); max-width: 60rem; margin-inline: auto; }
+  header p { max-width: 60rem; margin: .4rem auto 0; opacity: .8; }
+  main { max-width: 60rem; margin: -3rem auto 3rem; padding: 0 1rem; display: grid; grid-template-columns: 5fr 4fr; gap: 1rem; align-items: start; }
+  .card { background: #fff; border-radius: 14px; padding: 1.1rem 1.3rem; box-shadow: 0 2px 10px #0001; }
+  .tabs { display: flex; gap: .3rem; margin-bottom: .8rem; flex-wrap: wrap; }
+  .tabs button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: .3rem .9rem; cursor: pointer; }
+  .tabs button[aria-selected=true] { background: var(--sea); color: #fff; border-color: var(--sea); }
+  .day { display: none; } .day.on { display: block; }
+  .day h2 { margin: 0 0 .2rem; font-size: 1.3rem; } .day .sum { color: var(--muted); margin: 0 0 .8rem; }
+  ol.plan { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); }
+  ol.plan li { position: relative; padding: .1rem 0 .9rem 1.1rem; }
+  ol.plan li::before { content: ""; position: absolute; left: -7px; top: .45rem; width: 12px; height: 12px; border-radius: 50%; background: var(--moss); border: 2px solid #fff; }
+  ol.plan time { font-weight: 600; font-variant-numeric: tabular-nums; margin-right: .5rem; }
+  ol.plan .cost { float: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  svg#map { width: 100%; height: auto; display: block; }
+  #map .land { fill: #cfe0c3; stroke: #9db58d; } #map .route { fill: none; stroke: var(--heather); stroke-width: 3; stroke-dasharray: 2 7; stroke-linecap: round; }
+  #map .stop circle { fill: #fff; stroke: var(--sea); stroke-width: 3; } #map .stop.on circle { fill: var(--heather); }
+  #map text { font: 600 12px system-ui, sans-serif; fill: var(--ink); }
+  table.budget { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin-top: .4rem; }
+  table.budget td, table.budget th { padding: .3rem .2rem; border-bottom: 1px solid var(--line); text-align: right; } table.budget td:first-child, table.budget th:first-child { text-align: left; }
+  table.budget tfoot td { font-weight: 700; border-bottom: 0; border-top: 2px solid var(--ink); }
+  ul.pack { list-style: none; padding: 0; margin: .4rem 0 0; columns: 2; } ul.pack li { break-inside: avoid; padding: .15rem 0; }
+  h3 { margin: 0; font-size: .8rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Four days on the west coast</h1>
+  <p id="strap">Glasgow to the Isle of Skye and back, two people, one small car, second week of May.</p>
+</header>
+<main>
+  <div class="card">
+    <div class="tabs" role="tablist" id="tabs">
+      <button type="button" role="tab" data-day="d1" aria-selected="true">Day 1</button>
+      <button type="button" role="tab" data-day="d2" aria-selected="false">Day 2</button>
+      <button type="button" role="tab" data-day="d3" aria-selected="false">Day 3</button>
+      <button type="button" role="tab" data-day="d4" aria-selected="false">Day 4</button>
+    </div>
+    <section class="day on" id="d1" data-stops="glasgow,glencoe,fortwilliam">
+      <h2>Glasgow to Fort William</h2>
+      <p class="sum">170 km, about three hours of driving without stops.</p>
+      <ol class="plan">
+        <li><time>09:00</time>Pick up the car at Glasgow Central <span class="cost" data-cost="212">£212</span></li>
+        <li><time>11:00</time>Coffee at Loch Lomond, Luss pier</li>
+        <li><time>13:30</time>Glencoe: the short walk to the Hidden Valley, two hours there and back</li>
+        <li><time>17:30</time>Check in, Fort William guesthouse <span class="cost" data-cost="95">£95</span></li>
+      </ol>
+    </section>
+    <section class="day" id="d2" data-stops="fortwilliam,mallaig,portree">
+      <h2>Fort William to Portree</h2>
+      <p class="sum">The road to the isles, then the ferry. Book the ferry: it fills up in May.</p>
+      <ol class="plan">
+        <li><time>09:30</time>Glenfinnan viaduct. The steam train crosses at about 10:45</li>
+        <li><time>13:10</time>Ferry, Mallaig to Armadale, 30 minutes <span class="cost" data-cost="34">£34</span></li>
+        <li><time>15:00</time>Drive north to Portree, with a stop at Sligachan bridge</li>
+        <li><time>18:00</time>Check in, Portree harbour rooms, two nights <span class="cost" data-cost="240">£240</span></li>
+      </ol>
+    </section>
+    <section class="day" id="d3" data-stops="portree,storr,quiraing">
+      <h2>Trotternish loop</h2>
+      <p class="sum">A circle of 80 km from Portree. Start early: the Storr car park is full by ten.</p>
+      <ol class="plan">
+        <li><time>07:30</time>Old Man of Storr, up and down in two hours</li>
+        <li><time>11:00</time>Kilt Rock viewpoint</li>
+        <li><time>12:30</time>Quiraing: walk as far as the Prison and back</li>
+        <li><time>19:00</time>Dinner in Portree, booked <span class="cost" data-cost="90">£90</span></li>
+      </ol>
+    </section>
+    <section class="day" id="d4" data-stops="portree,eileandonan,glasgow">
+      <h2>Back by the bridge</h2>
+      <p class="sum">350 km, five hours of driving. The longest day.</p>
+      <ol class="plan">
+        <li><time>08:30</time>Leave Portree by the Skye bridge</li>
+        <li><time>10:00</time>Eilean Donan castle <span class="cost" data-cost="24">£24</span></li>
+        <li><time>13:00</time>Lunch at Invergarry</li>
+        <li><time>18:00</time>Return the car, Glasgow Central</li>
+      </ol>
+    </section>
+  </div>
+  <div>
+    <div class="card">
+      <h3>Route</h3>
+      <svg id="map" viewBox="0 0 320 300" role="img" aria-label="Sketch map of the route from Glasgow north-west to Skye">
+        <path class="land" d="M40 20 L120 10 L200 30 L260 90 L290 180 L270 270 L190 290 L150 240 L120 250 L90 200 L60 190 L30 120 Z"/>
+        <path class="land" d="M20 40 L70 30 L95 70 L70 110 L30 100 Z"/>
+        <path class="route" d="M230 262 L196 170 L172 140 L118 128 L70 78 L62 50 L50 38"/>
+        <g class="stop" data-stop="glasgow"><circle cx="230" cy="262" r="6"/><text x="242" y="266">Glasgow</text></g>
+        <g class="stop" data-stop="glencoe"><circle cx="196" cy="170" r="6"/><text x="208" y="174">Glencoe</text></g>
+        <g class="stop" data-stop="fortwilliam"><circle cx="172" cy="140" r="6"/><text x="184" y="144">Fort William</text></g>
+        <g class="stop" data-stop="mallaig"><circle cx="118" cy="128" r="6"/><text x="104" y="150">Mallaig</text></g>
+        <g class="stop" data-stop="eileandonan"><circle cx="140" cy="98" r="6"/><text x="152" y="102">Eilean Donan</text></g>
+        <g class="stop" data-stop="portree"><circle cx="70" cy="78" r="6"/><text x="6" y="82">Portree</text></g>
+        <g class="stop" data-stop="storr"><circle cx="62" cy="50" r="6"/><text x="74" y="54">Storr</text></g>
+        <g class="stop" data-stop="quiraing"><circle cx="50" cy="38" r="6"/><text x="6" y="30">Quiraing</text></g>
+      </svg>
+    </div>
+    <div class="card" style="margin-top:1rem">
+      <h3>Budget for two</h3>
+      <table class="budget" id="budget">
+        <thead><tr><th>Item</th><th>£</th></tr></thead>
+        <tbody>
+          <tr><td>Booked (from the plan)</td><td id="booked"></td></tr>
+          <tr><td>Fuel, about 750 km</td><td data-cost="95">95</td></tr>
+          <tr><td>Food, 4 days</td><td data-cost="260">260</td></tr>
+        </tbody>
+        <tfoot><tr><td>Total</td><td id="total"></td></tr></tfoot>
+      </table>
+    </div>
+    <div class="card" style="margin-top:1rem">
+      <h3>Do not forget</h3>
+      <ul class="pack" id="pack">
+        <li><input type="checkbox" id="p1"> <label for="p1">Waterproofs, both</label></li>
+        <li><input type="checkbox" id="p2"> <label for="p2">Midge repellent</label></li>
+        <li><input type="checkbox" id="p3"> <label for="p3">Driving licences</label></li>
+        <li><input type="checkbox" id="p4"> <label for="p4">Ferry booking</label></li>
+      </ul>
+    </div>
+  </div>
+</main>
+<script>
+  const tabs = [...document.querySelectorAll('#tabs button')];
+  const days = [...document.querySelectorAll('.day')];
+  function show(id) {
+    for (const t of tabs) t.setAttribute('aria-selected', String(t.dataset.day === id));
+    for (const d of days) d.classList.toggle('on', d.id === id);
+    const on = (document.getElementById(id).dataset.stops || '').split(',');
+    for (const s of document.querySelectorAll('#map .stop')) s.classList.toggle('on', on.includes(s.dataset.stop));
+  }
+  document.getElementById('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-day]'); if (b) show(b.dataset.day); });
+  // The booked line is the sum of every cost in the day plans; the total adds the rows under it.
+  const sum = (sel) => [...document.querySelectorAll(sel)].reduce((a, el) => a + Number(el.dataset.cost || 0), 0);
+  const booked = sum('.plan [data-cost]');
+  document.getElementById('booked').textContent = booked;
+  document.getElementById('total').textContent = booked + sum('#budget tbody [data-cost]');
+  show('d1');
+</script>
+</body>
+</html>

@@ -26,7 +26,4 @@ jobs:
       - run: npm test
       - name: Tag matches the package version
         run: test "pherc-v$(node -p "require('./cli/package.json').version")" = "$GITHUB_REF_NAME"
-      # NPM_TOKEN exists only while the first version is published; delete it right after (README.md).
       - run: npm publish ./cli --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

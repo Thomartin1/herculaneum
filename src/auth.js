@@ -3,9 +3,10 @@
 // one block the other.
 //
 // Two modes, decided at startup:
-//   configured  at least one of Google, a company identity provider (OIDC), Claude, email links or passwords. Those are the only ways in.
+//   configured  at least one of Google, a company identity provider (OIDC), Claude, emailed links (which open the password page) or passwords. Those are the only ways in.
 //               Every account has a proven address: a provider or an emailed link confirmed it, or the server's admin typed it.
-//               So there is no open "sign up with a password" form; people set a password once signed in (or the admin creates them).
+//               So there is no open "sign up with a password" form; with mail, the emailed link opens the page where the password is chosen
+//               (or the admin creates the account).
 //   local       nothing is configured. Sign-in asks for an email and checks NO password, so the server refuses
 //               to run like this on anything but a loopback address. The CLI uses a key file from the data folder.
 import fs from 'node:fs';
@@ -234,6 +235,14 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     },
     cleared(email) { db.prepare('DELETE FROM herc_attempts WHERE email = ?').run(attempts.key(email)); },
   };
+  // The privacy page promises both tables are emptied of old rows without waiting for someone to use them.
+  const purge = () => {
+    db.prepare('DELETE FROM herc_link WHERE expires < ?').run(now() - DAY);
+    db.prepare('DELETE FROM herc_attempts WHERE locked_until < ? AND since < ?').run(now(), now() - LOCKOUT.windowMs);
+  };
+  purge();
+  const purger = setInterval(purge, DAY);
+  purger.unref();
   const PAUSED = 'Too many failed sign-ins for this address. Try again in 15 minutes.';
 
   /** End a person's sessions: all of them, or the browser sessions other than `keep` (terminals' sessions stay). */
@@ -274,6 +283,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
           if (known) await endSessions(user.id);
           const session = await internal.createSession(user.id);
           await setSessionCookie(c, { session, user });
+          db.prepare('DELETE FROM herc_link WHERE hash = ?').run(hashOf(token));
           notice(user.email, known ? 'reset' : 'set');
           return c.json({ ok: true, created: !known });
         } catch (e) { giveBackLink(token); throw e; }
@@ -369,7 +379,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         const tokens = [given.slice(0, 7).toLowerCase() === 'bearer ' ? decode(given.slice(7).trim()).split('.')[0] : null, signed || null].filter(Boolean);
         const tagged = tokens.map((t) => db.prepare('SELECT agent FROM herc_device_session WHERE token = ?').get(t)).find(Boolean);
         // Passwords change in one place, the Account page, which counts a wrong current password like a failed sign-in. A terminal is told so first.
-        const gone = () => { if (c.path === '/change-password' || c.path === '/set-password') throw new APIError('NOT_FOUND', { message: 'Not found' }); };
+        const gone = () => { if (['/change-password', '/set-password', '/verify-password'].includes(c.path)) throw new APIError('NOT_FOUND', { message: 'Not found' }); };
         if (!tagged) return gone();
         // A terminal never approves another sign-in: a stolen token must not mint more of them. Any device-flow session, named agent or not,
         // reaches nothing else of the sign-in system (a password, a linked account, the list of sessions), only its own session.
@@ -449,7 +459,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     },
     async findByEmail(email) { const u = (await ctx.internalAdapter.findUserByEmail(cleanEmail(email)))?.user; return u ? { id: u.id, email: u.email, name: u.name } : null; },
     async findById(id) { const u = await ctx.internalAdapter.findUserById(id); return u ? { id: u.id, email: u.email, name: u.name } : null; },
-    allowed, close: () => db.close(),
+    allowed, close: () => { clearInterval(purger); db.close(); },
 
     // ---------- accounts and passwords ----------
     async hasPassword(userId) { return !!(await credential(userId)); },

@@ -297,6 +297,7 @@ test('passwords chosen on the link page or changed under Account are checked aga
     assert.equal((await b.post('/api/account/password', { current: PASSWORD, password: 'une-autre-phrase-rare-71' })).status, 200);
     for (const u of w.hibp.urls) assert.match(u, /\/range\/[0-9A-F]{5}$/, 'five characters of the hash, nothing else');
     assert.equal((await b.post('/api/auth/change-password', { currentPassword: 'une-autre-phrase-rare-71', newPassword: 'une-troisieme-phrase-44' })).status, 404, 'one route changes passwords: the Account page');
+    assert.equal((await b.post('/api/auth/verify-password', { password: 'une-autre-phrase-rare-71' })).status, 404, 'no route checks a password around the pause');
     assert.equal((await browser(w.base).post('/api/auth/herc/password', { userId: ann.id, password: 'x'.repeat(20) })).status, 404, 'the password endpoint has no address on the web');
   } finally { w.close(); }
 });

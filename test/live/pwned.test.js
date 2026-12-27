@@ -11,22 +11,25 @@ import { browser } from '../helpers.js';
 // In the real corpus: its SHA-1 suffix was listed 21,613 times in range 648B5 when this test was written.
 const BREACHED = 'password1234567';
 
-test('live: a password set under Account is checked against the real Have I Been Pwned', async () => {
+test('live: a password chosen on the link page or changed under Account is checked against the real Have I Been Pwned', async () => {
   const mail = [];
   const config = authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'herculaneum@example.org', HERC_PASSWORD: '1', ALLOWED_DOMAINS: 'example.org' });
   const app = await startServer({ port: 0, config, mailer: async (m) => mail.push(m) });
   try {
     const a = browser(`http://127.0.0.1:${app.port}`);
-    await a.post('/api/auth/sign-in/magic-link', { email: 'ann@example.org', callbackURL: '/' });
-    const token = new URL(mail[0].text.match(/https?:\S+/)[0]).searchParams.get('token');
-    await a.get(`/api/auth/magic-link/verify?token=${token}&callbackURL=%2F&errorCallbackURL=%2Flogin`);
-    assert.equal((await a.get('/api/me')).body.email, 'ann@example.org');
+    const ask = async () => { mail.length = 0; await a.post('/api/auth/herc/link', { email: 'ann@example.org' }); return new URL(mail[0].text.match(/https?:\S+/)[0]).searchParams.get('token'); };
+    const complete = (token, password) => a.post('/api/auth/herc/link/complete', { token, password });
 
-    const refused = await a.post('/api/account/password', { password: BREACHED });
+    const refused = await complete(await ask(), BREACHED);
     assert.equal(refused.status, 400);
     assert.match(refused.body.message, /compromised/, 'the service lists this password, so it is refused');
     // A password manager's kind of password, new on every run, so that no breach can hold it. An unreachable service refuses it too.
-    const set = await a.post('/api/account/password', { password: randomBytes(18).toString('base64url') });
+    const first = randomBytes(18).toString('base64url');
+    const set = await complete(await ask(), first);
     assert.equal(set.status, 200, `a password in no breach is accepted (${set.body?.message ?? ''})`);
+    assert.equal((await a.get('/api/me')).body.email, 'ann@example.org');
+    const changed = await a.post('/api/account/password', { current: first, password: BREACHED });
+    assert.equal(changed.status, 400);
+    assert.match(changed.body.message, /compromised/, 'a change under Account is checked too');
   } finally { app.server.close(); }
 });

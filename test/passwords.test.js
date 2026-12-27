@@ -105,8 +105,9 @@ test('10 failed sign-ins for one address, known or not, pause it for 15 minutes,
   try {
     await w.join('ann@example.org');
     const b = browser(w.base);
+    assert.deepEqual([LOCKOUT.failures, LOCKOUT.windowMs, LOCKOUT.pauseMs], [10, 15 * 60_000, 15 * 60_000], 'the limits the plan set');
     for (const who of ['ann@example.org', 'ghost@example.org']) {
-      for (let i = 0; i < LOCKOUT.failures; i++) assert.equal((await signIn(b, who, `wrong-password-${i}-xx`)).status, 401, `${who} try ${i + 1}`);
+      for (let i = 0; i < 10; i++) assert.equal((await signIn(b, who, `wrong-password-${i}-xx`)).status, 401, `${who} try ${i + 1}`);
     }
     assert.equal((await signIn(b, 'ann@example.org', PASSWORD)).status, 429, 'the right password is refused during the pause');
     assert.equal((await signIn(b, 'ghost@example.org', OTHER)).status, 429, 'an address with no account is paused the same way');
@@ -133,7 +134,8 @@ test('nine failures spread over more than 15 minutes never pause, and a good sig
     const b = browser(w.base);
     for (let i = 0; i < LOCKOUT.failures - 1; i++) await signIn(b, 'ann@example.org', `wrong-password-${i}-xx`);
     assert.equal((await signIn(b, 'ann@example.org', PASSWORD)).status, 200, 'nine failures leave it open');
-    for (let i = 0; i < LOCKOUT.failures - 1; i++) await signIn(b, 'ann@example.org', `wrong-password-${i}-yy`);
+    for (let i = 0; i < 9; i++) await signIn(b, 'ann@example.org', `wrong-password-${i}-yy`);
+    assert.equal((await signIn(b, 'ann@example.org', PASSWORD)).status, 200, 'nine more failures after a success still leave it open');
     clock += LOCKOUT.windowMs + 1000;
     for (let i = 0; i < LOCKOUT.failures - 1; i++) await signIn(b, 'ann@example.org', `wrong-password-${i}-zz`);
     assert.equal((await signIn(b, 'ann@example.org', PASSWORD)).status, 200, 'the window restarted');
@@ -216,4 +218,27 @@ test('without mail the link has no address, and the sign-in page offers no link'
     assert.doesNotMatch((await b.get('/login')).body, /No password yet/);
     assert.equal((await b.post('/api/account/password-link', {})).status, 401);
   } finally { app.server.close(); }
+});
+
+test('a used link row is deleted at once, and rows past their time are purged when the server starts (what the privacy page promises)', async () => {
+  const w = await world();
+  try {
+    const b = browser(w.base);
+    const { token } = await w.ask(b, 'ann@example.org');
+    assert.equal((await w.choose(b, token, PASSWORD)).status, 200);
+    const old = Date.now() - 3 * 86_400_000;
+    let db = w.authDb();
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM herc_link').get().n, 0, 'the used link is gone');
+    db.prepare('INSERT INTO herc_link (hash, email, expires) VALUES (?, ?, ?)').run('old', 'x@example.org', old);
+    db.prepare('INSERT INTO herc_attempts (email, failures, since, locked_until) VALUES (?, ?, ?, ?)').run('x@example.org', 3, old, 0);
+    db.close();
+    w.server.close();
+    const again = await startServer({ port: 0, dataDir: w.dir, dbFile: path.join(w.dir, 'herculaneum.db'), config: w.config, settings: serverSettings({ HERC_WORKSPACES: 'multi', HERC_TRUST_PROXY: '1' }), mailer: async () => {} });
+    try {
+      db = w.authDb();
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM herc_link').get().n, 0, 'an old link row is purged at start');
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM herc_attempts').get().n, 0, 'an old attempts row is purged at start');
+      db.close();
+    } finally { again.server.close(); }
+  } finally { w.close(); }
 });

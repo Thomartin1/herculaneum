@@ -84,7 +84,7 @@ const pages = [
   ['workspaces', () => '/workspaces', 'owner@bench.test', async () => {}],
   ['device', () => '/device?user_code=ABCD-EFGH', 'owner@bench.test', async () => {}],
   ['sign-in-local', () => '/login', null, async () => {}],
-  ['link-password', () => `/login/link?token=${doc2.linkToken}`, null, async () => {}],
+  ['link-password', () => `/login/link?token=${doc2.linkToken}`, null, async (p) => { await p.getByLabel('Password').waitFor(WAIT); }, 'hosted'],
   ['link-expired', () => '/login/link?token=x', null, async () => {}],
   ['share-link', () => doc2.link, null, async () => {}],
   ['sign-in-hosted', () => '/login', null, async () => {}, 'hosted'],

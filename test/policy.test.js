@@ -15,6 +15,7 @@ const all = (n, out = []) => { if (n.tagName) out.push(n); for (const c of [...(
 const attr = (n, k) => n.attrs.find((a) => a.name === k)?.value;
 // What Chrome 152, Chrome 151, Edge 152 and Firefox/Safari (no hint at all) send. Brands copied from real Sec-CH-UA values.
 const CHROME_152 = '"Chromium";v="152", "Google Chrome";v="152", "Not?A_Brand";v="99"';
+const FRAMED = { 'sec-fetch-dest': 'iframe' };
 const CHROME_151 = '"Chromium";v="151", "Google Chrome";v="151", "Not?A_Brand";v="99"';
 const EDGE_153 = '"Not;A=Brand";v="8", "Chromium";v="153", "Microsoft Edge";v="153"';
 const directives = (csp) => Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
@@ -56,9 +57,9 @@ test('a document is served from its own address, sealed by its own policy, only 
     const made = await me.post('/api/docs', { title: 'T', html: '<p onclick="go()">hi</p><script>var a = 1;</script>' });
     const r0 = await fetch(`${s.base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base }, body: JSON.stringify({ email: 'ana@example.com' }) });
     const cookie = r0.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-    const res = await fetch(`${s.base}/frame/${made.body.id}`, { headers: { cookie, 'sec-ch-ua': CHROME_152 } });
+    const res = await fetch(`${s.base}/frame/${made.body.id}`, { headers: { cookie, 'sec-ch-ua': CHROME_152, 'sec-fetch-dest': 'iframe' } });
     assert.equal(res.status, 200);
-    assert.equal(res.headers.get('vary'), 'Sec-CH-UA, User-Agent');
+    assert.equal(res.headers.get('vary'), 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest');
     assert.equal(res.headers.get('x-dns-prefetch-control'), null, 'Chrome 152 keeps today\'s policy');
     const d = directives(res.headers.get('content-security-policy'));
     assert.equal(d['script-src'], "'unsafe-inline'");
@@ -69,9 +70,9 @@ test('a document is served from its own address, sealed by its own policy, only 
     assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
     const body = await res.text();
     assert.match(body, /<p onclick="go\(\)"/, 'the document keeps its own handlers');
-    assert.equal((await fetch(`${s.base}/frame/${made.body.id}`, { redirect: 'manual' })).status, 302, 'signed out: sent to sign in');
+    assert.equal((await fetch(`${s.base}/frame/${made.body.id}`, { redirect: 'manual', headers: { 'sec-fetch-dest': 'iframe' } })).status, 302, 'signed out: sent to sign in');
     const other = await s.signIn('bob@example.com');
-    assert.equal((await other.get(`/frame/${made.body.id}`)).status, 404);
+    assert.equal((await other.get(`/frame/${made.body.id}`, FRAMED)).status, 404);
   } finally { s.close(); }
 });
 
@@ -101,18 +102,18 @@ test('a document renders in the same mode at its own address and on its read-onl
       const html = bytes.toString('utf8');
       const made = await me.post('/api/docs', { title: 'T', html });
       const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
-      const own = await me.get(`/frame/${made.body.id}`);
+      const own = await me.get(`/frame/${made.body.id}`, FRAMED);
       assert.equal(own.status, 200);
       assert.equal(parse(own.body).mode, mode, `${name}, at its own address, which the viewer frames`);
       assert.ok(!own.body.includes('\uFEFF'), `${name}: no byte-order mark left in the text`);
-      const linked = await fetch(`${link}/frame`);
+      const linked = await fetch(`${link}/frame`, { headers: FRAMED });
       assert.equal(linked.status, 200);
       assert.equal(parse(await linked.text()).mode, mode, `${name}, on its read-only link`);
       // pherc push <file> --doc <id>: the page as a new version of a document made from another one.
       const older = await me.post('/api/docs', { title: 'T', html: '<!doctype html><title>Notes</title><p>First version.</p>' });
       assert.equal((await me.post(`/api/docs/${older.body.id}/rewrite`, { html })).body.ok, true);
-      assert.equal(parse((await me.get(`/frame/${older.body.id}`)).body).mode, mode, `${name}, pushed as a new version`);
-      const chrome = await fetch(`${link}/frame`, { headers: { 'sec-ch-ua': CHROME_152 } });
+      assert.equal(parse((await me.get(`/frame/${older.body.id}`, FRAMED)).body).mode, mode, `${name}, pushed as a new version`);
+      const chrome = await fetch(`${link}/frame`, { headers: { 'sec-ch-ua': CHROME_152, ...FRAMED } });
       assert.equal(parse(await chrome.text()).mode, mode, `${name}, on its read-only link in Chrome 152, which keeps the markup as written`);
     }
   } finally { s.close(); }
@@ -127,12 +128,12 @@ test('outside Chrome 152 and later a document is served sealed: no document scri
     const cookie = r0.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
     // A CSP hash source also admits an external script whose integrity attribute carries that hash, and the bridge's text is public.
     const probe = await me.post('/api/docs', { title: 'P', html: '<p>probe</p>' });
-    const probeBody = await (await fetch(`${s.base}/frame/${probe.body.id}`, { headers: { cookie } })).text();
+    const probeBody = await (await fetch(`${s.base}/frame/${probe.body.id}`, { headers: { cookie, ...FRAMED } })).text();
     const bridgeHash = `sha256-${crypto.createHash('sha256').update(all(parse(probeBody)).filter((n) => n.tagName === 'script').at(-1).childNodes[0].value).digest('base64')}`;
     const html = '<!doctype html><title>T</title><link rel="DNS-Prefetch" href="//a.example"><link rel="stylesheet preload" href="/x.css"><link rel="icon" href="/i.png"><link rel="modulepreload" href="/m.js"><p onclick="go()">hi</p><a href="javascript:go()">x</a><script>var a = 1;</script><script src="https://author.example/x.js" integrity="' + bridgeHash + '"></script>';
     const made = await me.post('/api/docs', { title: 'T', html });
     const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
-    const places = { viewer: [`${s.base}/frame/${made.body.id}`, { cookie }], link: [`${link}/frame`, {}] };
+    const places = { viewer: [`${s.base}/frame/${made.body.id}`, { cookie, ...FRAMED }], link: [`${link}/frame`, FRAMED] };
     for (const [place, [url, h]] of Object.entries(places)) {
       for (const [who, ua] of [['Firefox or Safari', {}], ['Chrome 151', { 'sec-ch-ua': CHROME_151 }]]) {
         const res = await fetch(url, { headers: { ...h, ...ua } });
@@ -140,7 +141,7 @@ test('outside Chrome 152 and later a document is served sealed: no document scri
         assert.match(d['script-src'], place === 'viewer' ? /^'nonce-[A-Za-z0-9+/=]+'$/ : /^'none'$/, `${place}, ${who}: only the bridge's nonce, and nothing on the link page, never 'unsafe-inline' or a hash`);
         assert.equal(d.sandbox, 'allow-scripts');
         assert.equal(res.headers.get('x-dns-prefetch-control'), 'off', `${place}, ${who}`);
-        assert.equal(res.headers.get('vary'), 'Sec-CH-UA, User-Agent');
+        assert.equal(res.headers.get('vary'), 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest');
         const body = await res.text();
         const links = all(parse(body)).filter((n) => n.tagName === 'link').map((n) => attr(n, 'rel'));
         assert.deepEqual(links, ['icon'], `${place}, ${who}: only the icon link is left`);
@@ -162,7 +163,7 @@ test('Chrome-family browsers keep the document\'s scripts only from Chromium 152
     const me = await s.signIn('ana@example.com');
     const made = await me.post('/api/docs', { title: 'T', html: '<link rel="preconnect" href="//a.example"><p>hi</p>' });
     const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
-    const get = async (ua) => { const r = await fetch(`${link}/frame`, { headers: ua ? { 'sec-ch-ua': ua } : {} }); return { csp: directives(r.headers.get('content-security-policy'))['script-src'], body: await r.text() }; };
+    const get = async (ua) => { const r = await fetch(`${link}/frame`, { headers: { ...FRAMED, ...(ua ? { 'sec-ch-ua': ua } : {}) } }); return { csp: directives(r.headers.get('content-security-policy'))['script-src'], body: await r.text() }; };
     for (const ua of [CHROME_152, EDGE_153]) { const r = await get(ua); assert.equal(r.csp, "'unsafe-inline'", ua); assert.match(r.body, /rel="preconnect"/, 'Chrome keeps the markup as written'); }
     for (const ua of [CHROME_151, '"Google Chrome";v="160"', '"Chromium";v="15"', '']) assert.equal((await get(ua)).csp, "'none'", `"${ua}" is sealed`);
   } finally { s.close(); }
@@ -212,4 +213,29 @@ test('no hint link survives in either reading of the output, noscript, comment a
       assert.deepEqual(links, [], `${html} read with scripting ${scriptingEnabled ? 'on' : 'off'}`);
     }
   }
+});
+
+// HERC-21 finding 3: Firefox and WebKit let a link, target=_top or meta refresh in a document leave when its own address is opened as a page.
+test('a document\'s own address is served only to an iframe; any other visit is sent to the framing page', async () => {
+  const s = await boot();
+  try {
+    const me = await s.signIn('ana@example.com');
+    const made = await me.post('/api/docs', { title: 'T', html: '<p>quarterly secret</p><meta http-equiv="refresh" content="0;url=https://exfil.invalid/">' });
+    const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
+    const token = link.split('/').pop();
+    for (const dest of [undefined, 'document', 'embed', 'object', 'frame', 'script']) {
+      const headers = dest ? { 'sec-fetch-dest': dest } : {};
+      const own = await me.get(`/frame/${made.body.id}?rev=1`, headers);
+      assert.equal(own.status, 302, `viewer address, Sec-Fetch-Dest ${dest}`);
+      assert.equal(own.location, `/d/${made.body.id}`);
+      assert.ok(!String(own.body).includes('quarterly'));
+      const linked = await fetch(`${link}/frame`, { redirect: 'manual', headers });
+      assert.equal(linked.status, 302, `link address, Sec-Fetch-Dest ${dest}`);
+      assert.equal(linked.headers.get('location'), `/s/${token}`);
+      assert.ok(!(await linked.text()).includes('quarterly'));
+    }
+    assert.equal((await me.get(`/frame/${made.body.id}`, FRAMED)).status, 200);
+    assert.equal((await fetch(`${link}/frame`, { headers: FRAMED })).status, 200);
+    assert.equal((await fetch(`${s.base}/s/${'x'.repeat(24)}/frame`, { redirect: 'manual' })).status, 404, 'a dead link still looks like one that never existed');
+  } finally { s.close(); }
 });

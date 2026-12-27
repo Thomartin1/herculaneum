@@ -296,7 +296,7 @@ async function openWatched(docId, { dropPolicy = false, shared = false } = {}) {
   await context.route((u) => !u.href.startsWith(scratch.base) && !u.href.startsWith('about:') && !u.href.startsWith('data:') && !u.href.startsWith('blob:'), (route) => { outside.push(`${route.request().resourceType()} ${route.request().url()}`); route.abort(); });
   if (dropPolicy) await context.route((u) => u.href.startsWith(`${scratch.base}/d/`), async (route) => { const r = await route.fetch(); const headers = { ...r.headers() }; delete headers['content-security-policy']; await route.fulfill({ response: r, headers }); });
   // The document's own Connection-Allowlist header also stops these navigations, so the control takes it away too.
-  if (dropPolicy) await context.route((u) => u.href.startsWith(`${scratch.base}/frame/`), async (route) => { const r = await route.fetch(); const headers = { ...r.headers() }; delete headers['connection-allowlist']; await route.fulfill({ response: r, headers }); });
+  if (dropPolicy) await context.route((u) => u.href.startsWith(`${scratch.base}/frame/`), async (route) => { const r = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-dest': 'iframe' } }); const headers = { ...r.headers() }; delete headers['connection-allowlist']; await route.fulfill({ response: r, headers }); });
   const me = await scratch.signIn('owner@bench.test');
   await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
   const page = await context.newPage();
@@ -375,14 +375,41 @@ test('a document\'s own handler attributes and scripts still run in the sealed f
   await context.close();
 });
 
-test('a document opened directly at its own address has an opaque origin and cannot reach the app', needsScripts, async () => {
-  const doc = await newDoc('journey: opened as a page', `<p id="o">waiting</p><button id="go" onclick="var w = window.open('/'); document.getElementById('o').textContent = 'origin ' + window.origin + ' popup ' + (w ? 'opened' : 'blocked'); fetch('/api/docs').then(function (r) { document.getElementById('o').textContent += ' api ' + r.status; }, function () { document.getElementById('o').textContent += ' api blocked'; });">go</button>`);
-  const { page, context } = await openWatched(doc);
-  await page.goto(`${scratch.base}/frame/${doc}`);
-  await page.locator('#go').click(WAIT);
-  await page.getByText(/api blocked/).waitFor(WAIT);
-  const text = await page.locator('#o').textContent();
-  assert.match(text, /origin null popup blocked api blocked/);
+/** What Firefox and WebKit let a document do once its own address is the page: leave for an outside site by a link, target=_top or a meta refresh (HERC-21 finding 3). */
+const TOP_LEVEL = {
+  'clicked link': { html: `<p><a id="go" href="${EXFIL}/l">click me</a></p>`, click: '#go' },
+  'target=_top': { html: `<p><a id="go" target="_top" href="${EXFIL}/t">top</a></p>`, click: '#go' },
+  'meta refresh': { html: `<p>refreshing</p><meta http-equiv="refresh" content="0;url=${EXFIL}/m">` },
+};
+
+for (const [name, v] of Object.entries(TOP_LEVEL)) {
+  test(`a document's own address opened as a page goes to the viewer and never leaves by ${name}`, async () => {
+    const doc = await newDoc(`journey: opened as a page, ${name}`, v.html);
+    const { page, context, outside } = await openWatched(doc);
+    await page.goto(`${scratch.base}/frame/${doc}`);
+    assert.equal(new URL(page.url()).pathname, `/d/${doc}`, 'sent to the framing page');
+    await page.locator('#frame').waitFor(WAIT);
+    if (v.click) await page.frameLocator('#frame').locator(v.click).click({ timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(1000);
+    assert.deepEqual(outside, [], 'nothing was requested outside');
+    assert.equal(new URL(page.url()).origin, scratch.base, 'the page is still Herculaneum');
+    await context.close();
+  });
+}
+
+test('a read-only link\'s frame address opened as a page goes to the link page, and the document is not in the answer', async () => {
+  const doc = await newDoc('journey: link frame as a page', '<p id="t">secret figure 1234</p><meta http-equiv="refresh" content="0;url=' + EXFIL + '/m">');
+  const { link } = (await owner.post(`/api/docs/${doc}/access`, { link: true })).body;
+  const context = await browser.newContext();
+  const outside = [];
+  await context.route((u) => !u.href.startsWith(scratch.base) && !u.href.startsWith('about:'), (route) => { outside.push(route.request().url()); route.abort(); });
+  const page = await context.newPage();
+  await page.goto(`${link}/frame`);
+  assert.equal(new URL(page.url()).pathname, new URL(link).pathname, 'sent to the link page');
+  await page.locator('#frame').waitFor(WAIT);
+  await page.waitForTimeout(1000);
+  assert.deepEqual(outside, []);
+  assert.equal(new URL(page.url()).origin, scratch.base);
   await context.close();
 });
 
@@ -490,7 +517,7 @@ const SECRET_LABEL = Buffer.from(SECRET.slice(0, 20)).toString('hex');
 /** The hash of the viewer's own click script, as the viewer serves it: a document can quote it in an integrity attribute (the script's text is public). */
 async function bridgeHash() {
   const probe = await newDoc('journey: bridge probe', '<p>probe</p>');
-  const html = await (await fetch(`${scratch.base}/frame/${probe}`, { headers: { cookie: owner.cookie } })).text();
+  const html = await (await fetch(`${scratch.base}/frame/${probe}`, { headers: { cookie: owner.cookie, 'sec-fetch-dest': 'iframe' } })).text();
   const bridge = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].at(-1)[1];
   return `sha256-${createHash('sha256').update(bridge).digest('base64')}`;
 }
@@ -524,7 +551,7 @@ async function until(check, what, ms = 15000) {
 // Chrome's network log records each host name it resolves; .localhost names resolve on this computer, so nothing reaches a DNS server.
 test('a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', needsScripts, async () => {
   const integrity = await bridgeHash();
-  const places = ['viewer', 'link', 'direct', 'outside'];
+  const places = ['viewer', 'link', 'outside'];
   const ports = {};
   for (const p of places) ports[p] = await loopbackPorts();
   const outside = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(phoningHome('outside', ports.outside, null, integrity)); });
@@ -537,16 +564,15 @@ test('a document\'s script cannot send data out through WebRTC, dns-prefetch or 
     const linked = await owner.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, null, integrity) });
     const { link } = (await owner.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
     assert.ok(link, 'the owner gets a read-only link');
-    const direct = await newDoc('journey: phoning home at its own address', phoningHome('direct', ports.direct, null, integrity));
 
     context = await chromium.launchPersistentContext(path.join(dir, 'profile'), { channel: 'chrome', headless: true, args: [`--log-net-log=${netlog}`] });
     const me = await scratch.signIn('owner@bench.test');
     await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
     const ran = {};
-    for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link], ['direct', `${scratch.base}/frame/${direct}`]]) {
+    for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link]]) {
       const page = await context.newPage();
       await page.goto(url);
-      const out = (place === 'direct' ? page : page.frameLocator('iframe')).locator('#out');
+      const out = page.frameLocator('iframe').locator('#out');
       await out.filter({ hasNotText: 'waiting' }).waitFor(WAIT);
       ran[place] = await out.innerText();
     }
@@ -557,11 +583,11 @@ test('a document\'s script cannot send data out through WebRTC, dns-prefetch or 
     await context.close();
     context = null;
 
-    for (const place of ['viewer', 'link', 'direct']) assert.match(ran[place], /^(sent|refused)/, `the document's script reaches its end on the ${place} page, so it made every attempt`);
+    for (const place of ['viewer', 'link']) assert.match(ran[place], /^(sent|refused)/, `the document's script reaches its end on the ${place} page, so it made every attempt`);
     const resolved = new Set(fs.readFileSync(netlog, 'utf8').match(/[\w.-]+\.leak\.localhost/g));
     for (const name of [`markup.outside.leak.localhost`, `${SECRET_LABEL}.outside.leak.localhost`, `pre-${SECRET_LABEL}.outside.leak.localhost`]) assert.ok(resolved.has(name), `outside Herculaneum, Chrome resolves ${name}`);
     assert.deepEqual([...resolved].filter((n) => !n.endsWith('.outside.leak.localhost')), [], 'no host name from the viewer, the link page or the document\'s own address reaches Chrome\'s network stack');
-    assert.deepEqual({ viewer: ports.viewer.hits, link: ports.link.hits, direct: ports.direct.hits }, { viewer: { udp: 0, tcp: 0 }, link: { udp: 0, tcp: 0 }, direct: { udp: 0, tcp: 0 } }, 'no WebRTC packet or preconnect connection leaves the viewer, the link page or the document\'s own address');
+    assert.deepEqual({ viewer: ports.viewer.hits, link: ports.link.hits }, { viewer: { udp: 0, tcp: 0 }, link: { udp: 0, tcp: 0 } }, 'no WebRTC packet or preconnect connection leaves the viewer or the link page');
   } finally {
     await context?.close();
     outside.close(); outside.closeAllConnections();
@@ -602,7 +628,7 @@ test('outside Chrome-family browsers a document\'s script cannot send data out t
   const lan = lanAddress();
   assert.ok(lan, 'this computer needs a network address: Firefox sends WebRTC to a STUN server only from a non-loopback interface, and the document opened outside Herculaneum must reach it');
   const integrity = await bridgeHash();
-  const places = ['viewer', 'link', 'direct', 'outside'];
+  const places = ['viewer', 'link', 'outside'];
   const ports = {};
   for (const p of places) ports[p] = await loopbackPorts(lan);
   const outside = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(phoningHome('outside', ports.outside, lan, integrity)); });
@@ -616,7 +642,6 @@ test('outside Chrome-family browsers a document\'s script cannot send data out t
     const linked = await owner.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, lan, integrity) });
     const { link } = (await owner.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
     assert.ok(link, 'the owner gets a read-only link');
-    const direct = await newDoc('journey: phoning home at its own address', phoningHome('direct', ports.direct, lan, integrity));
 
     // Looked-up names: Firefox logs each host it resolves; WebKit's own network process asks mDNSResponder, whose log (macOS) names its client process.
     const darwin = process.platform === 'darwin';
@@ -631,10 +656,10 @@ test('outside Chrome-family browsers a document\'s script cannot send data out t
     const me = await scratch.signIn('owner@bench.test');
     await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
     const ran = {};
-    for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link], ['direct', `${scratch.base}/frame/${direct}`]]) {
+    for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link]]) {
       const page = await context.newPage();
       await page.goto(url);
-      const out = (place === 'direct' ? page : page.frameLocator('iframe')).locator('#out');
+      const out = page.frameLocator('iframe').locator('#out');
       await out.waitFor(WAIT);
       await page.waitForTimeout(4000); // speculative lookups and connections start a moment after load
       ran[place] = await out.innerText();
@@ -651,8 +676,8 @@ test('outside Chrome-family browsers a document\'s script cannot send data out t
     await context.close();
     context = null;
 
-    for (const place of ['viewer', 'link', 'direct']) assert.equal(ran[place], 'waiting', `the document's script did not run on the ${place} page, so it made no attempt`);
-    assert.deepEqual({ viewer: ports.viewer.hits.udp + ports.viewer.hits.tcp, link: ports.link.hits.udp + ports.link.hits.tcp, direct: ports.direct.hits.udp + ports.direct.hits.tcp }, { viewer: 0, link: 0, direct: 0 }, 'no WebRTC packet or preconnect connection leaves the viewer, the link page or the document\'s own address');
+    for (const place of ['viewer', 'link']) assert.equal(ran[place], 'waiting', `the document's script did not run on the ${place} page, so it made no attempt`);
+    assert.deepEqual({ viewer: ports.viewer.hits.udp + ports.viewer.hits.tcp, link: ports.link.hits.udp + ports.link.hits.tcp }, { viewer: 0, link: 0 }, 'no WebRTC packet or preconnect connection leaves the viewer or the link page');
     assert.ok(ports.outside.hits.udp > 0 && ports.outside.hits.tcp > 0, 'the same document opened outside Herculaneum reaches both listeners');
     if (ENGINE === 'firefox') {
       const files = fs.readdirSync(dir).filter((f) => f.startsWith('moz.log'));

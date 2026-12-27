@@ -129,7 +129,7 @@ async function play(sc, live) {
           case 'share': res = await me.post(`${D}/members`, { user: `${s.user}@bench.test`, role: s.role }); break;
           case 'unshare': res = await me.post(`${D}/members/remove`, { user: people[s.user].id }); break;
           case 'access': { res = await me.post(`${D}/access`, { company: s.company, link: s.link }); if (res.body?.link) link = new URL(res.body.link).pathname; break; }
-          case 'open_link': res = await app.anonymous.get(`${link ?? '/s/aaaaaaaaaaaaaaaaaaaaaaaa'}${s.frame ? '/frame' : ''}`); break;
+          case 'open_link': res = await app.anonymous.get(`${link ?? '/s/aaaaaaaaaaaaaaaaaaaaaaaa'}${s.frame ? '/frame' : ''}`, s.frame ? { 'sec-fetch-dest': 'iframe' } : undefined); break;
           case 'revert': {
             const rev = s.rev === 'last' ? before.rev : s.rev;
             res = await me.post(`${D}/revert`, { rev, apply: !!s.apply });
@@ -138,7 +138,7 @@ async function play(sc, live) {
           }
           case 'restore': res = await me.post(`${D}/restore`, { rev: s.rev }); break;
           case 'search': res = await me.get(`/api/docs?q=${encodeURIComponent(s.q)}`); break;
-          case 'view': res = await me.get(s.frame ? `/frame/${doc}` : `/d/${doc}`); break;
+          case 'view': res = await me.get(s.frame ? `/frame/${doc}` : `/d/${doc}`, s.frame ? { 'sec-fetch-dest': 'iframe' } : undefined); break;
           case 'home': res = await me.get('/'); break;
           case 'read': res = await me.get(`${D}${s.path ?? ''}`); break;
           case 'collection': res = await me.post(`${D}/collection`, { name: s.name_is ?? null }); break;

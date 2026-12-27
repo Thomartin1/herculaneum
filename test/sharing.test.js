@@ -60,7 +60,7 @@ test('share link: read-only without an account, nothing else opens, and a revoke
     const token = link.split('/').pop();
     const anon = await fetch(link); const shell = await anon.text();
     assert.equal(anon.status, 200); assert.doesNotMatch(shell, /prévision/, 'the link page holds no document text');
-    const framed = await fetch(`${link}/frame`); const page = await framed.text();
+    const framed = await fetch(`${link}/frame`, { headers: { 'sec-fetch-dest': 'iframe' } }); const page = await framed.text();
     assert.equal(framed.status, 200); assert.match(page, /prévision/); assert.match(framed.headers.get('content-security-policy'), /connect-src 'none'/); assert.doesNotMatch(page, /Thomas|thomas@/);
     for (const p of ['/api/docs/d1', `/api/docs/${token}`, '/api/docs']) assert.equal((await fetch(base + p)).status, 401, p);
     assert.doesNotMatch(JSON.stringify(engine.auditLog('d1')), new RegExp(token));

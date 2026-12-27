@@ -14,11 +14,11 @@ export async function boot(env = {}, extra = {}) {
   const signIn = async (email) => {
     const r0 = await fetch(`${base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ email }) });
     const cookie = r0.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-    const go = async (method, p, body) => {
-      const r = await fetch(base + p, { method, redirect: 'manual', headers: { 'content-type': 'application/json', cookie, ...(method === 'POST' ? { origin: base } : {}) }, body: body ? JSON.stringify(body) : undefined });
-      const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { status: r.status, body: j };
+    const go = async (method, p, body, headers = {}) => {
+      const r = await fetch(base + p, { method, redirect: 'manual', headers: { 'content-type': 'application/json', cookie, ...headers, ...(method === 'POST' ? { origin: base } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { status: r.status, body: j, location: r.headers.get('location') };
     };
-    const me = { get: (p) => go('GET', p), post: (p, b = {}) => go('POST', p, b) };
+    const me = { get: (p, headers) => go('GET', p, undefined, headers), post: (p, b = {}) => go('POST', p, b) };
     me.id = (await me.get('/api/me')).body.id;
     return me;
   };

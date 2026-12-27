@@ -61,6 +61,10 @@ const sendFrame = (req, res, html, opts) => {
   });
 };
 
+/** A document's own address is for the viewer's iframe only: opened as a page, Firefox and WebKit let a link, target=_top or a meta refresh inside it
+ * leave for an outside site, with the document's own text as the page. Chrome blocks that, so only a browser that says it is framing is served. */
+const framed = (req) => req.headers['sec-fetch-dest'] === 'iframe';
+
 const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 50) : []);
 const redirect = (res, to) => { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); };
 const LOCAL_OWNER = 'local.me';
@@ -210,7 +214,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const d = settings.publicLinks ? engine.byLink(r[1]) : null;
       if (!d) return send(res, 404, { error: 'this link does not work, or is no longer shared' });
       if (req.method === 'GET' && !r[2]) return sendPage(res, (o) => renderShared(d, { token: r[1], legal: !!legal, ...o }), { frames: true });
-      if (req.method === 'GET' && r[2] === '/frame') return sendFrame(req, res, d.html);
+      if (req.method === 'GET' && r[2] === '/frame') return framed(req) ? sendFrame(req, res, d.html) : redirect(res, `/s/${r[1]}`);
       if (req.method === 'POST' && r[2] === '/report') {
         if (crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
         if (!rate.ok(`report:${ip}`, 5, 3_600_000)) return send(res, 429, { error: 'too many reports from here' });
@@ -330,6 +334,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
 
     // The document itself: the head, an older revision (?rev=) or a proposal as it would look (?preview=&items=).
     if (req.method === 'GET' && (r = m(/^\/frame\/(\w+)$/))) {
+      if (!framed(req)) return redirect(res, `/d/${r[1]}`);
       const d = readable(r[1]);
       if (!d) return send(res, 404, { error: 'no such document, or it has not been shared with you' });
       const rev = url.searchParams.get('rev'), pv = url.searchParams.get('preview');

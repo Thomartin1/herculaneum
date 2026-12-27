@@ -41,7 +41,7 @@ function world({ env = `SMTP_URL=smtps://u:p@mail.example.org\nHERC_NOTIFY=ops@e
   stub(bin, 'curl', `case "$*" in
   *ghcr.io/token*) echo '{"token":"t"}' ;;
   *tags/list*) echo '{"name":"thomartin1/herculaneum","tags":${JSON.stringify(TAGS)}}' ;;
-  *manifests/*) printf 'HTTP/2 200\\r\\nContent-Type: application/vnd.oci.image.index.v1+json\\r\\nDocker-Content-Digest: ${D('2')}\\r\\n\\r\\n' ;;
+  *manifests/*) case "$*" in *-fsSI*) ;; *) echo '{"schemaVersion":2}'; exit 0 ;; esac; printf 'HTTP/2 200\\r\\nContent-Type: application/vnd.oci.image.index.v1+json\\r\\nDocker-Content-Digest: ${D('2')}\\r\\n\\r\\n' ;;
   *) echo "unexpected curl $*" >&2; exit 22 ;;
 esac`);
   // exec is the health check: it fails while the pinned image is the new one when FAKE_NEW_UNHEALTHY is set, and always when FAKE_ALL_UNHEALTHY is set.
@@ -73,7 +73,7 @@ test('a newer verified release is backed up, pulled by digest, started and prune
   try {
     const r = w.run();
     assert.equal(r.status, 0, r.stderr);
-    const verify = at(r.calls, /^cosign verify-attestation .*refs\/tags\/v0\.10\.0\$ ghcr\.io\/thomartin1\/herculaneum@sha256:2{64}$/);
+    const verify = at(r.calls, /^cosign verify-attestation .*refs\/tags\/v0\\\.10\\\.0\$ ghcr\.io\/thomartin1\/herculaneum@sha256:2{64}$/);
     const backup = at(r.calls, /^backup lock-held=1$/);
     const pull = at(r.calls, /^docker pull ghcr\.io\/thomartin1\/herculaneum@sha256:2{64}$/);
     const up = at(r.calls, /^docker compose .* up -d --no-build --pull never app$/);

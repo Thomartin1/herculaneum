@@ -79,16 +79,17 @@ if best and best[0] > cur:
 ' "$CURRENT")
 [ -n "$TAG" ] || exit 0
 
-DIGEST=$(curl -fsS --max-time 60I -H "$AUTH" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$REPO_PATH/manifests/$TAG" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')
+DIGEST=$(curl -fsSI --max-time 60 -H "$AUTH" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$REPO_PATH/manifests/$TAG" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')
 case "$DIGEST" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "herc-update: no digest for $TAG" >&2; exit 1 ;; esac
 [ "$(cat "$STATE/skip" 2>/dev/null || true)" != "$DIGEST" ] || exit 0
 
 # The identity must be the release workflow of this repository at this very tag, so a digest that was attested for
 # another tag, another workflow or another repository is refused.
 REPO_RE=$(printf %s "$REPO" | sed 's/[.]/\\./g')
+TAG_RE=$(printf %s "$TAG" | sed 's/[.]/\\./g')
 if ! cosign verify-attestation --type slsaprovenance1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp "(?i)^https://github\\.com/$REPO_RE/\\.github/workflows/release\\.yml@refs/tags/$TAG\$" \
+  --certificate-identity-regexp "(?i)^https://github\\.com/$REPO_RE/\\.github/workflows/release\\.yml@refs/tags/$TAG_RE\$" \
   "$IMAGE@$DIGEST" >/dev/null 2>&1; then
   skip "$DIGEST"
   alert "Release $TAG was not installed: its build attestation could not be verified for this repository's release workflow. The server still runs the previous version."

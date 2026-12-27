@@ -931,3 +931,18 @@ test('with reduced motion the side panel shows at full opacity the moment a tab 
   assert.notEqual(await transition(lively.page), '0s', 'without the preference the colours glide');
   await lively.context.close();
 });
+
+test('in Minimal on a light document the selected tab and its count read at 4.5:1 or more', async () => {
+  const doc = await newDoc('journey: minimal count', '<!doctype html><title>light</title><style>body{background:#f4efe6}</style><p>text</p>');
+  const { page, frame, context } = await openAs('owner@bench.test', doc);
+  await context.addCookies([{ name: 'herc_theme', value: 'minimal', url: scratch.base }]);
+  await page.reload();
+  await frame.locator('p').first().waitFor(WAIT);
+  const v = await page.evaluate(() => {
+    const on = document.querySelector('.tabs button.on'), cnt = on.querySelector('.cnt');
+    return { tab: getComputedStyle(on).backgroundColor, count: getComputedStyle(cnt).color, theme: document.documentElement.dataset.theme };
+  });
+  assert.equal(v.theme, 'minimal');
+  assert.ok(ratio(v.count, v.tab) >= 4.5, `count ${v.count} on selected tab ${v.tab}`);
+  await context.close();
+});

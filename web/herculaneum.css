@@ -108,7 +108,8 @@ html.docbg:root{--bg:var(--doc-bg);--surface:var(--doc-panel);--ink:var(--doc-in
 --acc-t:var(--doc-acc-t);--link:var(--doc-acc-t);--warn:var(--doc-warn);--bad:var(--doc-bad);--ok:var(--doc-ok);background-image:none;color:var(--doc-ink)}
 /* A tint of the cinnabar behind text would lower the ink's contrast below what was computed for the document's colour, so on a document page these carry none. */
 html.docbg:root .banner,html.docbg:root .at{background:none}
-html.docbg:root .tabs .cnt{color:var(--doc-ink);background:none;border:1px solid var(--doc-line)}
+/* Fresco only: in Minimal the selected tab is filled with cinnabar and its count keeps the tab's own ink. */
+html.docbg:root:not([data-theme=minimal]) .tabs .cnt{color:var(--doc-ink);background:none;border:1px solid var(--doc-line)}
 @media(prefers-reduced-motion:no-preference){
   html.docbg,html.docbg header,html.docbg aside,html.docbg .card,html.docbg .stage{transition:background-color 260ms ease,color 260ms ease,border-color 260ms ease}
 }

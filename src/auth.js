@@ -20,7 +20,7 @@ import { getMigrations } from 'better-auth/db/migration';
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node';
 import { bearer, captcha, deviceAuthorization, genericOAuth, haveIBeenPwned, magicLink } from 'better-auth/plugins';
 import { APIError, createAuthEndpoint, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import { RateLimit } from './limits.js';
+import { RateLimit, addressKey } from './limits.js';
 import { setSessionCookie } from 'better-auth/cookies';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -145,7 +145,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     return false;
   };
   const limits = new RateLimit();
-  const ipOf = (c) => c?.headers?.get?.('x-forwarded-for') ?? c?.request?.headers?.get?.('x-forwarded-for') ?? 'unknown';
+  const ipOf = (c) => addressKey(c?.headers?.get?.('x-forwarded-for') ?? c?.request?.headers?.get?.('x-forwarded-for'));
   const accounts = () => Number(db.prepare('SELECT COUNT(*) AS n FROM "user"').get().n);
   // Open sign-up: strangers can create accounts. Only then do the limits per caller address apply; a company server with its own sign-in keeps its defaults.
   const open = !config.local && !!(config.google || config.claude || send) && !config.domains.length;

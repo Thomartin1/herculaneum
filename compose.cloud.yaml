@@ -17,10 +17,12 @@ services:
     env_file: .env
     environment:
       HERC_PUBLIC_URL: https://${HERC_DOMAIN:?set HERC_DOMAIN in .env}
-      HERC_TRUST_PROXY: "1" # safe because only Caddy can reach the app
+      HERC_TRUST_PROXY: "1" # safe because only Caddy, on this machine, can reach the app
       HERC_ACCESS_LOG: ${HERC_ACCESS_LOG:-1}
       # The root filesystem is read-only, so SQLite would put VACUUM's temporary copy in the memory-backed /tmp; keep it on /data.
       SQLITE_TMPDIR: /data
+    # Published on the loopback only: Caddy reaches it there, and nothing outside the machine can.
+    ports: ["127.0.0.1:4180:4180"]
     mem_limit: ${HERC_APP_MEM:-512m}
     tmpfs: ["/tmp"]
     volumes:
@@ -32,12 +34,15 @@ services:
     <<: *hardened
     image: caddy:2
     depends_on: [app]
-    command: caddy reverse-proxy --from ${HERC_DOMAIN:?set HERC_DOMAIN in .env} --to app:4180
+    # Caddy shares the machine's network, so it sees each visitor's real address. Behind Docker's port
+    # forwarding every IPv6 visitor arrived as the bridge's gateway address, which put them all under one limit.
+    # Ports 80 and 443 (TCP and UDP) are therefore opened by Caddy itself, not by a ports: entry.
+    network_mode: host
+    command: caddy reverse-proxy --from ${HERC_DOMAIN:?set HERC_DOMAIN in .env} --to 127.0.0.1:4180
     # Binding ports 80 and 443 is the only capability Caddy keeps.
     cap_add: [NET_BIND_SERVICE]
     mem_limit: ${HERC_CADDY_MEM:-256m}
     tmpfs: ["/tmp"]
-    ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - caddy_data:/data
       - caddy_config:/config

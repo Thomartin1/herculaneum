@@ -14,3 +14,24 @@ export class RateLimit {
     return e.n <= max;
   }
 }
+
+/**
+ * The key a per-address limit counts under. An IPv6 visitor usually holds a whole /64, so counting each
+ * address separately would let one person step round every limit; they all count under the /64 instead.
+ * IPv4 (also as ::ffff:a.b.c.d) and anything not an address stay as they are.
+ */
+export function addressKey(addr) {
+  const s = String(addr ?? '').trim().toLowerCase();
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (mapped) return mapped[1];
+  if (!s.includes(':') || !/^[0-9a-f:.]+$/.test(s)) return s || 'unknown';
+  let [head, tail = null, extra] = s.split('::');
+  if (extra !== undefined || s.includes(':::')) return s;
+  const parts = (x) => (x ? x.split(':') : []);
+  const h = parts(head), t = tail === null ? [] : parts(tail);
+  if (tail === null && h.length !== 8) return s;
+  if (tail !== null && h.length + t.length > 7) return s;
+  const groups = tail === null ? h : [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return s;
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}

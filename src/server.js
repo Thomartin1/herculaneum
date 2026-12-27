@@ -14,7 +14,7 @@ import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, render
 import { Workspaces } from './workspaces.js';
 import { eraseAccount } from './erase.js';
 import { serverSettings, TERMS_VERSION } from './settings.js';
-import { RateLimit } from './limits.js';
+import { RateLimit, addressKey } from './limits.js';
 import { searchDocs, indexOne } from './search.js';
 import { loadTemplates } from './templates.js';
 import { inspect, isHtmlName, looksBinary } from './upload.js';
@@ -184,7 +184,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     let r;
     engine.syncExternal(); // the admin tool writes from another process
 
-    const ip = req.headers['x-forwarded-for'];
+    const ip = addressKey(req.headers['x-forwarded-for']);
     if (req.method === 'GET' && url.pathname === '/health') return store.ping() ? send(res, 200, { ok: true }) : send(res, 500, { ok: false });
     if (req.method === 'GET' && url.pathname === '/metrics') return metrics(req, res);
     // The look's files: found by their exact path in a fixed list, never by joining a path to a folder.

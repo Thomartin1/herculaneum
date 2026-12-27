@@ -20,6 +20,8 @@ Then open http://localhost:4180. Only this machine can reach it. Without Docker,
 
 Caddy obtains and renews the certificate. From here on, add `-f compose.cloud.yaml` to every `docker compose` command.
 
+Caddy runs on the machine's own network (`network_mode: host`) and the app is published on `127.0.0.1:4180` only. Behind Docker's port forwarding, every IPv6 visitor reached the app as the bridge's gateway address, so all of them shared each per-address limit. The server counts an IPv6 visitor under its /64; IPv4 is counted per address. After a deploy, check that two IPv6 addresses of one /64 share a limit and that a visitor's address on a session is theirs, not `172.x.0.1`.
+
 The alpha server runs in a data centre in Paris, France, in the EU zone read from the instance's metadata on 27 Dec 2026, so the privacy page's "the server is in France" holds for it.
 
 ### For public sign-up (several unrelated people or companies)

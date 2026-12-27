@@ -940,9 +940,10 @@ test('in Minimal on a light document the selected tab and its count read at 4.5:
   await frame.locator('p').first().waitFor(WAIT);
   const v = await page.evaluate(() => {
     const on = document.querySelector('.tabs button.on'), cnt = on.querySelector('.cnt');
-    return { tab: getComputedStyle(on).backgroundColor, count: getComputedStyle(cnt).color, theme: document.documentElement.dataset.theme };
+    return { tab: getComputedStyle(on).backgroundColor, label: getComputedStyle(on).color, count: getComputedStyle(cnt).color, theme: document.documentElement.dataset.theme };
   });
   assert.equal(v.theme, 'minimal');
+  assert.ok(ratio(v.label, v.tab) >= 4.5, `label ${v.label} on selected tab ${v.tab}`);
   assert.ok(ratio(v.count, v.tab) >= 4.5, `count ${v.count} on selected tab ${v.tab}`);
   await context.close();
 });

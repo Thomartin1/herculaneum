@@ -220,13 +220,13 @@ test('without mail the link has no address, and the sign-in page offers no link'
   } finally { app.server.close(); }
 });
 
-test('a used link row is deleted at once, and rows past their time are purged when the server starts (what the privacy page promises)', async () => {
+test('a used link row is deleted at once, and rows past their time (a link once expired, an attempts row 15 minutes after the last try) are purged when the server starts (what the privacy page promises)', async () => {
   const w = await world();
   try {
     const b = browser(w.base);
     const { token } = await w.ask(b, 'ann@example.org');
     assert.equal((await w.choose(b, token, PASSWORD)).status, 200);
-    const old = Date.now() - 3 * 86_400_000;
+    const old = Date.now() - 20 * 60_000; // expired a minute ago would do for the link; the attempts row is 20 minutes past its last try
     let db = w.authDb();
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM herc_link').get().n, 0, 'the used link is gone');
     db.prepare('INSERT INTO herc_link (hash, email, expires) VALUES (?, ?, ?)').run('old', 'x@example.org', old);

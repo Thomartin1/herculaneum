@@ -237,11 +237,11 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   };
   // The privacy page promises both tables are emptied of old rows without waiting for someone to use them.
   const purge = () => {
-    db.prepare('DELETE FROM herc_link WHERE expires < ?').run(now() - DAY);
+    db.prepare('DELETE FROM herc_link WHERE expires < ?').run(now());
     db.prepare('DELETE FROM herc_attempts WHERE locked_until < ? AND since < ?').run(now(), now() - LOCKOUT.windowMs);
   };
   purge();
-  const purger = setInterval(purge, DAY);
+  const purger = setInterval(purge, LOCKOUT.windowMs);
   purger.unref();
   const PAUSED = 'Too many failed sign-ins for this address. Try again in 15 minutes.';
 

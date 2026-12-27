@@ -51,17 +51,17 @@ async function call(method, p, body) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function login(url) {
+async function login(url, agent) {
   const post = async (p, body) => { const r = await fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { ok: r.ok, body: await r.json().catch(() => ({})) }; };
-  let start; try { start = await post('/api/auth/device/code', { client_id: 'herc-cli' }); } catch { throw new Error(`cannot reach ${url}`); }
+  let start; try { start = await post('/api/auth/device/code', { client_id: 'herc-cli', ...(agent ? { scope: `agent:${agent}` } : {}) }); } catch { throw new Error(`cannot reach ${url}`); }
   if (!start.ok) throw new Error(`${url} did not start a sign-in: ${start.body.error_description ?? start.body.error ?? 'unknown error'}`);
   const c = start.body;
-  out(`Open ${c.verification_uri_complete}\nand approve the code ${c.user_code}`);
+  out(`Open ${c.verification_uri_complete}\nand approve the code ${c.user_code}${agent ? `\nThe person who approves it reads that ${agent} may read, comment, propose and create pages, and may never approve anything.` : ''}`);
   let wait = c.interval; const end = Date.now() + c.expires_in * 1000;
   while (Date.now() < end) {
     await sleep(wait * 1000 + 100);
     const r = await post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: c.device_code, client_id: 'herc-cli' });
-    if (r.ok) { creds.servers[url] = r.body.access_token; creds.current = url; writeCreds(creds); return out(`Signed in to ${url}`); }
+    if (r.ok) { creds.servers[url] = r.body.access_token; creds.current = url; writeCreds(creds); return out(agent ? `Signed in to ${url} as ${agent} (agent). This terminal now acts as ${agent}; pherc logout ends it.` : `Signed in to ${url}`); }
     if (r.body.error === 'slow_down') wait += 2;
     else if (r.body.error !== 'authorization_pending') throw new Error(r.body.error_description ?? r.body.error ?? 'sign-in failed');
   }
@@ -162,13 +162,14 @@ async function push() {
   pherc pull ${id} other.html   get the current version to compare
   --propose "why"               suggest this file for review instead
   --force                       replace the document with this file anyway`);
-      if (intent) {
-        const r = sure(await call('POST', `/api/docs/${id}/proposals`, { intent, ops: [{ op: 'rewrite', html }] }), 'could not propose this file');
+      // A proposal comes back from --propose, and from a plain push by an agent to a page that others can see.
+      const r = intent ? sure(await call('POST', `/api/docs/${id}/proposals`, { intent, ops: [{ op: 'rewrite', html }] }), 'could not propose this file')
+        : await call('POST', `/api/docs/${id}/rewrite`, { html, ...(force ? {} : { baseRev: now.rev }) });
+      if (!intent && r.reason === 'changed') throw moved();
+      if (r.proposal) {
         await saveLink(file, { ...(rec ?? { doc: id, rev: now.rev, hash: null }), proposal: r.proposal.id, proposed: hash });
         result = { id, title: now.title, rev: now.rev, status: 'proposed', proposal: r.proposal.id };
       } else {
-        const r = await call('POST', `/api/docs/${id}/rewrite`, { html, ...(force ? {} : { baseRev: now.rev }) });
-        if (r.reason === 'changed') throw moved();
         if (r.reason === 'forbidden') throw new Error(`only the owner can replace ${id}. Suggest your version instead: pherc push ${file} --propose "why"`);
         sure(r, 'push refused');
         await saveLink(file, { doc: id, rev: r.revision, hash });
@@ -202,7 +203,7 @@ async function pull() {
   return out({ id, title: d.title, rev: d.rev, file });
 }
 
-const usage = `${process.env.PHERC_EXTRA_USAGE ?? ''}pherc login [url] | logout | whoami       connect this terminal to a server (approved in the browser)
+const usage = `${process.env.PHERC_EXTRA_USAGE ?? ''}pherc login [url] [--agent <name>] | logout | whoami       connect this terminal to a server (approved in the browser)
 pherc push <file.html> [--title T]        upload a document; push the same file again to update it (comments are kept)
      --propose "why"                     suggest this version for review instead of applying it
      --share a@x.com,b@x.com:editor      share it too (commenter unless you say otherwise)
@@ -229,7 +230,8 @@ pherc tombstones <doc>
 pherc members <doc> | add-member <doc> <email> <role> | add-member <doc> claude commenter --agent
 pherc remove-member <doc> <id|invite:N>
 pherc propose <doc> <ops.json|json> <intent...> [--thread T] [--requester U]
-pherc proposals <doc> | diff <proposal> | accept <proposal> [version] [--items 0,2] | reject <proposal> [reason] | refresh <proposal>
+pherc propose <doc> <items.json> <intent...> --unit "the part of the page"   one revision, one item per comment (see cli/README.md)
+pherc proposals <doc> | diff <proposal> | accept <proposal> (prints the page's address: approving is done in the browser) | reject <proposal> [reason] (your own only) | refresh <proposal>
 pherc edit <doc> <ops.json|json>
 <doc> is a document id or a file you pushed. Files and documents are matched in .pherc.json, beside the file.
 client env: HERC_URL, HERC_TOKEN, HERC_USER (local server only: act as an email or agent)${process.env.PHERC_EXTRA_USAGE ? '\nserver env: see .env.example' : ''}`;
@@ -237,12 +239,15 @@ client env: HERC_URL, HERC_TOKEN, HERC_USER (local server only: act as an email 
 // Commands whose first argument is a document: a pushed file works too.
 const ON_DOC = new Set(['show', 'history', 'rev', 'revision', 'verify', 'audit', 'revert', 'restore', 'tombstones', 'members', 'add-member', 'remove-member', 'propose', 'proposals', 'comments', 'comment', 'resolve', 'edit-comment', 'delete-comment', 'edit', 'people', 'collection']);
 
+function browserOnly(r) { console.log(`Approving, rejecting and resolving are done by a person in the browser: ${r.open}`); process.exitCode = 2; }
+const answer = (r) => (r?.error === 'do this in the browser' && r.open ? browserOnly(r) : out(r));
+
 async function main() {
   if (ON_DOC.has(cmd)) args[0] = await docId(args[0]);
   switch (cmd) {
     case 'up': case 'down': case 'status': case 'logs':
       throw new Error(`pherc ${cmd} runs a Herculaneum server from its source checkout; this package only talks to a server. Sign in to one with: pherc login <address>`);
-    case 'login': if (!args[0] && !base) throw noServer(); return login((args[0] ?? base).replace(/\/$/, ''));
+    case 'login': { const agent = need('--agent', 'a name, e.g. --agent Varro'); noMoreFlags(); if (!args[0] && !base) throw noServer(); return login((args[0] ?? base).replace(/\/$/, ''), agent); }
     case 'logout': {
       if (!base) throw noServer();
       if (creds.servers[base]) { try { await call('POST', '/api/auth/sign-out', {}); } catch { /* server gone: forget the token anyway */ } delete creds.servers[base]; }
@@ -294,10 +299,22 @@ async function main() {
     case 'add-member': { const agent = args.includes('--agent'); return out(await call('POST', `/api/docs/${args[0]}/members`, { user: args[1], role: args[2], agent })); }
     case 'members': return out(await call('GET', `/api/docs/${args[0]}/members`));
     case 'remove-member': return out(await call('POST', `/api/docs/${args[0]}/members/remove`, args[1]?.startsWith('invite:') ? { invite: Number(args[1].slice(7)) } : { user: args[1] }));
-    case 'propose': { const threadId = flag('--thread'); const requester = flag('--requester'); return out(await call('POST', `/api/docs/${args[0]}/proposals`, { ops: readJson(args[1]), intent: args.slice(2).join(' '), threadId, requester })); }
+    case 'propose': {
+      const threadId = flag('--thread'); const requester = flag('--requester'); const unitFlag = flag('--unit');
+      const body = readJson(args[1]);
+      // An items file: [{ threadId, title, summary, ops }, ...] or { unit, items: [...] }, one item per comment.
+      const items = Array.isArray(body) ? (body.some((x) => x && typeof x === 'object' && 'ops' in x) ? body : null) : body.items;
+      if (items) {
+        const unit = unitFlag ?? body.unit;
+        if (!unit) throw new Error('an items file needs the part of the page it covers: --unit "the simulation" (or "unit" in the file)');
+        return out(await call('POST', `/api/docs/${args[0]}/proposals`, { unit, items, intent: args.slice(2).join(' '), requester }));
+      }
+      return out(await call('POST', `/api/docs/${args[0]}/proposals`, { ops: body, intent: args.slice(2).join(' '), threadId, requester }));
+    }
     case 'proposals': return out(await call('GET', `/api/docs/${args[0]}/proposals`));
     case 'diff': return out((await call('GET', `/api/proposals/${args[0]}`)).diff);
-    case 'accept': { const items = flag('--items'); return out(await call('POST', `/api/proposals/${args[0]}/accept`, { seenVersion: args[1] ? Number(args[1]) : undefined, items: items ? items.split(',').map(Number) : undefined })); }
+    // Accepting is done in the browser, by a person: the terminal only says where.
+    case 'accept': { const p = sure(await call('GET', `/api/proposals/${args[0]}`), `no proposal ${args[0]}`); return browserOnly({ open: `${base}/d/${p.docId}` }); }
     case 'rev': return out(await call('GET', `/api/docs/${args[0]}/rev/${args[1]}`));
     case 'revision': return out(await call('GET', `/api/docs/${args[0]}/revision/${args[1]}`));
     case 'verify': { const r = await call('GET', `/api/docs/${args[0]}/verify`); out(r); if (!r.ok) process.exitCode = 2; return; }
@@ -308,10 +325,10 @@ async function main() {
     case 'preview': { const items = flag('--items'); const r = await call('GET', `/api/proposals/${args[0]}/preview${items ? `?items=${items}` : ''}`); return out(r.ok ? r.html : r); }
     case 'comments': return out(await call('GET', `/api/docs/${args[0]}/comments`));
     case 'comment': { const blockId = flag('--block'); const quote = flag('--quote'); const threadId = flag('--thread'); return out(await call('POST', `/api/docs/${args[0]}/comments`, { body: args.slice(1).join(' '), blockId, quote, threadId })); }
-    case 'resolve': return out(await call('POST', `/api/docs/${args[0]}/comments/${args[1]}/resolve`));
+    case 'resolve': return answer(await call('POST', `/api/docs/${args[0]}/comments/${args[1]}/resolve`));
     case 'edit-comment': return out(await call('POST', `/api/docs/${args[0]}/comments/${args[1]}/edit`, { body: args.slice(2).join(' ') }));
     case 'delete-comment': return out(await call('POST', `/api/docs/${args[0]}/comments/${args[1]}/delete`));
-    case 'reject': return out(await call('POST', `/api/proposals/${args[0]}/reject`, { reason: args.slice(1).join(' ') }));
+    case 'reject': return answer(await call('POST', `/api/proposals/${args[0]}/reject`, { reason: args.slice(1).join(' ') }));
     case 'refresh': return out(await call('POST', `/api/proposals/${args[0]}/refresh`));
     case 'edit': return out(await call('POST', `/api/docs/${args[0]}/edit`, { ops: readJson(args[1]) }));
     default: return out(usage);

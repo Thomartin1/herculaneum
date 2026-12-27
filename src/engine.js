@@ -10,6 +10,7 @@
 // (see store.js). The engine keeps heads and proposals in memory; history, comments, tombstones,
 // lineage and the audit trail live in the store.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import {
@@ -17,8 +18,8 @@ import {
 } from './ops.js';
 import { SqliteStore, auditHash, AUDIT_GENESIS } from './store.js';
 import { inverseOps, withAlt, withoutAlt } from './revert.js';
-import { parseDoc, serializeDoc, assignIds } from './blocks.js';
-import { touchesActive } from './active.js';
+import { parseDoc, serializeDoc, assignIds, indexBlocks, walk, textOf, getAttr } from './blocks.js';
+import { touchesActive, activeChanges } from './active.js';
 
 export const ROLE_RANK = { viewer: 0, commenter: 1, editor: 2, owner: 3 };
 const DEFAULT_POLICY = { editorsCanStructure: true, smallMaxBlocks: 3, autoAcceptKinds: [], kindRules: {} };
@@ -26,6 +27,8 @@ const DEFAULT_POLICY = { editorsCanStructure: true, smallMaxBlocks: 3, autoAccep
 // "restyle" is how a tone or style change stays a set of local edits: no structure may change.
 const KIND_RULES = { restyle: ['replace', 'patch', 'attr', 'transform'], typo: ['replace', 'patch', 'transform'] };
 const LOCK_TTL_MS = 30_000;
+/** A revision holds this many items at most: the server proves every combination of them applies, which doubles with each. */
+const MAX_ITEMS = 6;
 /** Bump when the addressing rules change, so that stored documents get ids on newly addressable elements (once). */
 const ADDRESSING = '2';
 const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
@@ -49,9 +52,12 @@ export class Engine {
     this.tasks = new Set();
     this.companyAccess = true; // the server turns this off when strangers can create accounts
     this.cacheBytes = cacheBytes;
+    this.seeDeleted = false; // admin tools that must reach deleted documents (the full check)
     this._load();
     if (reindexOnLoad && this.store.getSetting('addressing') !== ADDRESSING) {
+      this.seeDeleted = true; // a deleted document is re-addressed too, so that a restore finds it up to date
       for (const id of this.store.docIds()) { this.reindexDoc(id); this.trim(); }
+      this.seeDeleted = false;
       this.store.setSetting('addressing', ADDRESSING);
     }
   }
@@ -59,8 +65,14 @@ export class Engine {
   // ---------- plumbing ----------
   // Documents and proposals are read when first needed and kept in memory, one object each.
   _load() { this._docs = new Map(); this._proposals = new Map(); }
+  /** Forget cached documents when another program (the admin tool) has written since: call it between requests. */
+  syncExternal() {
+    const v = this.store.dataVersion();
+    if (v !== this._dataVersion) { this._dataVersion = v; this._load(); }
+  }
   /** The document, or null. Among cached documents, the most recently used comes last. */
   doc(id) {
+    if (!this.seeDeleted && this.store.isHidden(id)) { this._docs.delete(id); return null; } // checked each time: another process may have deleted or restored it
     let d = this._docs.get(id);
     if (d) this._docs.delete(id); else d = this.store.loadDoc(id);
     if (d) this._docs.set(id, d);
@@ -90,20 +102,46 @@ export class Engine {
     const outer = this.store._depth === 0;
     try { return this.store.tx(fn); } catch (e) { if (outer) this._load(); throw e; }
   }
-  _audit(docId, actor, type, data = {}) { return this.store.appendAudit(docId, { at: this.now(), actor, type, data }); }
+  /**
+   * The channel of the request being served: 'browser', 'pherc' or an agent's name. The server enters it with `inChannel`; it follows the request
+   * across awaits and never leaks to another one. Work that outlives the request (`_track`) leaves it. System actors carry none.
+   */
+  channelStore = new AsyncLocalStorage();
+  get channel() { return this.channelStore.getStore() ?? null; }
+  inChannel(channel, fn) { return this.channelStore.run(channel, fn); }
+  _audit(docId, actor, type, data = {}) {
+    const channel = this.channel && !String(actor).startsWith('system:') ? { channel: this.channel } : {};
+    return this.store.appendAudit(docId, { at: this.now(), actor, type, data: { ...data, ...channel } });
+  }
   _emit(type, payload) { this.events.emit(type, payload); this.events.emit('*', { type, ...payload }); }
   _doc(id) { const d = this.doc(id); if (!d) throw new OpError('invalid', `no document ${id}`); return d; }
   _prop(id) { const p = this.proposal(id); if (!p) throw new OpError('invalid', `no proposal ${id}`); return p; }
   _saveProposal(p) { this.store.saveProposal(p, this.now()); }
   _apply(doc, p, ops = p.ops, opts = {}) { return applyOps(doc, ops, { trusted: !!p.trusted, ...opts }); }
   async settle() { while (this.tasks.size) await Promise.allSettled([...this.tasks]); }
-  _track(promise) { this.tasks.add(promise); promise.finally(() => this.tasks.delete(promise)); return promise; }
+  _track(start) { const promise = this.channelStore.exit(start); this.tasks.add(promise); promise.finally(() => this.tasks.delete(promise)); return promise; }
 
   // ---------- documents & roles ----------
+  /**
+   * Deleted documents do not count toward a workspace's limits, but they still take disk: when what is live plus what is
+   * deleted would pass a limit, the oldest deleted documents are erased for good (an admin can no longer restore them).
+   */
+  _reclaim(workspaceId, { docs, bytes }) {
+    const { docs: maxDocs, bytes: maxBytes } = this.limits;
+    if (!docs && !(bytes > 0)) return;
+    const live = this.store.usage(workspaceId);
+    if ((maxDocs && docs && live.docs + docs > maxDocs) || (maxBytes && bytes > 0 && live.bytes + bytes > maxBytes)) return; // erasing would not make room: keep them restorable
+    const tight = () => {
+      const gone = this.store.hiddenUsage(workspaceId);
+      return (maxDocs && docs && live.docs + gone.docs + docs > maxDocs) || (maxBytes && bytes > 0 && live.bytes + gone.bytes + bytes > maxBytes);
+    };
+    for (const id of this.store.hiddenIn(workspaceId)) { if (!tight()) break; this.purgeDoc(id, 'system:quota', { compact: false }); }
+  }
   /** Refuse what would take a workspace past its limits. */
   _room(workspaceId, { docs = 0, bytes = 0 }) {
     const { docs: maxDocs, bytes: maxBytes } = this.limits;
     if (!maxDocs && !maxBytes) return;
+    this._reclaim(workspaceId, { docs, bytes });
     const u = this.store.usage(workspaceId);
     if (maxDocs && docs && u.docs + docs > maxDocs) throw new OpError('quota', `this workspace is limited to ${maxDocs} documents`);
     if (maxBytes && bytes > 0 && u.bytes + bytes > maxBytes) throw new OpError('quota', `this workspace is out of storage (${Math.round(maxBytes / 1e6)} MB)`);
@@ -129,6 +167,36 @@ export class Engine {
     });
     this._docs.set(doc.id, doc);
     return doc;
+  }
+
+  /**
+   * Hide a document from everyone, for good unless an admin restores it. Owner only, and the title must be typed
+   * exactly. Its link dies with it (a restored document does not get the old link back).
+   */
+  deleteDoc(docId, user, { title } = {}) {
+    const doc = this._doc(docId);
+    if (this._role(doc, user) !== 'owner' || this._isAgent(doc, user)) return { ok: false, reason: 'forbidden' };
+    if (title !== doc.title) return { ok: false, reason: 'invalid', message: 'type the document title exactly to delete it' };
+    return this._hide(doc, user);
+  }
+  _hide(doc, by, ownerFp = null) {
+    this._tx(() => {
+      this._audit(doc.id, by, 'doc.delete');
+      this.store.saveProps(doc.id, { ...doc.props, link: null });
+      this.store.hideDoc(doc.id, by, this.now(), ownerFp);
+    });
+    this._forget(doc.id);
+    return { ok: true, deleted: doc.id };
+  }
+  _forget(docId) {
+    this._docs.delete(docId);
+    for (const id of this.store.proposalIds(docId)) this._proposals.delete(id);
+    for (const k of Object.keys(this.locks)) if (k.startsWith(`${docId}:`)) delete this.locks[k];
+  }
+  /** Erase a document's content for good (admin only). */
+  purgeDoc(docId, by = 'system:admin', opts) {
+    this._forget(docId);
+    this.store.purgeDoc(docId, by, this.now(), opts);
   }
 
   addMember(docId, user, role, { agent = false, by = 'system' } = {}) {
@@ -193,6 +261,7 @@ export class Engine {
   claimInvites(user, email) {
     for (const i of this.store.invitesFor(email)) {
       this._tx(() => {
+        if (this.store.isHidden(i.docId)) return; // kept: a restore gives it its meaning back
         const doc = this.doc(i.docId);
         const held = doc?.members[user]?.role;
         if (doc && !(held && ROLE_RANK[held] >= ROLE_RANK[i.role])) { this.addMember(i.docId, user, i.role, { by: i.by }); this._notify(doc, user, 'share', i.by); }
@@ -572,8 +641,85 @@ export class Engine {
   }
 
   // ---------- proposals ----------
-  propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops }) {
-    return this._propose({ docId, author, requester, threadId, kind, intent, ops }, false);
+  propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops, unit = null, items = null }) {
+    return this._propose({ docId, author, requester, threadId, kind, intent, ops, unit, items }, false);
+  }
+
+  // ---------- items: one comment, its words, its edits ----------
+  /** Checks and shapes the items of a proposal; throws OpError when they are not usable. */
+  _shapeItems(doc, items, { trusted = false } = {}) {
+    if (!Array.isArray(items) || !items.length) throw new OpError('invalid', 'items must be a non-empty array');
+    if (items.length > MAX_ITEMS) throw new OpError('invalid', `a revision holds at most ${MAX_ITEMS} items: split it into several revisions, one per part of the page`);
+    const seen = new Set();
+    return items.map((it, i) => {
+      const text = (v, max, what) => {
+        if (typeof v !== 'string' || !v.trim() || v.length > max) throw new OpError('invalid', `item ${i + 1} needs ${what} (at most ${max} characters)`);
+        return v.trim();
+      };
+      if (!it || typeof it !== 'object') throw new OpError('invalid', `item ${i + 1} must be an object`);
+      const root = typeof it.threadId === 'string' ? this.store.getComment(it.threadId) : null;
+      if (!root || root.docId !== doc.id || root.id !== root.threadId) throw new OpError('invalid', `item ${i + 1}: no such comment thread`);
+      if (seen.has(root.id)) throw new OpError('invalid', `two items answer the comment ${root.id}: one item per comment`);
+      seen.add(root.id);
+      validateShape(it.ops, { trusted });
+      return { threadId: root.id, title: text(it.title, 120, 'a short title'), summary: text(it.summary, 600, 'a summary of what a reader will notice'), ops: it.ops };
+    });
+  }
+
+  /** Every non-empty combination of items must apply to the page, so that a reviewer can tick any of them alone. */
+  _combinationsApply(doc, p, items) {
+    for (let mask = 1; mask < 1 << items.length; mask++) {
+      const ops = items.flatMap((it, i) => (mask & (1 << i) ? it.ops : []));
+      try { this._apply(doc, p, ops); } catch (e) {
+        if (!(e instanceof OpError)) throw e;
+        const names = items.map((it, i) => (mask & (1 << i) ? it.title : null)).filter(Boolean);
+        return `${names.length === 1 ? `the item "${names[0]}" does not apply on its own` : `the items ${names.map((x) => `"${x}"`).join(' and ')} do not apply together`} (${e.message}): edits that need each other belong in one item`;
+      }
+    }
+    return null;
+  }
+
+  /** Comment threads an open proposal answers. */
+  _threadsOf(p) { return p.items ? p.items.map((i) => i.threadId) : p.threadId ? [p.threadId] : []; }
+
+  /** The op indices of each item, in order. A proposal without items reads as one item holding all its ops. */
+  _ranges(p) {
+    const counts = p.items ? p.items.map((i) => i.n) : [p.ops.length];
+    let at = 0;
+    return counts.map((n) => { const r = Array.from({ length: n }, (_, k) => at + k); at += n; return r; });
+  }
+
+  _withOps(p) { return this._ranges(p).map((r, k) => ({ ...p.items[k], ops: r.map((i) => p.ops[i]) })); }
+
+  /** Item numbers (or, for a proposal without items, op numbers) to op indices; null for all, undefined when not valid. */
+  _opIndices(p, items) {
+    if (items == null) return null;
+    if (!Array.isArray(items) || !items.length || items.some((i) => !Number.isInteger(i))) return undefined;
+    if (!p.items) return items.every((i) => i >= 0 && i < p.ops.length) ? [...new Set(items)] : undefined;
+    if (!items.every((i) => i >= 0 && i < p.items.length)) return undefined;
+    const r = this._ranges(p);
+    return [...new Set(items)].flatMap((i) => r[i]);
+  }
+
+  /** What an open item of another proposal blocks: one open item per comment. */
+  _threadClash(docId, threads, exceptId = null) {
+    for (const q of this.listProposals(docId)) {
+      if (q.id === exceptId) continue;
+      const t = threads.find((x) => this._threadsOf(q).includes(x));
+      if (t) return { ok: false, reason: 'duplicate', message: `the comment ${t} already has an open item in ${q.id}: revise that one`, proposal: q.id };
+    }
+    return null;
+  }
+
+  _isAgentWork(doc, p) { return this._isAgent(doc, p.author) || (!!p.channel && p.channel !== 'browser' && p.channel !== 'pherc'); }
+
+  /** Marks a comment thread as answered by a revision. Only a person resolves it. */
+  _address(doc, threadId, p, rev, user) {
+    const root = this.store.getComment(threadId);
+    if (!root || root.docId !== doc.id || root.id !== root.threadId || root.status === 'resolved') return;
+    root.addressed = { proposal: p.id, rev, by: user, agent: this._isAgentWork(doc, p), at: this.now() };
+    this.store.saveComment(root);
+    this._audit(doc.id, user, 'comment.address', { id: root.id, proposal: p.id, rev, agent: root.addressed.agent });
   }
 
   _kindViolation(doc, kind, ops) {
@@ -587,9 +733,24 @@ export class Engine {
     try { return sha256(JSON.stringify(this._apply(doc, p, p.ops, { checkExpect: false }).changes.map((c) => [c.block, c.before, c.after]))); } catch { return null; }
   }
 
-  _propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops }, trusted) {
+  _propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops, unit = null, items = null }, trusted) {
     const doc = this._doc(docId);
     if (!this._atLeast(doc, author, 'commenter')) return { ok: false, reason: 'forbidden' };
+    let shaped = null;
+    if (items) {
+      if (typeof unit !== 'string' || !unit.trim() || unit.length > 120) throw new OpError('invalid', 'a revision with items needs a unit: the part of the page it covers, in a few words');
+      shaped = this._shapeItems(doc, items, { trusted });
+      threadId = null;
+      // A new comment on a part that already has an open revision of yours joins it; the same comment again replaces its item.
+      const mine = this.listProposals(docId).find((q) => q.author === author && (q.channel ?? null) === (this.channel ?? null) && q.items && (String(q.unit).toLowerCase() === unit.trim().toLowerCase() || shaped.some((it) => this._threadsOf(q).includes(it.threadId))));
+      const clash = this._threadClash(docId, shaped.map((i) => i.threadId), mine?.id);
+      if (clash) return clash;
+      if (mine) {
+        const kept = this._withOps(mine).filter((it) => !shaped.some((s) => s.threadId === it.threadId));
+        return this.revise(mine.id, { author, intent, unit, items: [...kept, ...shaped].map(({ n, ...it }) => it) });
+      }
+      ops = shaped.flatMap((i) => i.ops);
+    }
     if (threadId) {
       if (this.store.getComment(threadId) && this.store.getComment(threadId).docId !== docId) return { ok: false, reason: 'invalid', message: 'no such thread' };
       const open = this.listProposals(docId).find((p) => p.threadId === threadId);
@@ -601,14 +762,24 @@ export class Engine {
     const p = {
       id: null, docId, threadId, author, requester, kind, intent,
       ops: withExpectations(ops, doc), baseRev: doc.rev, version: 1, status: 'open', history: [], createdAt: this.now(),
+      ...(this.channel ? { channel: this.channel } : {}),
     };
+    if (shaped) {
+      p.unit = unit.trim();
+      p.items = shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length }));
+      const broken = this._combinationsApply(doc, p, this._withOps(p));
+      if (broken) return { ok: false, reason: 'invalid', message: broken };
+    } else if (threadId) {
+      const clash = this._threadClash(docId, [threadId]);
+      if (clash) return clash;
+    }
     if (trusted) p.trusted = true;
     this._tx(() => {
       p.id = `p${this.store.nextCounter('proposal')}`;
       p.expansion = this._expansion(doc, p);
       if (p.expansion === null) delete p.expansion;
       this._saveProposal(p);
-      this._audit(docId, author, 'proposal.open', { id: p.id, kind, intent, requester, ops: ops.length, threadId });
+      this._audit(docId, author, 'proposal.open', { id: p.id, kind, intent, requester, ops: ops.length, threadId, ...(p.items ? { unit: p.unit, threads: this._threadsOf(p) } : {}) });
       for (const o of this._owners(doc)) if (o !== requester) this._notify(doc, o, 'proposal', author, p.id);
     });
     this._proposals.set(p.id, p);
@@ -623,23 +794,41 @@ export class Engine {
   }
 
   _linkThread(p) {
-    if (!p.threadId) return;
-    const root = this.store.getComment(p.threadId);
-    if (!root || root.docId !== p.docId || root.proposalIds.includes(p.id)) return;
-    root.proposalIds.push(p.id);
-    this.store.saveComment(root);
+    for (const t of this._threadsOf(p)) {
+      const root = this.store.getComment(t);
+      if (!root || root.docId !== p.docId || root.proposalIds.includes(p.id)) continue;
+      root.proposalIds.push(p.id);
+      this.store.saveComment(root);
+    }
   }
 
-  revise(proposalId, { author, intent, ops }) {
+  revise(proposalId, { author, intent, ops, unit = null, items = null }) {
     const p = this._prop(proposalId);
     const doc = this._doc(p.docId);
     if (p.status !== 'open') return { ok: false, reason: 'closed' };
+    let shaped = null;
+    if (items) {
+      shaped = this._shapeItems(doc, items, { trusted: !!p.trusted });
+      const clash = this._threadClash(p.docId, shaped.map((i) => i.threadId), p.id);
+      if (clash) return clash;
+      ops = shaped.flatMap((i) => i.ops);
+    } else if (p.items) {
+      if (p.items.length !== 1) return { ok: false, reason: 'invalid', message: 'this revision has items: send them, each with its comment' };
+      shaped = [{ ...p.items[0], ops }];
+    }
     validateShape(ops, { trusted: !!p.trusted });
     const bad = this._kindViolation(doc, p.kind, ops);
     if (bad) return { ok: false, reason: 'invalid', message: bad };
+    const next = withExpectations(ops, doc);
+    const nextItems = shaped && shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length }));
+    if (shaped) {
+      const broken = this._combinationsApply(doc, { ...p, ops: next, items: nextItems }, this._withOps({ ...p, ops: next, items: nextItems }));
+      if (broken) return { ok: false, reason: 'invalid', message: broken };
+    }
     this._tx(() => {
-      p.history.push({ kind: 'revise', version: p.version, ops: p.ops, intent: p.intent, by: author, at: this.now() });
-      p.ops = withExpectations(ops, doc);
+      p.history.push({ kind: 'revise', version: p.version, ops: p.ops, ...(p.items ? { items: p.items, unit: p.unit } : {}), intent: p.intent, by: author, at: this.now() });
+      p.ops = next;
+      if (shaped) { p.items = nextItems; if (unit) p.unit = unit.trim(); }
       if (intent) p.intent = p.intent === intent ? p.intent : `${p.intent}\n→ ${intent}`;
       p.baseRev = doc.rev;
       p.version += 1;
@@ -648,6 +837,7 @@ export class Engine {
       this._saveProposal(p);
       this._audit(p.docId, author, 'proposal.revise', { id: p.id, version: p.version, intent });
     });
+    this._linkThread(p);
     this._emit('proposal:revised', { docId: p.docId, proposalId: p.id });
     return { ok: true, proposal: p, revised: true, warnings: this._overlapWarnings(p) };
   }
@@ -721,7 +911,9 @@ export class Engine {
   preview(proposalId, { items } = {}) {
     const p = this._prop(proposalId);
     const doc = this._doc(p.docId);
-    const ops = items ? p.ops.filter((_, i) => items.includes(i)) : p.ops;
+    const picked = this._opIndices(p, items ?? null);
+    if (picked === undefined) return { ok: false, code: 'invalid', message: 'items out of range' };
+    const ops = picked ? p.ops.filter((_, i) => picked.includes(i)) : p.ops;
     try {
       const r = this._apply(doc, p, ops);
       return { ok: true, html: r.state.html, changed: r.changes.flatMap((c) => [c.block, ...(c.added ?? []), ...(c.absorbed ?? []).map((a) => a.id)]).filter(Boolean) };
@@ -729,6 +921,72 @@ export class Engine {
       if (e instanceof OpError) return { ok: false, code: e.code, message: e.message };
       throw e;
     }
+  }
+
+  /**
+   * What a reviewer reads for each item of an open proposal (a proposal without items is one item): the comment's words, the
+   * summary, where in the page it changes and what it touches. Written here, from the page, never taken from the agent: the
+   * summary is the agent's, the Changes line and the warning are not.
+   */
+  itemViews(proposalId) {
+    const p = this._prop(proposalId);
+    const doc = this._doc(p.docId);
+    const base = p.items ?? [{ threadId: p.threadId, title: String(p.intent ?? '').split('\n')[0].slice(0, 120), summary: String(p.intent ?? ''), n: p.ops.length }];
+    const ranges = this._ranges(p);
+    return base.map((it, index) => {
+      const root = it.threadId ? this.store.getComment(it.threadId) : null;
+      const comment = root && { id: root.id, author: root.author, channel: root.channel ?? null, body: root.deleted ? null : root.body, status: root.status, addressed: root.addressed ?? null };
+      const view = { index, threadId: it.threadId ?? null, title: it.title, summary: it.summary, comment, ops: it.n };
+      try {
+        const r = this._apply(doc, p, ranges[index].map((i) => p.ops[i]), { checkExpect: false });
+        const kinds = activeChanges(doc.html, r.state.html);
+        const where = this._where(doc.html, r.state.html, r.changes);
+        const labels = [kinds.colours && 'page colours', kinds.styles && 'page styles', kinds.script && 'the page’s script', kinds.links && 'links'].filter(Boolean);
+        const warn = [kinds.script && 'This changes the page’s script, which runs for everyone who opens it.', kinds.links && 'This changes where the page links to or loads from.'].filter(Boolean);
+        return { ...view, clean: true, changes: [where, ...labels].filter(Boolean).join(' · ') || 'the page', warn };
+      } catch (e) {
+        if (!(e instanceof OpError)) throw e;
+        return { ...view, clean: false, changes: '', warn: [], message: e.message };
+      }
+    });
+  }
+
+  /** The edits of one item, as before and after text: what "Show the code" opens. */
+  itemCode(proposalId, index) {
+    const p = this._prop(proposalId);
+    const doc = this._doc(p.docId);
+    const r = this._ranges(p)[index];
+    if (!r) return { ok: false, reason: 'invalid', message: 'no such item' };
+    try { return { ok: true, changes: this._apply(doc, p, r.map((i) => p.ops[i])).changes }; } catch (e) {
+      if (e instanceof OpError) return { ok: false, code: e.code, message: e.message };
+      throw e;
+    }
+  }
+
+  /** The nearest heading above the first block an item changes, else that block's first words: how a person finds the place. */
+  _where(before, after, changes) {
+    if (changes.some((c) => c.op === 'rewrite')) return 'the whole page';
+    const ids = changes.flatMap((c) => [c.block, ...(c.added ?? [])]).filter(Boolean);
+    const find = (html) => {
+      const found = new Map(); let heading = null;
+      for (const n of walk(parseDoc(html).root)) {
+        if (typeof n.tagName !== 'string') continue;
+        const isHeading = /^h[1-6]$/.test(n.tagName);
+        if (isHeading) heading = textOf(n);
+        const id = getAttr(n, 'data-b');
+        if (id && ids.includes(id) && !found.has(id) && n.tagName !== 'style' && n.tagName !== 'script') found.set(id, { heading: isHeading ? textOf(n) : heading, text: textOf(n) });
+      }
+      return found;
+    };
+    const after_ = find(after), before_ = find(before);
+    for (const id of ids) {
+      const hit = after_.get(id) ?? before_.get(id);
+      if (!hit) continue;
+      if (hit.heading) return `section “${hit.heading.slice(0, 60)}”`;
+      const words = hit.text.split(' ').slice(0, 8).join(' ');
+      if (words) return `“${words}${hit.text.split(' ').length > 8 ? '…' : ''}”`;
+    }
+    return null;
   }
 
   _impact(doc, p) {
@@ -741,7 +999,7 @@ export class Engine {
     const doc = this._doc(p.docId);
     if (user === 'system:auto') return true;
     if (this._isAgent(doc, user) || !this._role(doc, user)) return false;
-    const structural = p.ops.some((o) => STRUCTURAL.has(o.op));
+    const structural = this._chosen(p, items).some((o) => STRUCTURAL.has(o.op));
     if (this._role(doc, user) === 'owner') return true;
     if (this._role(doc, user) === 'editor') return !structural || doc.policy.editorsCanStructure;
     // A comment author may approve their own small, in-place requests, unless they change what runs or where the page points.
@@ -749,7 +1007,8 @@ export class Engine {
   }
 
   _chosen(p, items) {
-    return Array.isArray(items) && items.every((i) => Number.isInteger(i) && i >= 0 && i < p.ops.length) ? p.ops.filter((_, i) => items.includes(i)) : p.ops;
+    const picked = this._opIndices(p, items);
+    return picked ? p.ops.filter((_, i) => picked.includes(i)) : p.ops;
   }
 
   /** Fails closed: a proposal that cannot be applied cannot be shown to be harmless. */
@@ -768,16 +1027,20 @@ export class Engine {
     if (p.status !== 'open') return { ok: false, reason: 'closed' };
     if (!_auto && !this.canApprove(proposalId, user, items)) return { ok: false, reason: 'forbidden' };
     if (seenVersion !== undefined && seenVersion !== p.version) return { ok: false, reason: 'changed', version: p.version };
-    if (items && (!Array.isArray(items) || !items.length || items.some((i) => !Number.isInteger(i) || i < 0 || i >= p.ops.length))) return { ok: false, reason: 'invalid', message: 'items must be op indices of this proposal' };
-    const chosen = items ? new Set(items) : null;
+    const picked = this._opIndices(p, items);
+    if (picked === undefined) return { ok: false, reason: 'invalid', message: p.items ? 'items must be item numbers of this proposal' : 'items must be op indices of this proposal' };
+    const chosen = picked ? new Set(picked) : null;
     const ops = chosen ? p.ops.filter((_, i) => chosen.has(i)) : p.ops;
+    const ranges = this._ranges(p);
+    const taken = p.items ? p.items.map((_, k) => k).filter((k) => !chosen || ranges[k].every((i) => chosen.has(i))) : [];
+    const acceptedThreads = taken.map((k) => p.items[k].threadId);
     const lock = this._lockedTarget(doc, ops, user, !!p.trusted);
     if (lock) return { ok: false, reason: 'locked', ...lock };
     try { this._apply(doc, p, ops); } catch (e) {
       if (!(e instanceof OpError)) throw e;
       const f = this.freshness(proposalId);
       this._emit('proposal:stale', { docId: p.docId, proposalId: p.id, ...f });
-      if (this.autoRefresh && this.regenerator && !p.trusted) this._track(this.refresh(proposalId));
+      if (this.autoRefresh && this.regenerator && !p.trusted) this._track(() => this.refresh(proposalId));
       return { ok: false, reason: 'stale', ...f };
     }
     if (p.expansion) {
@@ -793,8 +1056,10 @@ export class Engine {
       rev = this._tx(() => {
         const r = this._commit(doc, ops, { author: user, source: 'proposal', proposalId: p.id, trusted: !!p.trusted });
         if (chosen) {
+          const takenItems = p.items ? taken.map((k) => p.items[k]) : null;
           p.ops = p.ops.filter((_, i) => !chosen.has(i));
-          p.accepted = [...(p.accepted ?? []), { rev: r, count: chosen.size, by: user }];
+          if (p.items) p.items = p.items.filter((_, k) => !taken.includes(k));
+          p.accepted = [...(p.accepted ?? []), { rev: r, count: chosen.size, by: user, ...(takenItems ? { items: takenItems.map((i) => i.title) } : {}) }];
           p.version += 1;
           p.baseRev = r;
           if (!p.ops.length) { p.status = 'accepted'; p.closedBy = user; p.closedAt = this.now(); }
@@ -802,6 +1067,9 @@ export class Engine {
         p.acceptedRev = r;
         this._saveProposal(p);
         this._audit(p.docId, user, 'proposal.accept', { id: p.id, rev: r, items: items ?? 'all', remaining: p.ops.length });
+        // The comments the accepted items answer are addressed, never resolved: that stays a person's call.
+        if (p.items) for (const t of acceptedThreads) this._address(doc, t, p, r, user);
+        else if (p.status === 'accepted') for (const t of this._threadsOf(p)) this._address(doc, t, p, r, user);
         return r;
       });
     } catch (e) {
@@ -819,7 +1087,7 @@ export class Engine {
       const f = this.freshness(q.id);
       if (f.clean) continue;
       this._emit('proposal:stale', { docId: doc.id, proposalId: q.id, ...f });
-      if (this.autoRefresh && this.regenerator && !q.trusted) this._track(this.refresh(q.id));
+      if (this.autoRefresh && this.regenerator && !q.trusted) this._track(() => this.refresh(q.id));
     }
   }
 
@@ -858,8 +1126,12 @@ export class Engine {
       for (const o of p.ops) for (const id of opBlocks(o)) if (!(id in blocks)) blocks[id] = blockView(doc, id);
       let out;
       try {
+        const staleItems = (f.items ?? []).filter((i) => !i.clean).map((i) => i.index);
+        const shown = structuredClone(p);
+        if (p.items) shown.items = this._withOps(shown);
         out = await this.regenerator({
-          proposal: structuredClone(p), conflict: f, staleItems: (f.items ?? []).filter((i) => !i.clean).map((i) => i.index),
+          proposal: shown, conflict: f, staleItems,
+          staleItemNumbers: p.items ? this._ranges(p).flatMap((r, k) => (r.some((i) => staleItems.includes(i)) ? [k] : [])) : undefined,
           blocks, headRev: seenRev, html: doc.html,
         });
       } catch (e) {
@@ -882,8 +1154,25 @@ export class Engine {
         return { ok: true, obsolete: out.obsolete };
       }
       let ops;
+      let nextItems = null;
       try {
-        ops = out?.items ? p.ops.flatMap((op, i) => (String(i) in out.items ? (out.items[i] ?? []) : [op])) : out?.ops;
+        // Each edit stays in its item: a replacement list is only unambiguous for a proposal with one item, otherwise the
+        // regenerator answers per op (`items`) or per item (`itemOps`).
+        if (p.items && out?.itemOps) {
+          const groups = this._ranges(p).map((r, k) => (String(k) in out.itemOps ? (out.itemOps[k] ?? []) : r.map((i) => p.ops[i])));
+          ops = groups.flat();
+          nextItems = p.items.map((it, k) => ({ ...it, n: groups[k].length })).filter((it) => it.n > 0);
+        } else if (p.items && out?.items) {
+          const groups = this._ranges(p).map((r) => r.flatMap((i) => (String(i) in out.items ? (out.items[i] ?? []) : [p.ops[i]])));
+          ops = groups.flat();
+          nextItems = p.items.map((it, k) => ({ ...it, n: groups[k].length })).filter((it) => it.n > 0);
+        } else if (p.items && out?.ops) {
+          if (p.items.length !== 1) throw new OpError('invalid', 'a revision with several items is refreshed per item (itemOps) or per op (items), never as one list');
+          ops = out.ops;
+          nextItems = [{ ...p.items[0], n: ops.length }];
+        } else {
+          ops = out?.items ? p.ops.flatMap((op, i) => (String(i) in out.items ? (out.items[i] ?? []) : [op])) : out?.ops;
+        }
         validateShape(ops);
         const bad = this._kindViolation(doc, p.kind, ops);
         if (bad) throw new OpError('invalid', bad);
@@ -897,8 +1186,14 @@ export class Engine {
       let clean = true;
       try { applyOps(doc, ops); } catch (e) { if (e instanceof OpError) clean = false; else throw e; }
       if (!clean) continue; // head moved while we were thinking: go again on the new head
+      if (nextItems) {
+        const trial = { ...p, ops, items: nextItems };
+        const broken = this._combinationsApply(doc, trial, this._withOps(trial));
+        if (broken) { p.refreshError = broken; this._saveProposal(p); return { ok: false, reason: 'regenerator-invalid', message: broken }; }
+      }
       this._tx(() => {
-        p.history.push({ kind: 'refresh', version: p.version, ops: p.ops, fromRev: p.baseRev, toRev: seenRev, at: this.now() });
+        p.history.push({ kind: 'refresh', version: p.version, ops: p.ops, ...(p.items ? { items: p.items } : {}), fromRev: p.baseRev, toRev: seenRev, at: this.now() });
+        if (nextItems) p.items = nextItems;
         p.ops = ops; p.baseRev = seenRev; p.version += 1; delete p.refreshError;
         const ex = this._expansion(doc, p);
         if (ex) p.expansion = ex; else delete p.expansion;
@@ -937,11 +1232,17 @@ export class Engine {
     const c = this._tx(() => {
       const id = `c${this.store.nextCounter('comment')}`;
       const comment = {
-        id, docId, threadId: root ? root.id : id, author: user, body, status: 'open', createdAt: this.now(),
+        id, docId, threadId: root ? root.id : id, author: user, body, status: 'open', createdAt: this.now(), ...(this.channel ? { channel: this.channel } : {}),
         anchor, mentions, people: tagged, told: tagged, edits: [], proposalIds: [],
       };
       this.store.ensureUser(user, { kind: this._isAgent(doc, user) ? 'agent' : 'human', at: this.now() });
       this.store.saveComment(comment);
+      // A reply says the matter is not settled: an addressed or resolved thread is open again.
+      if (root && (root.status === 'resolved' || root.addressed) && !this._isAgent(doc, user) && (!this.channel || this.channel === 'browser' || this.channel === 'pherc')) {
+        root.status = 'open'; delete root.resolved; delete root.addressed;
+        this.store.saveComment(root);
+        this._audit(docId, user, 'comment.reopen', { id: root.id, by: 'reply' });
+      }
       this._audit(docId, user, 'comment.add', { id, threadId: comment.threadId, blockId: anchor?.blockId ?? root?.anchor?.blockId ?? null, mentions, ...(tagged.length ? { people: tagged } : {}) });
       // One notification per person, for the strongest reason.
       const why = new Map(tagged.map((u) => [u, 'mention']));
@@ -996,7 +1297,7 @@ export class Engine {
     if (!this._atLeast(doc, user, root.author === user ? 'commenter' : 'editor')) return { ok: false, reason: 'forbidden' };
     this._tx(() => {
       root.status = resolved ? 'resolved' : 'open';
-      if (resolved) root.resolved = { at: this.now(), by: user }; else delete root.resolved;
+      if (resolved) root.resolved = { at: this.now(), by: user }; else { delete root.resolved; delete root.addressed; }
       this.store.saveComment(root);
       this._audit(root.docId, user, resolved ? 'comment.resolve' : 'comment.reopen', { id: root.id });
     });
@@ -1052,10 +1353,10 @@ export class Engine {
     const members = Object.entries(doc.members).filter(([, m]) => m.agent).map(([id]) => id);
     let agent = c.mentions.map((m) => members.find((id) => id.toLowerCase() === m.toLowerCase())).find(Boolean);
     if (!agent) {
-      const open = this.listProposals(doc.id).find((p) => p.threadId === root.id && this._isAgent(doc, p.author));
+      const open = this.listProposals(doc.id).find((p) => this._threadsOf(p).includes(root.id) && this._isAgent(doc, p.author));
       if (open) agent = open.author; // a reply in a thread with an open agent proposal is a follow-up for it
     }
-    if (agent) this._track(this._respond(doc.id, c.id, agent));
+    if (agent) this._track(() => this._respond(doc.id, c.id, agent));
   }
 
   async _respond(docId, commentId, agent) {
@@ -1064,18 +1365,21 @@ export class Engine {
     const root = this.store.getComment(c.threadId);
     const thread = this.store.listComments(docId).filter((x) => x.threadId === root.id && !x.deleted);
     const block = root.anchor?.blockId ? blockView(doc, root.anchor.blockId) : null;
-    const open = this.listProposals(docId).find((p) => p.threadId === root.id && p.status === 'open') ?? null;
+    const open = this.listProposals(docId).find((p) => this._threadsOf(p).includes(root.id)) ?? null;
+    // The agent's own open revisions on this page: a new comment joins one by naming its unit again.
+    const revisions = this.listProposals(docId).filter((p) => p.author === agent).map((p) => ({ id: p.id, unit: p.unit ?? null, intent: p.intent, items: p.items && this._withOps(p).map((it) => ({ title: it.title, summary: it.summary })) }));
     const say = (body) => this.addComment({ docId, user: agent, body, threadId: root.id });
     let out;
     try {
       out = await this.commentResponder({
         doc: { id: doc.id, title: doc.title, rev: doc.rev, html: doc.html }, thread: thread.map((x) => ({ id: x.id, author: x.author, body: x.body })),
-        comment: { id: c.id, author: c.author, body: c.body }, anchor: root.anchor, block, agent, openProposal: open && { id: open.id, intent: open.intent, ops: open.ops },
+        comment: { id: c.id, author: c.author, body: c.body }, anchor: root.anchor, block, agent, openRevisions: revisions, openProposal: open && { id: open.id, unit: open.unit, intent: open.intent, items: open.items && this._withOps(open), ops: open.ops },
       });
     } catch (e) { say(`I couldn't work on this: ${String(e.message ?? e).slice(0, 200)}`); return; }
-    if (out?.ops) {
+    if (out?.ops || out?.items) {
       let r;
-      try { r = this.propose({ docId, author: agent, requester: c.author, threadId: root.id, kind: out.kind ?? null, intent: out.intent ?? c.body, ops: out.ops }); } catch (e) {
+      const items = out.items?.map((it) => ({ threadId: root.id, ...it }));
+      try { r = this.propose({ docId, author: agent, requester: c.author, threadId: root.id, kind: out.kind ?? null, intent: out.intent ?? c.body, ops: out.ops, ...(items ? { unit: out.unit, items } : {}) }); } catch (e) {
         if (!(e instanceof OpError)) throw e;
         say(`I couldn't turn that into a valid edit: ${e.message}`); return;
       }

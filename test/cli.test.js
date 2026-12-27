@@ -21,7 +21,7 @@ async function boot(t) {
   const no = async (re, ...a) => { const r = await run(...a); assert.notEqual(r.code, 0, r.out); assert.match(r.err, re); };
   const signIn = (email, name) => fetch(`http://127.0.0.1:${port}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: auth.url }, body: JSON.stringify({ email, name }) });
   const file = path.join(dir, 'plan.html');
-  return { dir, engine, ok, no, file, signIn, write: (t2) => fs.writeFileSync(file, t2), read: () => fs.readFileSync(file, 'utf8') };
+  return { dir, engine, run, ok, no, file, signIn, write: (t2) => fs.writeFileSync(file, t2), read: () => fs.readFileSync(file, 'utf8') };
 }
 const V1 = '<h1>Plan</h1><p>first version</p>';
 const V2 = '<h1>Plan</h1><p>second version</p>';
@@ -72,7 +72,7 @@ test('push never undoes changes made in the document unless forced; pull never o
 });
 
 test('push --propose leaves the document alone until someone accepts', async (t) => {
-  const { ok, no, write, read, engine, file } = await boot(t);
+  const { ok, no, run, write, read, engine, file } = await boot(t);
   write(V1);
   await no(/not linked/, ['push', file, '--propose', 'x']);
   await ok(['push', file]); write(V2);
@@ -80,7 +80,11 @@ test('push --propose leaves the document alone until someone accepts', async (t)
   const p = await ok(['push', file, '--propose', 'better wording']);
   assert.equal(p.status, 'proposed'); assert.match(engine.doc('d1').html, /first version/);
   await no(/has changes/, ['pull', file]);
-  assert.equal((await ok(['accept', p.proposal])).ok, true);
+  // Accepting is a person's act in the browser; the terminal says where.
+  const asked = await run(['accept', p.proposal]);
+  assert.equal(asked.code, 2); assert.match(asked.out, /in the browser: http:\/\/127\.0\.0\.1:\d+\/d\/d1/);
+  assert.match(engine.doc('d1').html, /first version/, 'pherc accept changed nothing');
+  assert.equal(engine.accept(p.proposal, 'me').ok, true);
   assert.match(engine.doc('d1').html, /second version/);
   await ok(['pull', file]);
   assert.match(read(), /second version/);
@@ -126,7 +130,7 @@ test('a file never in step with the document, a refreshed proposal, a broken lin
   await no(/never in step/, ['push', other]);
   assert.equal(engine.doc('d1').rev, 1);
   write(V2); const p = await ok(['push', file, '--propose', 'why']);
-  engine.proposal(p.proposal).version = 2; await ok(['accept', p.proposal]);
+  engine.proposal(p.proposal).version = 2; engine.accept(p.proposal, 'me');
   await no(/has changes/, ['pull', file]); assert.equal(read(), V2);
   engine.store.setSetting('db.id', 'another');
   await no(/another Herculaneum database/, ['push', file, '--force']); await no(/another Herculaneum database/, ['share', file, 'a@b.co']);
@@ -143,4 +147,22 @@ test('workspaces from the terminal', async (t) => {
   await no(/no such workspace/, ['push', file, '--workspace', 'w9']);
   assert.equal(engine.store.countDocs(), 0);
   await ok(['push', file, '--workspace', 'w1']);
+});
+
+// pherc propose takes an items file, one item per comment, under one unit (backlog F38).
+test('propose with an items file sends one revision with a unit and one item per comment', async (t) => {
+  const { ok, no, write, engine, file, dir } = await boot(t);
+  write('<h1>Plan</h1><p>first version</p><p>closing words</p>');
+  await ok(['push', file]);
+  const a = engine.addComment({ docId: 'd1', user: 'me', body: 'Reword the first part', blockId: 'b2' }).comment.id;
+  const b = engine.addComment({ docId: 'd1', user: 'me', body: 'Reword the ending', blockId: 'b3' }).comment.id;
+  const items = path.join(dir, 'items.json');
+  fs.writeFileSync(items, JSON.stringify([
+    { threadId: a, title: 'First part', summary: 'The first paragraph says second version.', ops: [{ op: 'replace', block: 'b2', html: 'second version' }] },
+    { threadId: b, title: 'Ending', summary: 'The last paragraph says goodbye.', ops: [{ op: 'replace', block: 'b3', html: 'goodbye' }] },
+  ]));
+  await no(/needs the part of the page/, ['propose', 'd1', items, 'Answer the review']);
+  const made = await ok(['propose', 'd1', items, 'Answer the review', '--unit', 'The plan']);
+  assert.equal(made.proposal.unit, 'The plan');
+  assert.deepEqual(made.proposal.items.map((i) => [i.threadId, i.title]), [[a, 'First part'], [b, 'Ending']]);
 });

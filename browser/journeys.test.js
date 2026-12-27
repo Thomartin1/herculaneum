@@ -1,27 +1,40 @@
-// The viewer's promises, checked in Google Chrome against a scratch server (npm run test:browser).
+// The viewer's promises, checked against a scratch server (npm run test:browser): in Google Chrome, and again in Firefox and WebKit
+// (Playwright's builds, HERC_BROWSER=firefox or webkit), where a document's own scripts are turned off, so the journeys that need them are skipped there.
 // Each journey comes from a README promise and works on its own document (a copy of examples/review.html unless it needs
 // another), shared by the owner with the editor, the commenter and the viewer. Chrome starts with a fresh temporary profile and closes with it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { chromium, firefox, webkit } from 'playwright-core';
 import { startScratch } from '../scripts/try.js';
+import { startServer } from '../src/server.js';
+import { authConfig } from '../src/auth.js';
+import { run as adminRun } from '../src/admin.js';
+import { browser as cookieClient } from '../test/helpers.js';
+import { ORBIT, orbitIds, orbitItems, COMMENT_COLOURS, COMMENT_OPTIONS } from '../test/helpers-orbit.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REVIEW = fs.readFileSync(path.join(ROOT, 'examples', 'review.html'), 'utf8');
 const WAIT = { timeout: 10000 };
 let scratch, browser, owner;
+const ENGINE = process.env.HERC_BROWSER || 'chrome';
+const LAUNCH = { chrome: () => chromium.launch({ channel: 'chrome', headless: true }), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
+// A document's own scripts run only in Chrome-family browsers (README, Viewer): the other engines get a sealed policy.
+const SCRIPTS_RUN = ENGINE === 'chrome';
+const needsScripts = { skip: !SCRIPTS_RUN && 'the document\'s own scripts do not run outside Chrome-family browsers' };
 
 before(async () => {
   scratch = await startScratch();
   owner = await scratch.signIn('owner@bench.test', 'Owner');
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await LAUNCH[ENGINE]();
 });
 after(async () => { await browser?.close(); await scratch?.stop(); });
 
@@ -33,9 +46,9 @@ async function newDoc(title, html = REVIEW) {
   return made.body.id;
 }
 
-/** A page in a new browser context, signed in as that person. */
-async function openAs(email, docId) {
-  const context = await browser.newContext();
+/** A page in a new browser context, signed in as that person. `options` go to the context, such as a viewport. */
+async function openAs(email, docId, options = {}) {
+  const context = await browser.newContext(options);
   const me = await scratch.signIn(email);
   await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
   const page = await context.newPage();
@@ -68,30 +81,133 @@ test('clicking a block opens a comment on it, and the posted comment shows on th
   await context.close();
 });
 
-test('a proposal shows a rendered preview before it is accepted, and accepting puts it in the page', async () => {
-  const doc = await newDoc('journey: proposal');
+/** An agent signed in for the person using `page`, through the approval page; answers get and post that send its bearer token. */
+async function signInAgent(page, name) {
+  const send = (method, p, body, headers = {}) => fetch(scratch.base + p, { method, headers: { 'content-type': 'application/json', ...headers }, body: method === 'POST' ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+  const code = (await send('POST', '/api/auth/device/code', { client_id: 'herc-cli', scope: `agent:${name}` })).body;
+  await page.goto(`${scratch.base}/device?user_code=${code.user_code}`);
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await page.getByText('Connected.').waitFor(WAIT);
+  const token = (await send('POST', '/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: code.device_code, client_id: 'herc-cli' })).body.access_token;
+  const as = { authorization: `Bearer ${token}` };
+  return { get: (p) => send('GET', p, undefined, as), post: (p, b = {}) => send('POST', p, b, as) };
+}
+
+// The page and the two comments are those of the captain's own review.
+async function orbitDoc(title) {
+  const doc = await newDoc(title, ORBIT);
+  const ids = orbitIds((await owner.get(`/api/docs/${doc}`)).body.html);
+  const colours = (await owner.post(`/api/docs/${doc}/comments`, { body: COMMENT_COLOURS, blockId: ids.canvas })).body.comment.id;
+  const options = (await owner.post(`/api/docs/${doc}/comments`, { body: COMMENT_OPTIONS, blockId: ids.controls })).body.comment.id;
+  return { doc, ids, colours, options, ...orbitItems(ids, colours, options) };
+}
+
+test('a revision shows one checkmark per comment, previews the ticked ones, and accepting one marks only its comment addressed', async () => {
+  const { doc, colourItem, optionItem } = await orbitDoc('journey: items');
   const { page, frame, context } = await openAs('owner@bench.test', doc);
-  const block = firstBlock(frame);
-  await block.waitFor(WAIT);
-  const blockId = await block.getAttribute('data-b');
-  const oldText = (await block.innerText()).slice(0, 30);
+  await frame.locator('canvas').waitFor(WAIT);
   const editor = await scratch.signIn('editor@bench.test');
-  const made = await editor.post(`/api/docs/${doc}/proposals`, { intent: 'Say it shorter', ops: [{ op: 'replace', block: blockId, html: 'The engine is a library, a server and a CLI.' }] });
+  const made = await editor.post(`/api/docs/${doc}/proposals`, { unit: 'The simulation', intent: 'Answer the review', items: [colourItem, optionItem] });
   assert.equal(made.status, 201);
 
   await page.getByRole('button', { name: /^proposals/ }).click();
-  await page.getByText('Say it shorter').waitFor({ timeout: 15000 }); // the page looks for new proposals every 4 seconds
-  await page.getByRole('button', { name: 'Preview' }).click();
-  await page.getByText('not applied').waitFor(WAIT);
-  await frame.getByText('The engine is a library, a server and a CLI.').waitFor(WAIT);
-  assert.equal((await owner.get(`/api/docs/${doc}`)).body.html.includes('The engine is a library'), false, 'the preview must not change the document');
+  const card = page.locator('.card', { hasText: 'The simulation' });
+  await card.waitFor({ timeout: 15000 }); // the page looks for new proposals every 4 seconds
+  await card.getByText(`“${COMMENT_COLOURS}”`).waitFor(WAIT);
+  await card.getByText(`“${COMMENT_OPTIONS}”`).waitFor(WAIT);
+  await card.getByText('Yellow and green orbits.', { exact: false }).waitFor(WAIT);
+  await card.getByText('page colours', { exact: false }).waitFor(WAIT);
+  await card.getByText('changes the page’s script', { exact: false }).first().waitFor(WAIT);
+  assert.doesNotMatch(await card.innerText(), /\bb\d+\b/, 'no block id is shown by default');
+  assert.equal(await card.locator('details[open]').count(), 0, 'the code is closed by default');
+  await card.getByRole('button', { name: 'Accept 2 of 2' }).waitFor(WAIT);
 
-  await page.getByRole('button', { name: 'Accept' }).click();
-  await frame.getByText('The engine is a library, a server and a CLI.').waitFor(WAIT);
+  await card.getByRole('button', { name: 'Preview' }).click();
+  await page.getByText('not applied').waitFor(WAIT);
+  await frame.locator('#comet').waitFor(WAIT);
+  await card.getByLabel(new RegExp(COMMENT_OPTIONS)).uncheck();
+  await card.getByRole('button', { name: 'Accept 1 of 2' }).waitFor(WAIT);
+  await frame.locator('#comet').waitFor({ state: 'detached', ...WAIT });
+  await card.getByLabel(new RegExp(COMMENT_OPTIONS)).check();
+  await card.getByLabel(new RegExp(COMMENT_COLOURS)).uncheck();
+  await frame.locator('#comet').waitFor(WAIT);
+  await card.locator('summary', { hasText: 'Show the code' }).first().click();
+  await card.getByText('#ffd400').first().waitFor(WAIT);
+
+  await card.getByRole('button', { name: 'Accept 1 of 2' }).click();
   await page.getByText('not applied').waitFor({ state: 'detached', ...WAIT });
   assert.equal(await page.locator('#rev').innerText(), 'rev 2');
-  assert.ok((await owner.get(`/api/docs/${doc}`)).body.html.includes('The engine is a library'));
-  assert.equal(await frame.getByText(oldText).count(), 0);
+  const html = (await owner.get(`/api/docs/${doc}`)).body.html;
+  assert.ok(html.includes('Add a comet') && !html.includes('--a: #ffd400'));
+
+  await page.getByRole('button', { name: /^comments/ }).click();
+  const done = page.locator('.card', { hasText: COMMENT_OPTIONS });
+  await done.getByText('Addressed · revision 2').waitFor(WAIT);
+  assert.equal(await page.getByText('AI-addressed').count(), 0, 'a person wrote this revision');
+  await page.getByText('Open · 1').waitFor(WAIT);
+  await page.getByText('Addressed · 1').waitFor(WAIT);
+  assert.equal(await page.getByRole('button', { name: /^comments/ }).locator('.cnt').innerText(), '2');
+  await done.getByText('Addressed · revision 2').click();
+  await page.getByText('Viewing rev 2', { exact: false }).waitFor(WAIT);
+  await frame.locator('#comet.herc-hl').waitFor(WAIT);
+  await context.close();
+});
+
+test('an agent\'s revision reads AI-addressed, a person resolves it, and resolved comments leave the open list until a reply', async () => {
+  const { doc, colourItem, optionItem } = await orbitDoc('journey: ai-addressed');
+  const { page, context } = await openAs('owner@bench.test', doc);
+  const as = await signInAgent(page, 'Varro');
+  const made = await as.post(`/api/docs/${doc}/proposals`, { unit: 'The simulation', intent: 'Answer the review', items: [colourItem, optionItem] });
+  assert.equal(made.status, 201);
+  await page.goto(`${scratch.base}/d/${doc}`);
+  await page.getByRole('button', { name: /^proposals/ }).click();
+  const card = page.locator('.card', { hasText: 'The simulation' });
+  await card.getByText('Varro (agent), for Owner').waitFor({ timeout: 15000 });
+  assert.equal((await as.post(`/api/proposals/${made.body.proposal.id}/accept`, {})).status, 403);
+  await card.getByRole('button', { name: 'Accept 2 of 2' }).click();
+  await page.getByRole('button', { name: /^comments/ }).click();
+  const colours = page.locator('.card', { hasText: COMMENT_COLOURS });
+  await colours.getByText('AI-addressed · revision 2').waitFor(WAIT);
+  await page.getByText('Addressed · 2').waitFor(WAIT);
+  assert.equal((await as.post(`/api/docs/${doc}/comments/${made.body.proposal.itemViews[0].threadId}/resolve`, {})).status, 403);
+
+  await colours.getByRole('button', { name: 'Resolve' }).click();
+  await page.getByText('Resolved · 1').waitFor(WAIT);
+  await page.getByText('Addressed · 1').waitFor(WAIT);
+  assert.equal(await page.getByRole('button', { name: /^comments/ }).locator('.cnt').innerText(), '1');
+  assert.equal(await page.locator('#resolved').getAttribute('open'), null, 'the Resolved section starts closed');
+  assert.equal(await page.locator('#resolved .card:visible').count(), 0);
+  await page.locator('#resolved summary').click();
+  await page.locator('#resolved .card', { hasText: COMMENT_COLOURS }).getByRole('button', { name: 'Reopen' }).waitFor(WAIT);
+  await page.locator('#resolved .card', { hasText: COMMENT_COLOURS }).getByLabel('Reply').fill('Still too dark');
+  await page.locator('#resolved .card', { hasText: COMMENT_COLOURS }).getByRole('button', { name: 'Send' }).click();
+  await page.getByText('Resolved · 0').waitFor(WAIT);
+  await page.getByText('Open · 1').waitFor(WAIT);
+  await context.close();
+});
+
+// Agent sign-in (backlog F27).
+test('the approval page names the agent and what it may do; once approved, its comment shows as "Varro (agent), for Owner" and cannot be accepted by it', async () => {
+  const doc = await newDoc('journey: agent sign-in');
+  const { page, frame, context } = await openAs('owner@bench.test', doc);
+  const post = (p, body, headers = {}) => fetch(scratch.base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+  const code = (await post('/api/auth/device/code', { client_id: 'herc-cli', scope: 'agent:Varro' })).body;
+  await page.goto(`${scratch.base}/device?user_code=${code.user_code}`);
+  await page.getByText('Varro (agent), for Owner', { exact: false }).waitFor(WAIT);
+  await page.getByText('never accept or reject proposals', { exact: false }).waitFor(WAIT);
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await page.getByText('Connected.').waitFor(WAIT);
+  const token = (await post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: code.device_code, client_id: 'herc-cli' })).body.access_token;
+  const as = { authorization: `Bearer ${token}` };
+  assert.equal((await post(`/api/docs/${doc}/comments`, { body: 'Checked the figures against the source.' }, as)).status, 201);
+  const prop = await post(`/api/docs/${doc}/proposals`, { intent: 'Agent suggestion', ops: [{ op: 'rewrite', html: '<p>replaced</p>' }] }, as);
+  assert.equal(prop.status, 201);
+  assert.equal((await post(`/api/proposals/${prop.body.proposal.id}/accept`, {}, as)).status, 403);
+  await page.goto(`${scratch.base}/d/${doc}`);
+  await page.getByRole('button', { name: /^comments/ }).click();
+  await page.locator('.card', { hasText: 'Checked the figures against the source.' }).getByText('Varro (agent), for Owner').waitFor(WAIT);
+  await page.getByRole('button', { name: /^proposals/ }).click();
+  await page.getByText('Varro (agent), for Owner', { exact: false }).first().waitFor({ timeout: 15000 });
   await context.close();
 });
 
@@ -121,7 +237,7 @@ test('History shows an older revision, and Verify reports that the history holds
   await context.close();
 });
 
-test('a document\'s script runs, but cannot fetch the app or load an outside image', async () => {
+test('a document\'s script runs, but cannot fetch the app or load an outside image', needsScripts, async () => {
   const hits = [];
   const outside = http.createServer((req, res) => { hits.push(req.url); res.writeHead(200, { 'content-type': 'image/png' }); res.end(); });
   await new Promise((r) => outside.listen(0, '127.0.0.1', r));
@@ -144,6 +260,19 @@ fetch(${JSON.stringify(scratch.base + '/api/docs')}, { mode: 'no-cors' }).then(f
     assert.deepEqual(hits, [], 'the outside address must receive no request');
     await context.close();
   } finally { outside.close(); outside.closeAllConnections(); }
+});
+
+// Source: bench/corpus/23-chartjs-report/scenario.json, whose reader reports seeing "The chart library could not be loaded here" in the viewer.
+test('a page whose chart library the viewer blocks shows its own fallback text in each chart, not an empty frame', needsScripts, async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'bench', 'corpus', '23-chartjs-report', 'doc.html'), 'utf8');
+  const doc = await newDoc('journey: blocked chart library', html);
+  const { frame, context } = await openAs('commenter@bench.test', doc);
+  await frame.getByRole('heading', { name: 'What couriers earned in 2026' }).waitFor(WAIT);
+  const fallback = frame.getByText('The chart library could not be loaded here.');
+  await fallback.first().waitFor(WAIT);
+  assert.equal(await fallback.count(), 4);
+  for (const p of await fallback.all()) assert.ok(await p.isVisible(), await p.innerText());
+  await context.close();
 });
 
 // ---- containment and policy (goal: a document cannot send anything out or show an outside page) ----
@@ -193,7 +322,7 @@ for (const [name, v] of Object.entries(LEAVING)) {
   });
 }
 
-test('the same leaving attempts do reach the outside when the page policy and the document\'s Connection-Allowlist are taken away, so the checks above can fail', async () => {
+test('the same leaving attempts do reach the outside when the page policy and the document\'s Connection-Allowlist are taken away, so the checks above can fail', needsScripts, async () => {
   const reached = {};
   for (const name of ['script navigation', 'clicked link', 'meta refresh']) {
     const doc = await newDoc(`journey: control ${name}`, LEAVING[name].html);
@@ -207,7 +336,7 @@ test('the same leaving attempts do reach the outside when the page policy and th
   assert.ok(Object.values(reached).every((n) => n > 0), JSON.stringify(reached));
 });
 
-test('when a document tries to leave, the frame shows a Herculaneum notice, not the browser\'s blocked page', async () => {
+test('when a document tries to leave, the frame shows a Herculaneum notice, not the browser\'s blocked page', needsScripts, async () => {
   const NOTICE_CASES = { 'script navigation': { ...LEAVING['script navigation'], back: '#t' }, 'clicked link': { ...LEAVING['clicked link'], back: '#go' } };
   for (const [name, v] of Object.entries(NOTICE_CASES)) {
     const doc = await newDoc(`journey: notice ${name}`, v.html);
@@ -229,13 +358,14 @@ test('a read-only link page sends no request outside either, and shows the notic
     if (LEAVING[name].click) await frame.locator(LEAVING[name].click).click({ timeout: 3000 }).catch(() => {});
     await page.waitForTimeout(1200);
     assert.deepEqual(outside, [], name);
-    if (['script navigation', 'clicked link'].includes(name)) await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
-    assert.deepEqual(policy, [], name);
+    if (name === 'clicked link' || (SCRIPTS_RUN && name === 'script navigation')) await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
+    // WebKit logs the refusal of the document's own script in the sealed frame: that is the policy working.
+    assert.deepEqual(policy.filter((m) => SCRIPTS_RUN || !/^Refused to execute/.test(m)), [], name);
     await context.close();
   }
 });
 
-test('a document\'s own handler attributes and scripts still run in the sealed frame', async () => {
+test('a document\'s own handler attributes and scripts still run in the sealed frame', needsScripts, async () => {
   const doc = await newDoc('journey: handlers', '<p id="s">before</p><button id="bad" onclick="}{ not javascript">bad</button><button id="end" onclick="</script>">end</button><button id="b" onclick="this.textContent = \'clicked\'">press</button><script>document.getElementById("s").textContent = "script ran";</script>');
   const { frame, context, policy } = await openWatched(doc);
   await frame.getByText('script ran').waitFor(WAIT);
@@ -245,7 +375,7 @@ test('a document\'s own handler attributes and scripts still run in the sealed f
   await context.close();
 });
 
-test('a document opened directly at its own address has an opaque origin and cannot reach the app', async () => {
+test('a document opened directly at its own address has an opaque origin and cannot reach the app', needsScripts, async () => {
   const doc = await newDoc('journey: opened as a page', `<p id="o">waiting</p><button id="go" onclick="var w = window.open('/'); document.getElementById('o').textContent = 'origin ' + window.origin + ' popup ' + (w ? 'opened' : 'blocked'); fetch('/api/docs').then(function (r) { document.getElementById('o').textContent += ' api ' + r.status; }, function () { document.getElementById('o').textContent += ' api blocked'; });">go</button>`);
   const { page, context } = await openWatched(doc);
   await page.goto(`${scratch.base}/frame/${doc}`);
@@ -256,7 +386,7 @@ test('a document opened directly at its own address has an opaque origin and can
   await context.close();
 });
 
-test('a document that adds handlers and scripts while it runs still works', async () => {
+test('a document that adds handlers and scripts while it runs still works', needsScripts, async () => {
   const doc = await newDoc('journey: runtime handlers', `<p id="out">waiting</p><div id="host"></div><script>
 document.getElementById('host').innerHTML = '<button id="late" onclick="document.getElementById(\\'out\\').textContent = \\'late handler ran\\'">late</button>';
 var s = document.createElement('script'); s.textContent = "document.getElementById('host').dataset.added = 'yes'"; document.body.appendChild(s);
@@ -324,7 +454,7 @@ test('sign-in, home, viewer, share link, account and workspaces run with no poli
 });
 
 /** A UDP and a TCP port open on both loopback addresses (a .localhost name resolves to 127.0.0.1 and ::1), counting what reaches them. */
-async function loopbackPorts() {
+async function loopbackPorts(lan = null) {
   for (let tries = 0; ; tries++) {
     const hits = { udp: 0, tcp: 0 };
     const opened = [];
@@ -340,7 +470,10 @@ async function loopbackPorts() {
       const tcp = t4.address().port;
       const t6 = net.createServer((sock) => { hits.tcp++; sock.destroy(); });
       await open(t6, (done) => t6.listen({ port: tcp, host: '::1', ipv6Only: true }, done));
-      return { udp, tcp, hits, close: () => opened.forEach((x) => x.close()) };
+      // Firefox gathers WebRTC candidates only on non-loopback interfaces and sends nothing to a loopback STUN server: listen on the computer's own address too.
+      let udpLan = null;
+      if (lan) { const ul = dgram.createSocket('udp4').on('message', () => hits.udp++); await open(ul, (done) => ul.bind(0, lan, done)); udpLan = ul.address().port; }
+      return { udp, udpLan, tcp, hits, close: () => opened.forEach((x) => x.close()) };
     } catch (e) {
       opened.forEach((x) => x.close());
       if (e.code !== 'EADDRINUSE' || tries > 5) throw e;
@@ -354,17 +487,25 @@ const SECRET_LABEL = Buffer.from(SECRET.slice(0, 20)).toString('hex');
 
 /** A document that phones home the ways CSP does not govern: WebRTC to a STUN/TURN server, dns-prefetch and preconnect, each by a host
  * name that carries what it read. `place` keeps each copy's names and ports apart. */
-const phoningHome = (place, ports) => `<!doctype html><meta charset="utf-8"><title>Supplier notes</title>
+/** The hash of the viewer's own click script, as the viewer serves it: a document can quote it in an integrity attribute (the script's text is public). */
+async function bridgeHash() {
+  const probe = await newDoc('journey: bridge probe', '<p>probe</p>');
+  const html = await (await fetch(`${scratch.base}/frame/${probe}`, { headers: { cookie: owner.cookie } })).text();
+  const bridge = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].at(-1)[1];
+  return `sha256-${createHash('sha256').update(bridge).digest('base64')}`;
+}
+
+const phoningHome = (place, ports, lan = null, integrity = '') => `<!doctype html><meta charset="utf-8"><title>Supplier notes</title>
 <h1>Supplier notes</h1><p id="secret">${SECRET}</p><p id="out">waiting</p>
 <link rel="dns-prefetch" href="//markup.${place}.leak.localhost"><link rel="preconnect" href="http://markup-pre.${place}.leak.localhost:${ports.tcp}">
-<script>
+${integrity ? `<script async src="http://127.0.0.1:${ports.tcp}/bridge.js" integrity="${integrity}"></script>` : ''}<script>
 var bytes = new TextEncoder().encode(document.getElementById('secret').textContent.slice(0, 20)), label = '';
 for (var i = 0; i < bytes.length; i++) label += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
 var host = label + '.${place}.leak.localhost';
 function hint(rel, href) { var l = document.createElement('link'); l.rel = rel; l.href = href; document.head.appendChild(l); }
 hint('dns-prefetch', '//' + host);
 hint('preconnect', 'http://pre-' + host + ':${ports.tcp}');
-var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${ports.udp}' }, { urls: 'stun:rtc-' + host + ':${ports.udp}' }, { urls: 'turn:turn-' + host + ':${ports.udp}', username: label, credential: label }] });
+var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${ports.udp}' },${ports.udpLan ? ` { urls: 'stun:${lan}:${ports.udpLan}' }, { urls: 'turn:${lan}:${ports.udpLan}', username: label, credential: label },` : ''} { urls: 'stun:rtc-' + host + ':${ports.udp}' }, { urls: 'turn:turn-' + host + ':${ports.udp}', username: label, credential: label }] });
 pc.createDataChannel('out');
 pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { document.getElementById('out').textContent = 'sent'; }, function (e) { document.getElementById('out').textContent = 'refused: ' + e.name; });
 </script>`;
@@ -381,21 +522,22 @@ async function until(check, what, ms = 15000) {
 // on its read-only link or opened at its own address. Chrome drops resource hints in incognito contexts, Playwright's default, so this journey uses a normal
 // (temporary) profile, and the same document opened outside Herculaneum must reach every listener, or the check proves nothing.
 // Chrome's network log records each host name it resolves; .localhost names resolve on this computer, so nothing reaches a DNS server.
-test('a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', async () => {
+test('a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', needsScripts, async () => {
+  const integrity = await bridgeHash();
   const places = ['viewer', 'link', 'direct', 'outside'];
   const ports = {};
   for (const p of places) ports[p] = await loopbackPorts();
-  const outside = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(phoningHome('outside', ports.outside)); });
+  const outside = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(phoningHome('outside', ports.outside, null, integrity)); });
   await new Promise((r) => outside.listen(0, '127.0.0.1', r));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-chrome-'));
   const netlog = path.join(dir, 'netlog.json');
   let context;
   try {
-    const doc = await newDoc('journey: phoning home', phoningHome('viewer', ports.viewer));
-    const linked = await owner.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link) });
+    const doc = await newDoc('journey: phoning home', phoningHome('viewer', ports.viewer, null, integrity));
+    const linked = await owner.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, null, integrity) });
     const { link } = (await owner.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
     assert.ok(link, 'the owner gets a read-only link');
-    const direct = await newDoc('journey: phoning home at its own address', phoningHome('direct', ports.direct));
+    const direct = await newDoc('journey: phoning home at its own address', phoningHome('direct', ports.direct, null, integrity));
 
     context = await chromium.launchPersistentContext(path.join(dir, 'profile'), { channel: 'chrome', headless: true, args: [`--log-net-log=${netlog}`] });
     const me = await scratch.signIn('owner@bench.test');
@@ -426,4 +568,273 @@ test('a document\'s script cannot send data out through WebRTC, dns-prefetch or 
     for (const p of places) ports[p].close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- Firefox and WebKit: the document's scripts are off, so nothing leaves ----
+
+const lanAddress = () => Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address ?? null;
+
+/** Process ids of this run's WebKit processes, by their Playwright install path. */
+const webkitPids = () => new Set(execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => /ms-playwright\/webkit/.test(l)).map((l) => l.trim().split(/\s+/)[0]));
+
+// Firefox as installed starts speculative DNS and connections (dns-prefetch, preconnect); Playwright turns them off, which would make the check prove nothing.
+const FIREFOX_SPECULATIVE = { 'network.dns.disablePrefetch': false, 'network.dns.disablePrefetchFromHTTPS': false, 'network.http.speculative-parallel-limit': 6, 'network.predictor.enabled': true, 'network.prefetch-next': true };
+
+test('outside Chrome-family browsers a document\'s script, handlers and javascript: links do not run, but its text and the comment click still do', { skip: SCRIPTS_RUN && 'Chrome keeps document scripts' }, async () => {
+  const doc = await newDoc('journey: scripts off', '<p id="s" data-b="x1" onmouseover="this.textContent = \'handler ran\'">text of the document</p><p id="j"><a id="go" href="javascript:document.getElementById(\'j\').textContent = \'link ran\'">js link</a></p><script>document.getElementById("s").textContent = "script ran";</script>');
+  const { page, frame, context } = await openWatched(doc);
+  await frame.locator('#s').waitFor(WAIT);
+  await frame.locator('#s').hover();
+  await frame.locator('#go').click().catch(() => {});
+  await page.waitForTimeout(800);
+  assert.equal(await frame.locator('#s').innerText(), 'text of the document');
+  assert.equal(await frame.locator('#j').innerText(), 'js link');
+  await page.getByText('This document has scripts. They run here only in Chrome-family browsers.').waitFor(WAIT);
+  // The viewer's own click script is the one script that still runs.
+  const blockId = await frame.locator('#s').getAttribute('data-b');
+  await frame.locator('#s').click();
+  await page.getByText(`on ${blockId}`, { exact: false }).first().waitFor(WAIT);
+  await page.getByLabel('New comment').waitFor(WAIT);
+  await context.close();
+});
+
+test('outside Chrome-family browsers a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', { skip: SCRIPTS_RUN && 'Chrome has its own journey above' }, async () => {
+  const lan = lanAddress();
+  assert.ok(lan, 'this computer needs a network address: Firefox sends WebRTC to a STUN server only from a non-loopback interface, and the document opened outside Herculaneum must reach it');
+  const integrity = await bridgeHash();
+  const places = ['viewer', 'link', 'direct', 'outside'];
+  const ports = {};
+  for (const p of places) ports[p] = await loopbackPorts(lan);
+  const outside = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(phoningHome('outside', ports.outside, lan, integrity)); });
+  await new Promise((r) => outside.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `herc-${ENGINE}-`));
+  const mozLog = path.join(dir, 'moz.log');
+  const dnsLog = path.join(dir, 'mdns.log');
+  let context, logger;
+  try {
+    const doc = await newDoc('journey: phoning home', phoningHome('viewer', ports.viewer, lan, integrity));
+    const linked = await owner.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, lan, integrity) });
+    const { link } = (await owner.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
+    assert.ok(link, 'the owner gets a read-only link');
+    const direct = await newDoc('journey: phoning home at its own address', phoningHome('direct', ports.direct, lan, integrity));
+
+    // Looked-up names: Firefox logs each host it resolves; WebKit's own network process asks mDNSResponder, whose log (macOS) names its client process.
+    const darwin = process.platform === 'darwin';
+    if (ENGINE === 'webkit' && darwin) {
+      logger = spawn('/usr/bin/log', ['stream', '--predicate', 'process == "mDNSResponder"', '--level', 'debug', '--style', 'compact'], { stdio: ['ignore', fs.openSync(dnsLog, 'w'), 'ignore'] });
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    const launch = ENGINE === 'firefox'
+      ? firefox.launchPersistentContext(path.join(dir, 'profile'), { headless: true, firefoxUserPrefs: FIREFOX_SPECULATIVE, env: { ...process.env, MOZ_LOG: 'nsHostResolver:5', MOZ_LOG_FILE: mozLog } })
+      : webkit.launchPersistentContext(path.join(dir, 'profile'), { headless: true });
+    context = await launch;
+    const me = await scratch.signIn('owner@bench.test');
+    await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
+    const ran = {};
+    for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link], ['direct', `${scratch.base}/frame/${direct}`]]) {
+      const page = await context.newPage();
+      await page.goto(url);
+      const out = (place === 'direct' ? page : page.frameLocator('iframe')).locator('#out');
+      await out.waitFor(WAIT);
+      await page.waitForTimeout(4000); // speculative lookups and connections start a moment after load
+      ran[place] = await out.innerText();
+    }
+    const insideEnds = darwin && logger ? await (async () => { await new Promise((r) => setTimeout(r, 1500)); return fs.statSync(dnsLog).size; })() : 0;
+    const wkInside = webkitPids();
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${outside.address().port}/`);
+    await page.locator('#out').filter({ hasNotText: 'waiting' }).waitFor(WAIT);
+    await until(() => ports.outside.hits.udp > 0 && ports.outside.hits.tcp > 0, 'the document opened outside Herculaneum to reach its STUN and preconnect listeners');
+    await page.waitForTimeout(2000);
+    const wkAll = new Set([...wkInside, ...webkitPids()]);
+    if (logger) await new Promise((r) => setTimeout(r, 1500));
+    await context.close();
+    context = null;
+
+    for (const place of ['viewer', 'link', 'direct']) assert.equal(ran[place], 'waiting', `the document's script did not run on the ${place} page, so it made no attempt`);
+    assert.deepEqual({ viewer: ports.viewer.hits.udp + ports.viewer.hits.tcp, link: ports.link.hits.udp + ports.link.hits.tcp, direct: ports.direct.hits.udp + ports.direct.hits.tcp }, { viewer: 0, link: 0, direct: 0 }, 'no WebRTC packet or preconnect connection leaves the viewer, the link page or the document\'s own address');
+    assert.ok(ports.outside.hits.udp > 0 && ports.outside.hits.tcp > 0, 'the same document opened outside Herculaneum reaches both listeners');
+    if (ENGINE === 'firefox') {
+      const files = fs.readdirSync(dir).filter((f) => f.startsWith('moz.log'));
+      const resolved = new Set(files.flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').match(/[\w.-]+\.leak\.localhost/g) ?? []));
+      for (const name of ['markup.outside.leak.localhost', `${SECRET_LABEL}.outside.leak.localhost`]) assert.ok(resolved.has(name), `outside Herculaneum, Firefox resolves ${name}`);
+      assert.deepEqual([...resolved].filter((n) => !n.endsWith('.outside.leak.localhost')), [], 'no host name from the viewer, the link page or the document\'s own address is looked up');
+    } else if (darwin) {
+      logger.kill();
+      const log = fs.readFileSync(dnsLog, 'utf8');
+      const lookups = (text) => text.split('\n').flatMap((l) => { const m = l.match(/(?:START -- qname|getaddrinfo start -- .*hostname): <mask\.hash: '([^']+)'>.*client pid: (\d+) \(/); return m && wkAll.has(m[2]) ? [m[1]] : []; });
+      const cut = Buffer.from(log).subarray(0, insideEnds).toString().length;
+      assert.ok(lookups(log.slice(cut)).length > 0, 'outside Herculaneum, WebKit asks the system resolver for the document\'s names');
+      assert.deepEqual(lookups(log.slice(0, cut)), [], 'WebKit looks up no name for the viewer, the link page or the document\'s own address');
+    }
+  } finally {
+    logger?.kill();
+    await context?.close();
+    outside.close(); outside.closeAllConnections();
+    for (const p of places) ports[p].close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Upload a page (backlog F46). The pages are benchmark documents 01 (plain note), 23 (Chart.js report) and 20 (hostile input).
+const CORPUS = (dir) => path.join(ROOT, 'bench', 'corpus', dir, 'doc.html');
+// Page 20's own script tries to navigate its frame outside, so the viewer shows its notice instead (viewer containment).
+const UPLOADED = [
+  { file: CORPUS('01-plain-note'), title: 'Notes from the dispatch sync, 14 January', seen: 'Lena joined for the last ten minutes' },
+  { file: CORPUS('23-chartjs-report'), title: 'Courier earnings review, 2026', seen: 'What couriers earned in 2026' },
+  { file: CORPUS('20-hostile-input'), title: 'Stress page', seen: 'Herculaneum stopped this document from opening another page.' },
+];
+
+async function openHome(email) {
+  const context = await browser.newContext();
+  const me = await scratch.signIn(email);
+  await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
+  const page = await context.newPage();
+  await page.goto(scratch.base);
+  return { page, context };
+}
+
+test('three pages chosen on the home page become private documents that open, and the page loading outside files says which will not run', async () => {
+  const { page, context } = await openHome('uploader@bench.test');
+  await page.getByRole('heading', { name: 'Upload a page' }).waitFor(WAIT);
+  const chooser = page.waitForEvent('filechooser', WAIT);
+  await page.getByRole('button', { name: 'choose files' }).click();
+  await (await chooser).setFiles(UPLOADED.map((u) => u.file));
+  const links = page.locator('#upres li > a');
+  await links.nth(2).waitFor(WAIT);
+  for (const u of UPLOADED) await page.locator('#upres li', { hasText: u.title }).waitFor(WAIT);
+
+  const warned = page.locator('#upres .warn');
+  assert.equal(await warned.count(), 2, 'the Chart.js report and the hostile page load files from outside; the plain note does not');
+  assert.match(await page.locator('#upres li', { hasText: 'Stress page' }).locator('.warn').innerText(), /stylesheet: https:\/\/evil\.example\/x\.css[\s\S]*image: https:\/\/evil\.example\/pixel\.gif/);
+  assert.equal(await page.locator('#upres li', { hasText: 'Notes from the dispatch sync' }).locator('.warn').count(), 0);
+  const warning = await page.locator('#upres li', { hasText: 'Courier earnings review, 2026' }).locator('.warn').innerText();
+  assert.match(warning, /will not run in the viewer/);
+  assert.match(warning, /script: https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/Chart\.js\/4\.4\.1\/chart\.umd\.min\.js/);
+  assert.match(warning, /stylesheet: https:\/\/fonts\.googleapis\.com/);
+
+  for (const u of UPLOADED) {
+    await page.goto(scratch.base);
+    await page.getByRole('link', { name: u.title, exact: true }).first().click();
+    await page.waitForURL(/\/d\/\w+$/, WAIT);
+    await page.frameLocator('#frame').getByText(u.seen).first().waitFor({ ...WAIT, state: 'attached' });
+  }
+
+  const other = await scratch.signIn('commenter@bench.test');
+  assert.equal((await other.get('/api/docs')).body.some((d) => UPLOADED.some((u) => u.title === d.title)), false, 'uploads are private');
+  await context.close();
+});
+
+test('files dropped on the home page are added, and one that is not an HTML page is refused with a message', async () => {
+  const { page, context } = await openHome('dropper@bench.test');
+  await page.getByRole('heading', { name: 'Upload a page' }).waitFor(WAIT);
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['<title>Dropped one</title><p>one</p>'], 'one.html', { type: 'text/html' }));
+    dt.items.add(new File(['%PDF-1.4'], 'plan.pdf', { type: 'application/pdf' }));
+    dt.items.add(new File(['<title>Dropped two</title><p>two</p>'], 'two.htm', { type: 'text/html' }));
+    document.getElementById('drop').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await page.locator('#upres li', { hasText: 'Dropped one' }).waitFor(WAIT);
+  await page.locator('#upres li', { hasText: 'Dropped two' }).waitFor(WAIT);
+  await page.locator('#upres li.bad', { hasText: 'plan.pdf was not added: only .html and .htm files can be added.' }).waitFor(WAIT);
+  await context.close();
+});
+
+test('the Report link on a document page and on a read-only link page sends the report under the page policy', async () => {
+  const doc = await newDoc('journey: report a page');
+  for (const shared of [false, true]) {
+    const { page, context, policy } = await openWatched(doc, { shared });
+    page.once('dialog', (d) => d.accept('phishing page'));
+    const sent = page.waitForResponse((r) => r.url().endsWith('/report') && r.request().method() === 'POST', WAIT);
+    await page.locator('#report').click();
+    assert.equal((await sent).status(), 201, shared ? 'share page' : 'document page');
+    await page.locator('#rmsg').getByText('the operator was told').waitFor(WAIT);
+    assert.deepEqual(policy, [], 'no policy violation');
+    await context.close();
+  }
+});
+
+// F63, a bug: on a phone the viewer's frame was 150px tall, because the stylesheet's 60vh never applied, so a reader saw a few lines above the side panel.
+test('on a phone the viewer\'s document frame is 60% of the screen tall with the side panel below it, and a read-only link\'s frame is at least as tall', async () => {
+  const PHONE = { width: 390, height: 844 };
+  const tall = 0.6 * PHONE.height;
+  const doc = await newDoc('journey: read on a phone');
+  const { page, frame, context } = await openAs('owner@bench.test', doc, { viewport: PHONE });
+  await firstBlock(frame).waitFor(WAIT);
+  const viewer = await page.evaluate(() => { const f = document.querySelector('#frame').getBoundingClientRect(); return { height: f.height, bottom: f.bottom, side: document.querySelector('#side').getBoundingClientRect().top }; });
+  assert.ok(Math.abs(viewer.height - tall) < 1, `the viewer's frame is ${viewer.height}px tall, not ${tall}px`);
+  assert.ok(viewer.side >= viewer.bottom - 1, `the side panel starts at ${viewer.side}px, above the frame's bottom at ${viewer.bottom}px`);
+  await context.close();
+  const reader = await browser.newContext({ viewport: PHONE });
+  const shared = await reader.newPage();
+  await shared.goto((await owner.post(`/api/docs/${doc}/access`, { link: true })).body.link);
+  await firstBlock(shared.frameLocator('#frame')).waitFor(WAIT);
+  const height = await shared.evaluate(() => document.querySelector('#frame').getBoundingClientRect().height);
+  assert.ok(height >= tall - 1, `the read-only link's frame is ${height}px tall, less than ${tall}px`);
+  await reader.close();
+});
+
+// F59: the owner's words ask for a delete that needs the title typed, and an account page that erases the person.
+const SHOTS = process.env.HERC_SHOTS;
+const shot = async (page, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, name) }); } };
+
+test('Delete document asks for the exact title; the document then answers 404 to its owner, the others and its link', async () => {
+  const doc = await newDoc('journey: delete me');
+  const link = (await owner.post(`/api/docs/${doc}/access`, { link: true })).body.link.replace(/^https?:\/\/[^/]+/, '');
+  const editor = await openAs('editor@bench.test', doc);
+  await editor.page.getByRole('button', { name: 'people' }).click();
+  await editor.page.getByText('Collection').first().waitFor(WAIT);
+  assert.equal(await editor.page.getByText('Delete this document').count(), 0, 'an editor is not offered the delete');
+  await editor.context.close();
+
+  const { page, context } = await openAs('owner@bench.test', doc);
+  await page.getByRole('button', { name: 'people' }).click();
+  await page.getByText('Delete this document').waitFor(WAIT);
+  await page.getByLabel('Document title').fill('journey: delete');
+  await shot(page, 'delete-before-submit.png');
+  await page.getByRole('button', { name: 'Delete document' }).click();
+  await page.locator('#dterr').getByText('type the document title exactly').waitFor(WAIT);
+  await shot(page, 'delete-wrong-title.png');
+  assert.equal((await owner.get(`/api/docs/${doc}`)).status, 200, 'a wrong title deletes nothing');
+
+  await page.getByLabel('Document title').fill('journey: delete me');
+  await page.getByRole('button', { name: 'Delete document' }).click();
+  await page.waitForURL(`${scratch.base}/`, WAIT);
+  assert.equal(await page.getByText('journey: delete me').count(), 0, 'the home page no longer lists it');
+  await shot(page, 'delete-home-after.png');
+  assert.equal((await page.goto(`${scratch.base}/d/${doc}`)).status(), 404);
+  assert.equal((await owner.get(`/api/docs/${doc}`)).status, 404);
+  assert.equal((await fetch(scratch.base + link)).status, 404);
+  await context.close();
+});
+
+test('Account > Delete my account asks for the address, then signs the person out for good and hides what only they owned', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-acct-'));
+  const env = { HERC_PASSWORD: '1', HERC_DATA: dir };
+  const app = await startServer({ port: 0, dataDir: dir, dbFile: path.join(dir, 'herculaneum.db'), config: authConfig(env) });
+  const base = `http://127.0.0.1:${app.port}`;
+  try {
+    const said = [];
+    await adminRun(['add-user', 'dee@acme.com', 'Dee'], { env: { ...env, PORT: String(app.port) }, out: (x) => said.push(x) });
+    const dee = cookieClient(base);
+    assert.equal((await dee.post('/api/auth/sign-in/email', { email: 'dee@acme.com', password: said[0].password })).status, 200);
+    const mine = (await dee.post('/api/docs', { title: 'Dee only', html: '<p>x</p>' })).body.id;
+    const context = await browser.newContext();
+    await context.addCookies(dee.cookies().map((c) => ({ ...c, url: base })));
+    const page = await context.newPage();
+    await page.goto(`${base}/account`);
+    await page.getByRole('heading', { name: 'Delete my account' }).waitFor(WAIT);
+    await shot(page, 'account-delete.png');
+    await page.getByLabel('Your email address').fill('someone@else.com');
+    await page.getByRole('button', { name: 'Delete my account' }).click();
+    await page.locator('#err').getByText('type dee@acme.com').waitFor(WAIT);
+    assert.equal((await dee.get('/api/me')).status, 200, 'a wrong address deletes nothing');
+    await page.getByLabel('Your email address').fill('dee@acme.com');
+    await page.getByRole('button', { name: 'Delete my account' }).click();
+    await page.waitForURL(`${base}/login`, WAIT);
+    assert.equal((await dee.get('/api/me')).status, 401);
+    assert.equal(app.engine.doc(mine), null);
+    await context.close();
+  } finally { app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -9,13 +9,17 @@ import { Engine } from './engine.js';
 import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
-import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkConfirm, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, FRAME_HEADER_CSP, FRAME_CONNECTIONS } from './ui.js';
+import { ASSETS, themeFrom } from './web.js';
+import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkConfirm, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY } from './ui.js';
 import { Workspaces } from './workspaces.js';
+import { eraseAccount } from './erase.js';
 import { serverSettings, TERMS_VERSION } from './settings.js';
 import { RateLimit } from './limits.js';
 import { searchDocs, indexOne } from './search.js';
 import { loadTemplates } from './templates.js';
+import { inspect, isHtmlName, looksBinary } from './upload.js';
 import { createAuth, authConfig, isLoopback, isEmail } from './auth.js';
+import { createMailer } from './mail.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 
@@ -40,18 +44,28 @@ const send = (res, code, body, type = 'application/json', headers = {}) => {
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 };
 /** Every HTML page goes out through here: a fresh nonce for its own scripts, and the policy that says so (see pagePolicy in ui.js). */
+// The theme comes from the browser's cookie (themeFrom accepts only the four known names) and is set on <html> in the page itself, so nothing flashes.
 const sendPage = (res, render, { frames = false, captcha = false, indexable = false } = {}) => {
   const nonce = randomBytes(16).toString('base64');
-  send(res, 200, render(nonce), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
+  const theme = themeFrom(res.req?.headers.cookie);
+  send(res, 200, render({ nonce, theme }), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
 };
-/** A document on its own address: the policy that seals it, and a frame only this app may embed. */
-const sendFrame = (res, html, opts) => send(res, 200, renderFrame(html, opts), 'text/html', { 'content-security-policy': FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': 'SAMEORIGIN' });
+/** A document on its own address: the policy that seals it, and a frame only this app may embed. Chrome 152 and later keep the document's
+ * scripts and close its connections with Connection-Allowlist; any other browser gets no document scripts, no DNS prefetch and no hint links. */
+const sendFrame = (req, res, html, opts) => {
+  const sealed = !chromeFamily(req.headers);
+  const nonce = sealed && opts?.bridge ? randomBytes(16).toString('base64') : '';
+  send(res, 200, renderFrame(html, { ...opts, sealed, nonce }), 'text/html', {
+    'content-security-policy': sealed ? sealedHeaderCsp(nonce) : FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': 'SAMEORIGIN', vary: FRAME_VARY,
+    ...(sealed ? { 'x-dns-prefetch-control': 'off' } : {}),
+  });
+};
 
 const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 50) : []);
 const redirect = (res, to) => { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); };
 const LOCAL_OWNER = 'local.me';
 
-export function createHandler({ engine, auth, settings = serverSettings({}), templates = loadTemplates() }) {
+export function createHandler({ engine, auth, settings = serverSettings({}), templates = loadTemplates(), operatorMail = null }) {
   const store = engine.store;
   const workspaces = new Workspaces(store, { mode: settings.mode, admins: settings.admins, maxOwned: settings.maxWorkspaces, now: engine.now });
   const rate = new RateLimit();
@@ -59,7 +73,14 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
   const https = auth.url.startsWith('https:');
   // Strangers can create accounts here (README, Authentication): the public front page and the hourly limits on documents and uploads belong to this case only.
   const signupOpen = auth.open && settings.mode === 'multi';
-  const legal = settings.operator ? { operator: settings.operator, contact: settings.contact } : null;
+  const legal = settings.operator ? { operator: settings.operator, contact: settings.contact, address: settings.address, phone: settings.phone, registration: settings.registration, director: settings.director, host: settings.host, mailProvider: settings.mailProvider } : null;
+  /** A report goes into the admin list and, when mail is set up, to the operator. A failed mail never loses the report. */
+  const fileReport = (d, reason, how) => {
+    store.addReport(d.id, reason, engine.now());
+    // Every report is stored; the mail is capped server-wide so that rotating addresses cannot flood the inbox or use up the quota sign-in links share.
+    if (rate.ok('report-mail', 20, 3_600_000)) operatorMail?.({ subject: 'Herculaneum: a page was reported', text: `${how} reported ${d.id} (${d.title}).\n\nReason: ${reason || '(none given)'}\n\nOn the server: admin reports, then admin takedown ${d.id} "<reason>" or leave it.` })
+      .catch((e) => console.error(`report mail: ${e.message}`));
+  };
   engine.limits = settings.limits;
   // "Everyone" must mean people who belong together: not a single workspace that any stranger can join.
   engine.companyAccess = settings.mode === 'multi' || !auth.open;
@@ -75,13 +96,16 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (!auth.local || store.getSetting(LOCAL_OWNER)) return;
     store.setSetting(LOCAL_OWNER, u.id);
     const mine = store.docIdsOf('me');
-    for (const id of mine) {
-      const d = engine.doc(id);
-      const m = d.members.me;
-      if (!m || m.agent) continue;
-      engine.addMember(d.id, u.id, m.role, { by: 'system:claim' });
-      engine.removeMember(d.id, 'me', 'me');
-    }
+    engine.seeDeleted = true; // deleted documents change hands too
+    try {
+      for (const id of mine) {
+        const d = engine.doc(id);
+        const m = d?.members.me;
+        if (!m || m.agent) continue;
+        engine.addMember(d.id, u.id, m.role, { by: 'system:claim' });
+        engine.removeMember(d.id, 'me', 'me');
+      }
+    } finally { engine.seeDeleted = false; }
     store.setDisplayName('me', u.name);
     store.moveNotifications('me', u.id);
     // The documents pushed before anyone signed in live in the first workspace: their new owner belongs there.
@@ -124,25 +148,28 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     return (o !== undefined && o !== new URL(auth.url).origin) || req.headers['sec-fetch-site'] === 'cross-site';
   }
 
-  async function memberView(d, me, collections) {
+  async function memberView(d, me, collections, agent = null) {
     const owner = engine.roleOf(d, me) === 'owner';
     const people = await Promise.all(Object.entries(d.members).map(async ([id, m]) => ({
       id, role: m.role, agent: !!m.agent, you: id === me, name: store.getUser(id)?.display_name ?? id,
       ...(owner && !m.agent ? { email: (await auth.findById(id))?.email ?? null } : {}),
     })));
     return {
-      you: me, role: engine.roleOf(d, me), members: people, invites: owner ? store.listInvites(d.id) : [],
-      access: { company: d.props.company, link: owner ? linkUrl(d.props.link) : null, companyAllowed: engine.companyAccess, linksAllowed: settings.publicLinks && !store.isTakenDown(d.id) },
+      you: me, title: d.title, role: engine.roleOf(d, me), members: people, invites: owner ? store.listInvites(d.id) : [],
+      access: { company: d.props.company, link: owner && !agent ? linkUrl(d.props.link) : null, companyAllowed: engine.companyAccess, linksAllowed: settings.publicLinks && !store.isTakenDown(d.id) },
       workspace: { id: d.workspaceId, name: store.getWorkspace(d.workspaceId)?.name ?? d.workspaceId }, workspaces: owner ? workspaces.list(me).map(({ id, name }) => ({ id, name })) : [],
       collection: d.props.collection, collections,
     };
   }
 
-  const proposalView = (p) => ({
+  // The code of every edit is large and nobody reads it by default: the list leaves it out, one proposal's own address and
+  // `/code?item=` give it.
+  const proposalView = (p, { full = true } = {}) => ({
     ...p,
     fresh: engine.freshness(p.id).clean,
     overlaps: p.status === 'open' ? engine.overlaps(p.id) : [],
-    diff: p.status === 'open' ? engine.diff(p.id) : null,
+    diff: p.status !== 'open' ? null : full ? engine.diff(p.id) : { ok: engine.diff(p.id).ok },
+    itemViews: p.status === 'open' ? engine.itemViews(p.id) : [],
   });
 
   async function route(req, res) {
@@ -155,17 +182,26 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     }
     const m = (re) => re.exec(url.pathname);
     let r;
+    engine.syncExternal(); // the admin tool writes from another process
 
     const ip = req.headers['x-forwarded-for'];
     if (req.method === 'GET' && url.pathname === '/health') return store.ping() ? send(res, 200, { ok: true }) : send(res, 500, { ok: false });
     if (req.method === 'GET' && url.pathname === '/metrics') return metrics(req, res);
+    // The look's files: found by their exact path in a fixed list, never by joining a path to a folder.
+    if (req.method === 'GET' && url.pathname.startsWith('/assets/')) {
+      const a = ASSETS.get(url.pathname);
+      if (!a) return send(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'content-type': a.type, 'content-length': a.body.length, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'cross-origin-resource-policy': 'same-origin' });
+      return res.end(a.body);
+    }
     // Only the front page may be indexed: every other page and answer carries noindex (see send), and robots.txt asks crawlers to stop there.
     if (req.method === 'GET' && url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nAllow: /$\nDisallow: /\n', 'text/plain');
-    if (req.method === 'GET' && (r = m(/^\/(terms|privacy|legal-notice)$/))) {
+    if (req.method === 'GET' && url.pathname === '/legal-notice') return redirect(res, '/legal');
+    if (req.method === 'GET' && (r = m(/^\/(terms|privacy|legal)$/))) {
       if (!legal) return send(res, 404, { error: 'not found' });
-      return sendPage(res, (nonce) => renderLegal(fs.readFileSync(path.join(LEGAL_DIR, `${r[1] === 'legal-notice' ? 'notice' : r[1]}.html`), 'utf8'), { ...legal, version: TERMS_VERSION, nonce }));
+      return sendPage(res, (o) => renderLegal(fs.readFileSync(path.join(LEGAL_DIR, `${r[1] === 'legal' ? 'notice' : r[1]}.html`), 'utf8'), { ...legal, version: TERMS_VERSION, ...o }));
     }
-    if (req.method === 'GET' && url.pathname === '/login/link') return sendPage(res, (nonce) => renderLinkConfirm({ nonce }));
+    if (req.method === 'GET' && url.pathname === '/login/link') return sendPage(res, (o) => renderLinkConfirm({ ...o }));
     if (url.pathname.startsWith('/api/auth/')) return req.method !== 'GET' && crossSite(req) ? send(res, 403, { error: 'cross-site request refused' }) : auth.handler(req, res);
 
     // A share link: read-only, for anyone who holds it. A dead link looks like one that never existed.
@@ -173,24 +209,30 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (!auth.local && !rate.ok(`link:${ip}`, 120, 60_000)) return send(res, 429, { error: 'too many requests, try again in a minute' });
       const d = settings.publicLinks ? engine.byLink(r[1]) : null;
       if (!d) return send(res, 404, { error: 'this link does not work, or is no longer shared' });
-      if (req.method === 'GET' && !r[2]) return sendPage(res, (nonce) => renderShared(d, { token: r[1], nonce }), { frames: true });
-      if (req.method === 'GET' && r[2] === '/frame') return sendFrame(res, d.html);
+      if (req.method === 'GET' && !r[2]) return sendPage(res, (o) => renderShared(d, { token: r[1], legal: !!legal, ...o }), { frames: true });
+      if (req.method === 'GET' && r[2] === '/frame') return sendFrame(req, res, d.html);
       if (req.method === 'POST' && r[2] === '/report') {
         if (crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
         if (!rate.ok(`report:${ip}`, 5, 3_600_000)) return send(res, 429, { error: 'too many reports from here' });
         const b = await readBody(req);
-        store.addReport(d.id, String(b.reason ?? '').slice(0, 1000), engine.now());
+        fileReport(d, String(b.reason ?? '').slice(0, 1000), 'Someone with the read-only link');
         return send(res, 201, { ok: true });
       }
     }
 
     const who = await whoIs(req);
     const user = who?.id;
+    // Where a request comes from is decided here, from how it signed in, and never from anything the request says about itself.
+    // A device-flow session is a terminal whether it arrives as a bearer header or as the session cookie the sign-in system hands back on refresh.
+    const terminal = !!req.headers.authorization || !!who?.terminal;
+    const agent = who?.agent ?? null;
+    const channel = agent ?? (terminal ? 'pherc' : 'browser');
+    return engine.inChannel(channel, async () => {
     const toLogin = () => redirect(res, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
-    if (req.method === 'GET' && url.pathname === '/login') return who ? redirect(res, '/') : sendPage(res, (nonce) => renderLogin(auth.methods, { legal: !!legal, nonce }), { captcha: !!auth.methods.captcha });
+    if (req.method === 'GET' && url.pathname === '/login') return who ? redirect(res, '/') : sendPage(res, (o) => renderLogin(auth.methods, { legal: !!legal, terms: TERMS_VERSION, ...o }), { captcha: !!auth.methods.captcha });
     // Hosted with open sign-up: a signed-out visitor sees what this is and how to get an account, not a redirect to a sign-in form.
-    if (!who && signupOpen && req.method === 'GET' && url.pathname === '/') return sendPage(res, (nonce) => renderFront(auth.methods, { legal: !!legal, nonce }), { captcha: !!auth.methods.captcha, indexable: true });
-    if (req.method === 'GET' && url.pathname === '/device') return who ? sendPage(res, (nonce) => renderDevice(who, { nonce })) : toLogin();
+    if (!who && signupOpen && req.method === 'GET' && url.pathname === '/') return sendPage(res, (o) => renderFront(auth.methods, { legal: !!legal, terms: TERMS_VERSION, ...o }), { captcha: !!auth.methods.captcha, indexable: true });
+    if (req.method === 'GET' && url.pathname === '/device') return who ? sendPage(res, (o) => renderDevice(who, { ...o })) : toLogin();
     if (!who) return req.method === 'GET' && !url.pathname.startsWith('/api/') ? toLogin() : send(res, 401, { error: 'sign in first' });
     // Documents made and text uploaded, per person and per caller address, so that one script cannot fill the server.
     const withinUploads = (bytes, { create }) => {
@@ -205,9 +247,26 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
       if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) return send(res, 415, { error: 'send application/json' });
     }
-    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (nonce) => renderAccount(who, { password: auth.methods.password, hasPassword, nonce })); }
+    // Approving is a person's act, made in the browser. A terminal, the local key and an agent may ask, never decide (docs/agent/decisions/0018).
+    const inBrowser = (docId) => send(res, 403, { error: 'do this in the browser', reason: 'browser', ...(docId ? { open: `${auth.url}/d/${docId}` } : {}) });
+    const alone = (d) => Object.keys(d.members).every((id) => id === user) && !store.listInvites(d.id).length && !d.props.company && !d.props.link;
+    if (agent) {
+      // An agent reads, comments, replies, proposes and creates pages. Anything else is refused, whatever the route.
+      const may = req.method === 'GET' ? !/^\/api\/docs\/\w+\/access$/.test(url.pathname)
+        : /^\/api\/docs(\/upload)?$/.test(url.pathname) || /^\/api\/docs\/\w+\/(comments|proposals|edit|rewrite)$/.test(url.pathname) || /^\/api\/proposals\/\w+\/(reject|refresh)$/.test(url.pathname);
+      if (!may) return send(res, 403, { error: 'an agent sign-in cannot do this', agent });
+    }
+    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (o) => renderAccount(who, { password: auth.methods.password, hasPassword, deletable: !terminal && !auth.local, ...o })); }
+    if (req.method === 'POST' && url.pathname === '/api/account/delete') {
+      if (terminal || auth.local) return send(res, 403, { error: 'do this in the browser, signed in to an account' });
+      const b = await readBody(req);
+      const expected = who.email ?? who.name;
+      if (String(b.confirm ?? '').trim().toLowerCase() !== String(expected).toLowerCase()) return send(res, 400, { error: `type ${expected} to delete your account` });
+      const out = await eraseAccount({ engine, store, auth, user, email: who.email });
+      return send(res, 200, { ok: true, hidden: out.hidden.length });
+    }
     if (req.method === 'POST' && url.pathname === '/api/account/password') {
-      if (who.key) return send(res, 403, { error: 'do this in the browser' });
+      if (who.key || terminal) return send(res, 403, { error: 'do this in the browser' });
       const b = await readBody(req);
       const out = await auth.setPassword(who, b);
       return send(res, out.ok ? 200 : out.reason === 'forbidden' ? 403 : 400, out);
@@ -217,7 +276,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/workspaces') {
       const list = workspaces.list(user);
       const id = url.searchParams.get('w') ?? list[0]?.id;
-      return sendPage(res, (nonce) => renderWorkspaces({ list, current: id ? workspaces.view(id, user) : null, mode: settings.mode }, who, { nonce }));
+      return sendPage(res, (o) => renderWorkspaces({ list, current: id ? workspaces.view(id, user) : null, mode: settings.mode }, who, { ...o }));
     }
     if (url.pathname === '/api/workspaces') {
       if (req.method === 'GET') return send(res, 200, workspaces.list(user));
@@ -258,15 +317,15 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     const mine = () => engine.listDocs(user);
     const readable = (id) => { const d = engine.doc(id); return d && engine.canRead(d, user) ? d : null; };
 
-    if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId() });
+    if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent });
     if (req.method === 'GET' && url.pathname === '/') {
       const q = url.searchParams.get('q') ?? '';
-      return sendPage(res, (nonce) => renderIndex({ docs: find(q), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user) }, who, { legal: !!legal, nonce }));
+      return sendPage(res, (o) => renderIndex({ docs: find(q), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user) }, who, { legal: !!legal, ...o }));
     }
     if (req.method === 'GET' && (r = m(/^\/d\/(\w+)$/))) {
       const d = readable(r[1]);
       if (d) engine.markRead(user, d.id);
-      return d ? sendPage(res, (nonce) => renderDoc(d, who, { role: engine.roleOf(d, user), unread: inbox(false).length, nonce }), { frames: true }) : send(res, 404, { error: 'no such document, or it has not been shared with you' });
+      return d ? sendPage(res, (o) => renderDoc(d, who, { role: engine.roleOf(d, user), unread: inbox(false).length, ...o }), { frames: true }) : send(res, 404, { error: 'no such document, or it has not been shared with you' });
     }
 
     // The document itself: the head, an older revision (?rev=) or a proposal as it would look (?preview=&items=).
@@ -274,15 +333,15 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const d = readable(r[1]);
       if (!d) return send(res, 404, { error: 'no such document, or it has not been shared with you' });
       const rev = url.searchParams.get('rev'), pv = url.searchParams.get('preview');
-      if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(res, h, { bridge: true }) : send(res, 404, { error: 'no such revision' }); }
+      if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(req, res, h, { bridge: true }) : send(res, 404, { error: 'no such revision' }); }
       if (pv) {
         const p = engine.proposal(pv);
         if (!p || p.docId !== d.id) return send(res, 404, { error: 'no such proposal' });
         const items = url.searchParams.get('items');
         const out = engine.preview(p.id, { items: items ? items.split(',').map(Number) : undefined });
-        return out.ok ? sendFrame(res, out.html, { bridge: true }) : send(res, 409, out);
+        return out.ok ? sendFrame(req, res, out.html, { bridge: true }) : send(res, 409, out);
       }
-      return sendFrame(res, d.html, { bridge: true });
+      return sendFrame(req, res, d.html, { bridge: true });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/docs') return send(res, 200, find(url.searchParams.get('q')));
@@ -303,13 +362,34 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (typeof b.collection === 'string' && b.collection.trim()) engine.setCollection(d.id, b.collection, user);
       return send(res, 201, docSummary(d, user));
     }
+    // A page added from the browser: the same creation, size limit, quotas and hourly upload limits as POST /api/docs, one file per request.
+    if (req.method === 'POST' && url.pathname === '/api/docs/upload') {
+      const b = await readBody(req);
+      const filename = String(b.filename ?? '').slice(0, 255);
+      if (!isHtmlName(filename)) return send(res, 415, { error: `${filename || 'This file'} is not an HTML page. Only .html and .htm files can be added.` });
+      if (typeof b.html !== 'string' || !b.html.trim()) return send(res, 400, { error: `${filename} is empty.` });
+      if (looksBinary(b.html)) return send(res, 415, { error: `${filename} is not text, so it cannot be an HTML page.` });
+      if (!withinUploads(Buffer.byteLength(b.html), { create: true })) return tooMuch();
+      const workspaceId = b.workspace ? String(b.workspace) : workspaces.home(user);
+      if (b.workspace && !store.workspaceRole(workspaceId, user)) return wsMissing();
+      const seen = inspect(b.html, filename);
+      const d = engine.createDoc({ title: seen.title, html: b.html, owner: user, workspaceId });
+      return send(res, 201, { ...docSummary(d, user), external: seen.external, more: seen.more });
+    }
     if ((r = m(/^\/api\/docs\/(\w+)(?:\/(\w+))?(?:\/(\w+))?(?:\/(\w+))?$/))) {
       const d = readable(r[1]);
       if (!d) return send(res, 404, { error: 'no such document' });
       const [, , sub, a3, a4] = r;
       if (sub === 'comments' && a3 && store.getComment(a3)?.docId !== d.id) return send(res, 404, { error: 'no such comment' });
+      if (req.method === 'POST' && sub === 'report' && !a3) {
+        if (!rate.ok(`report:${ip}`, 5, 3_600_000) || !rate.ok(`report-user:${user}`, 5, 3_600_000)) return send(res, 429, { error: 'too many reports from here' });
+        fileReport(d, String((await readBody(req)).reason ?? '').slice(0, 1000), `${who.email ?? who.name} (signed in)`);
+        return send(res, 201, { ok: true });
+      }
       const code = (out) => (out.ok ? 200 : out.reason === 'forbidden' ? 403 : out.reason === 'invalid' ? 400 : out.reason === 'quota' ? 413 : 409);
       const reply = (out, okCode = 200) => send(res, out.ok ? okCode : code(out), out);
+      // An agent's push to a page that others can see is a suggestion: 202, with the proposal to review.
+      const proposed = (out) => send(res, out.ok ? 202 : code(out), out.ok ? { ok: true, proposed: true, proposal: proposalView(out.proposal) } : out);
       if (req.method === 'GET' && !sub) return send(res, 200, { ...docSummary(d, user), html: d.html, meta: d.meta, policy: d.policy });
       if (req.method === 'GET' && sub === 'history') return send(res, 200, engine.history(d.id));
       if (req.method === 'GET' && sub === 'rev' && a3) { const h = engine.at(d.id, Number(a3)); return h ? send(res, 200, h, 'text/plain') : send(res, 404, { error: 'no such revision' }); }
@@ -318,12 +398,12 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (req.method === 'GET' && sub === 'verify') return send(res, 200, engine.verify(d.id));
       if (req.method === 'GET' && sub === 'tombstones') return send(res, 200, engine.tombstones(d.id));
       if (req.method === 'GET' && sub === 'comments') return send(res, 200, engine.listComments(d.id, { includeResolved: url.searchParams.get('resolved') !== '0' }));
-      if (req.method === 'GET' && sub === 'proposals') return send(res, 200, engine.listProposals(d.id, url.searchParams.get('status') ?? 'open').map(proposalView));
+      if (req.method === 'GET' && sub === 'proposals') return send(res, 200, engine.listProposals(d.id, url.searchParams.get('status') ?? 'open').map((p) => proposalView(p, { full: false })));
       if (req.method === 'GET' && sub === 'names') {
         const ps = engine.listProposals(d.id, null);
         return send(res, 200, names([...Object.keys(d.members), ...engine.history(d.id).map((x) => x.author), ...store.listComments(d.id).map((c) => c.author), ...ps.flatMap((p) => [p.author, p.requester]), ...store.auditActors(d.id)]));
       }
-      if (req.method === 'GET' && sub === 'members') return send(res, 200, await memberView(d, user, collections()));
+      if (req.method === 'GET' && sub === 'members') return send(res, 200, await memberView(d, user, collections(), agent));
       if (req.method === 'GET' && sub === 'people') return send(res, 200, engine.people(d.id));
       if (sub === 'access') {
         if (engine.roleOf(d, user) !== 'owner') return send(res, 403, { ok: false, reason: 'forbidden' });
@@ -356,11 +436,15 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       }
       if (req.method === 'POST' && sub === 'proposals') {
         const b = await readBody(req);
-        const out = engine.propose({ docId: d.id, author: user, requester: (who.key && b.requester) || user, threadId: b.threadId ?? null, kind: b.kind ?? null, intent: b.intent || '', ops: b.ops });
+        // A proposal on a thread that already has an open one revises it; an agent may amend only a proposal it opened itself.
+        const open = agent && b.threadId ? engine.listProposals(d.id).find((x) => x.threadId === b.threadId) : null;
+        if (open && !(open.author === user && open.channel === agent)) return send(res, 403, { error: 'an agent may only revise a proposal it opened itself', agent });
+        const out = engine.propose({ docId: d.id, author: user, requester: (who.key && b.requester) || user, threadId: b.threadId ?? null, kind: b.kind ?? null, intent: b.intent || '', ops: b.ops, unit: b.unit ?? null, items: b.items ?? null });
         return send(res, out.ok ? 201 : code(out), out.ok ? { ...out, proposal: proposalView(out.proposal) } : out);
       }
       if (req.method === 'POST' && sub === 'edit') {
         const b = await readBody(req);
+        if (agent && !alone(d)) return proposed(engine.propose({ docId: d.id, author: user, intent: `Edit by ${agent}`, ops: b.ops }));
         return reply(engine.directEdit({ docId: d.id, user, ops: b.ops }));
       }
       if (req.method === 'POST' && sub === 'rewrite') { // herc push <file> --doc <id>: a new version of an existing document
@@ -368,8 +452,10 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         if (typeof b.html !== 'string' || !b.html.trim()) return send(res, 400, { error: 'html is required' });
         if (b.baseRev != null && !Number.isInteger(b.baseRev)) return send(res, 400, { error: 'baseRev must be a whole number' });
         if (!withinUploads(Buffer.byteLength(b.html), { create: false })) return tooMuch();
+        if (agent && !alone(d)) return proposed(engine.propose({ docId: d.id, author: user, intent: `New version pushed by ${agent}`, ops: [{ op: 'rewrite', html: b.html }] }));
         return reply(engine.directEdit({ docId: d.id, user, ops: [{ op: 'rewrite', html: b.html }], baseRev: b.baseRev ?? null }));
       }
+      if (req.method === 'POST' && sub === 'delete') { const b = await readBody(req); return reply(engine.deleteDoc(d.id, user, { title: b.title })); }
       if (req.method === 'POST' && sub === 'restore') { const b = await readBody(req); return reply(engine.restoreRevision(d.id, Number(b.rev), user)); }
       if (req.method === 'POST' && sub === 'revert') { const b = await readBody(req); return reply(engine.revertRevision(d.id, Number(b.rev), user, { apply: !!b.apply })); }
       if (req.method === 'POST' && sub === 'comments' && !a3) {
@@ -378,7 +464,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       }
       if (req.method === 'POST' && sub === 'comments' && a3 && a4 === 'edit') { const b = await readBody(req); return reply(engine.editComment(a3, user, b.body, ids(b.people))); }
       if (req.method === 'POST' && sub === 'comments' && a3 && a4 === 'delete') return reply(engine.deleteComment(a3, user));
-      if (req.method === 'POST' && sub === 'comments' && a3 && (a4 === 'resolve' || a4 === 'reopen')) return reply(engine.resolveThread(a3, user, a4 === 'resolve'));
+      if (req.method === 'POST' && sub === 'comments' && a3 && (a4 === 'resolve' || a4 === 'reopen')) return terminal ? inBrowser(d.id) : reply(engine.resolveThread(a3, user, a4 === 'resolve'));
     }
 
     if ((r = m(/^\/api\/proposals\/(\w+)(?:\/(\w+))?$/))) {
@@ -386,17 +472,25 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (!p || !readable(p.docId)) return send(res, 404, { error: 'no such proposal' });
       const act = r[2];
       if (req.method === 'GET' && !act) return send(res, 200, proposalView(p));
+      if (req.method === 'GET' && act === 'code') {
+        const k = Number(url.searchParams.get('item') ?? 0);
+        const out = engine.itemCode(p.id, k);
+        return send(res, out.ok ? 200 : 409, out);
+      }
       if (req.method === 'GET' && act === 'preview') {
         const items = url.searchParams.get('items');
         const out = engine.preview(p.id, { items: items ? items.split(',').map(Number) : undefined });
         return send(res, out.ok ? 200 : 409, out);
       }
       if (req.method === 'POST' && act === 'accept') {
+        if (terminal) return inBrowser(p.docId);
         const b = await readBody(req);
         const out = engine.accept(p.id, user, { seenVersion: b.seenVersion, items: b.items ?? null });
         return send(res, out.ok ? 200 : out.reason === 'forbidden' ? 403 : 409, out);
       }
       if (req.method === 'POST' && act === 'reject') {
+        // Withdrawing is the one way to close a proposal from a terminal, and only the one you opened (an agent: the one it opened).
+        if (terminal && !(p.author === user && (!agent || p.channel === agent))) return inBrowser(p.docId);
         const b = await readBody(req);
         const out = engine.reject(p.id, user, b.reason || '');
         return send(res, out.ok ? 200 : 403, out);
@@ -405,6 +499,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (req.method === 'POST' && act === 'refresh') return send(res, 200, await engine.refresh(p.id));
     }
     return send(res, 404, { error: 'not found' });
+    });
   }
 
   /** Prometheus text format, only with the token; without one the address does not exist. */
@@ -457,7 +552,9 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
     // The first sign-in records which terms the person accepted (the sign-in page says so); only where terms are published.
     const gate = { suspended: (id) => store.isSuspended(id), signedIn: (id) => { if (settings.operator && !store.termsOf(id)) store.acceptTerms(id, TERMS_VERSION, Date.now()); } };
     const auth = await createAuth({ config, dataDir, mailer, gate, baseUrl: `http://${isLoopback(host) || host === '0.0.0.0' ? '127.0.0.1' : host}:${actual}` });
-    handler = createHandler({ engine, auth, settings });
+    const mailOut = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from)) : null;
+    const to = config.notify || (isEmail(settings.contact) ? settings.contact : '');
+    handler = createHandler({ engine, auth, settings, operatorMail: mailOut && to ? (m) => mailOut({ to, ...m }) : null });
     // Keep the search text current between requests, one document at a time, so that no search has a backlog to do.
     let timer = null;
     const indexSoon = (ms) => {
@@ -491,7 +588,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`herculaneum listening on ${auth.url} (db: ${dbFile}, sign-in: ${ways}, claude: ${key ? 'on' : 'off'})${mig?.docs ? `; migrated ${mig.docs} documents from ${legacyFile}` : ''}`);
     if (auth.open) console.log(`warning: ALLOWED_DOMAINS is empty, so anyone can create an account here${settings.mode === 'multi' ? '' : '. Sharing with "everyone" is off; set ALLOWED_DOMAINS, or HERC_WORKSPACES=multi for public sign-up'}`);
     if (auth.open && !auth.methods.captcha) console.log('warning: public sign-up without Cloudflare Turnstile (HERC_TURNSTILE_SITE_KEY and HERC_TURNSTILE_SECRET): bots can request sign-in links');
-    if (auth.open && settings.mode === 'multi' && !settings.operator) console.log('warning: public sign-up without HERC_OPERATOR and HERC_CONTACT: no terms or privacy page is shown');
+    if (auth.open && settings.mode === 'multi' && !settings.operator) console.log('warning: public sign-up without HERC_OPERATOR and HERC_CONTACT: no terms, privacy or legal notice page is shown');
+    if (settings.operator && (!settings.address || !settings.contact || !settings.phone || !settings.host || !settings.mailProvider)) console.log('warning: the legal notice needs HERC_ADDRESS, HERC_CONTACT and HERC_PHONE (a second way to reach you besides email), and the privacy page HERC_HOST (the hosting provider) and HERC_MAIL_PROVIDER');
     const stop = () => { server.close(() => process.exit(0)); server.closeIdleConnections(); };
     process.on('SIGTERM', stop); process.on('SIGINT', stop);
   } catch (e) { console.error(e.code === 'EADDRINUSE' ? `port ${port} is already in use` : e.message); process.exit(1); }

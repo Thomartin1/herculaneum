@@ -11,9 +11,16 @@ import { browser } from './helpers.js';
 
 test('email link: one use, proves the address, then a password can be set', async () => {
   const mail = [];
-  const config = authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'h@acme.com', HERC_PASSWORD: '1', ALLOWED_DOMAINS: 'acme.com' });
+  // npm run check must not depend on an outside service, so the breach check is off here and a request to it fails this test.
+  // test/signup.test.js owns the check with a stand-in; test/live/pwned.test.js (npm run test:live) asks the real service.
+  const config = authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'h@acme.com', HERC_PASSWORD: '1', ALLOWED_DOMAINS: 'acme.com', HERC_PWNED: '0' });
   const app = await startServer({ port: 0, config, mailer: async (m) => mail.push(m) });
   const base = `http://127.0.0.1:${app.port}`;
+  const real = globalThis.fetch; const outside = [];
+  globalThis.fetch = async (u, o) => {
+    if (String(u).startsWith('https://api.pwnedpasswords.com/')) { outside.push(String(u)); throw new TypeError('fetch failed'); }
+    return real(u, o);
+  };
   try {
     const a = browser(base);
     assert.equal((await a.post('/api/auth/sign-in/magic-link', { email: 'eve@evil.org' })).status, 403);
@@ -31,14 +38,16 @@ test('email link: one use, proves the address, then a password can be set', asyn
     assert.equal((await b.get('/api/me')).status, 401, 'the link works once');
 
     assert.equal((await a.post('/api/account/password', { password: 'short' })).status, 400);
-    assert.equal((await a.post('/api/account/password', { password: 'a-long-password-1' })).status, 200);
+    const set = await a.post('/api/account/password', { password: 'a-long-password-1' });
+    assert.deepEqual(outside, [], 'setting a password here reaches no outside service');
+    assert.equal(set.status, 200);
     assert.equal((await a.post('/api/account/password', { password: 'a-long-password-2' })).status, 403, 'changing it takes the current one');
     assert.equal((await b.post('/api/auth/sign-in/email', { email: 'ann@acme.com', password: 'wrong-password-123' })).status, 401);
     assert.equal((await b.post('/api/auth/sign-in/email', { email: 'ann@acme.com', password: 'a-long-password-1' })).status, 200);
     assert.equal((await b.get('/api/me')).body.email, 'ann@acme.com');
     for (let i = 0; i < 2; i++) await a.post('/api/auth/sign-in/magic-link', { email: 'ann@acme.com' });
     assert.equal((await a.post('/api/auth/sign-in/magic-link', { email: 'ann@acme.com' })).status, 429, 'nobody can flood an inbox');
-  } finally { app.server.close(); }
+  } finally { globalThis.fetch = real; app.server.close(); }
 });
 
 test('passwords without a mail server: the admin creates, resets, suspends and erases accounts', async () => {
@@ -71,7 +80,9 @@ test('passwords without a mail server: the admin creates, resets, suspends and e
     await admin('unsuspend', 'ann@acme.com');
     await admin('erase-user', 'ann@acme.com');
     assert.equal((await a.post('/api/auth/sign-in/email', { email: 'ann@acme.com', password: fresh })).status, 401);
-    assert.match(app.engine.store.getUser(app.engine.doc('d1') && Object.keys(app.engine.doc('d1').members)[0]).display_name, /^erased-/);
+    const owner = Object.keys(app.engine.store.loadDoc('d1').members)[0];
+    assert.match(app.engine.store.getUser(owner).display_name, /^erased-/);
+    assert.equal(app.engine.doc('d1'), null, 'the document only they owned is hidden, not left without a manager');
   } finally { app.server.close(); }
 });
 

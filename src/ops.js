@@ -10,7 +10,9 @@
 //   split     { block, html: [a, b, ...], expect? } one leaf block becomes several; first keeps the id
 //   merge     { block, absorb: [ids], html, expect? } leaf blocks fold into `block`
 //   transform { find, replace, scope?, wholeWord?, caseSensitive? }  find/replace over text, expanded at apply time
-//   rewrite   { html, expect? }                     whole document; blocks are re-matched so ids survive
+//   rewrite   { html, expect?, doctype? }           whole document; blocks are re-matched so ids survive
+//             doctype 'whole' (set on every rewrite written since 26 Dec 2026) keeps the page's doctype as written and drops a leading
+//             byte-order mark; without it, a rewrite recorded before replays as it was recorded: the doctype's name only, the mark kept.
 //
 // Each block carries three counters: v (its text), f (its attributes/format) and sv (anything in its
 // subtree). Text edits bump v, attribute edits bump f, and both bump sv on the block and its ancestors.
@@ -19,7 +21,7 @@
 
 import { createHash } from 'node:crypto';
 import {
-  ID_ATTR, getAttr, setAttr, removeAttr, parseDoc, serializeDoc, outerHtml, innerHtml, parseSnippet, indexBlocks,
+  ID_ATTR, getAttr, setAttr, removeAttr, parseDoc, pageText, serializeDoc, outerHtml, innerHtml, parseSnippet, indexBlocks,
   blockAncestors, blocksIn, isLeaf, stripIds, assignIds, walk, isBlock, isPart, isOpaqueNode, VOID_TAGS, textOf,
 } from './blocks.js';
 
@@ -164,7 +166,7 @@ function applyRewrite(state, op, { checkExpect }) {
   const oldPos = new Map(oldBlocks.map((n, i) => [idOf(n), i]));
   const attrKey = (n) => JSON.stringify(n.attrs.filter((a) => a.name !== ID_ATTR).map((a) => [a.name, a.value]).sort());
 
-  const nd = parseDoc(op.html);
+  const nd = op.doctype === 'whole' ? parseDoc(pageText(op.html)) : parseDoc(op.html, { wholeDoctype: false });
   const newBlocks = blocksIn(nd.root);
   const claimed = new Set();
   const match = new Map(); // new node -> { id, how }
@@ -497,11 +499,11 @@ export function overlapBlocks(a, b) {
   return [...out];
 }
 
-/** Fill in missing `expect` values from the state the proposal was written against. */
+/** Fill in missing `expect` values from the state the proposal was written against, and mark each rewrite `doctype: 'whole'`. */
 export function withExpectations(ops, state) {
   return ops.map((op) => {
+    if (op.op === 'rewrite') return { ...op, doctype: 'whole', expect: op.expect !== undefined ? op.expect : sha256(state.html) };
     if (op.expect !== undefined) return { ...op };
-    if (op.op === 'rewrite') return { ...op, expect: sha256(state.html) };
     const m = op.block ? state.meta[op.block] : null;
     if (!m) return { ...op };
     const field = { replace: 'v', split: 'v', merge: 'v', attr: 'f', delete: 'sv', move: 'sv' }[op.op];
@@ -516,7 +518,7 @@ export function opBlocks(op) {
 
 /** Initial state for a freshly ingested HTML string. */
 export function ingest(html) {
-  const doc = parseDoc(html);
+  const doc = parseDoc(pageText(html));
   const { assigned, nextId } = assignIds(doc.root, 1);
   const meta = {};
   for (const id of indexBlocks(doc.root).keys()) meta[id] = { v: 1, sv: 1, f: 1 };

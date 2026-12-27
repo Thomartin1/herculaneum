@@ -1,4 +1,10 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
 import { startServer } from '../src/server.js';
+import { authConfig } from '../src/auth.js';
+import { run } from '../src/admin.js';
 import { serverSettings } from '../src/settings.js';
 
 /** A server in local mode, and a way to sign people in. */
@@ -32,5 +38,27 @@ export function browser(base) {
     const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
     return { status: r.status, body: j, location: r.headers.get('location') };
   };
-  return { get: (p, h) => go('GET', p, undefined, h), post: (p, b = {}, h) => go('POST', p, b, h) };
+  return { get: (p, h) => go('GET', p, undefined, h), post: (p, b = {}, h) => go('POST', p, b, h), cookies: () => [...jar].map(([name, value]) => ({ name, value })) };
 }
+
+/** A password server on a temporary folder, with the admin CLI pointed at it, and one signed-in client per name. */
+export async function passwordServer(names, { workspaces = 'single' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-del-'));
+  const env = { HERC_PASSWORD: '1', HERC_DATA: dir };
+  const app = await startServer({ port: 0, dataDir: dir, dbFile: path.join(dir, 'herculaneum.db'), config: authConfig(env), settings: serverSettings({ HERC_WORKSPACES: workspaces }) });
+  const base = `http://127.0.0.1:${app.port}`;
+  const said = [];
+  const admin = (...args) => run(args, { env: { ...env, PORT: String(app.port) }, out: (x) => said.push(x) }).then(() => said.at(-1));
+  const people = {};
+  for (const n of names) {
+    const { password } = await admin('add-user', `${n}@acme.com`, n);
+    const c = browser(base);
+    assert.equal((await c.post('/api/auth/sign-in/email', { email: `${n}@acme.com`, password })).status, 200);
+    c.id = (await c.get('/api/me')).body.id; c.email = `${n}@acme.com`; c.password = password;
+    people[n] = c;
+  }
+  const dbBytes = () => ['herculaneum.db', 'herculaneum.db-wal'].map((f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : Buffer.alloc(0)));
+  const holds = (marker) => dbBytes().some((b) => b.includes(marker));
+  return { dir, base, app, admin, said, people, holds, close: () => { app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+

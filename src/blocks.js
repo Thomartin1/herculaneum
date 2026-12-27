@@ -1,5 +1,5 @@
 // HTML <-> block tree. Every addressable element carries a stable id in `data-b`.
-import { parse, parseFragment, serialize, serializeOuter } from 'parse5';
+import { parse, parseFragment, serialize, serializeOuter, Tokenizer } from 'parse5';
 
 export const ID_ATTR = 'data-b';
 
@@ -57,13 +57,46 @@ export function* walk(node) {
   }
 }
 
-export function parseDoc(html) {
+/**
+ * `wholeDoctype: false` writes the doctype back as parse5 does, with its name only: the way of every rewrite recorded before rewrites
+ * kept the whole doctype, so that such a revision still replays to its recorded hash.
+ */
+export function parseDoc(html, { wholeDoctype = true } = {}) {
   const full = /<!doctype|<html[\s>]/i.test(html);
   const root = full ? parse(html) : parseFragment(html);
-  return { root, full };
+  return { root, full, source: full && wholeDoctype ? html : null };
 }
 
-export const serializeDoc = ({ root }) => serialize(root);
+/** A page's text as a browser reads its file: a leading byte-order mark only tells how the bytes are encoded. Left in, it would be the
+ *  page's first character, and the parser would then ignore the doctype after it. */
+export const pageText = (html) => (html.charCodeAt(0) === 0xfeff ? html.slice(1) : html);
+
+/**
+ * The page's doctype as it is written, or null. parse5 keeps only a doctype's name, but its public and system identifiers, and the
+ * mistakes that force quirks mode, decide the mode a browser renders the page in. This runs parse5's own tokenizer, so it finds the
+ * doctype the parser took: the first token that is neither whitespace nor a comment, and only if it is a doctype.
+ */
+function writtenDoctype(html) {
+  let found = null;
+  let done = false;
+  // A token flushed in the same step as the one that stopped the tokenizer still arrives: `done` ignores it.
+  const stop = () => { done = true; tokenizer.pause(); };
+  const tokenizer = new Tokenizer({ sourceCodeLocationInfo: true }, {
+    onDoctype(token) { if (!done) found = html.slice(token.location.startOffset, token.location.endOffset); stop(); },
+    onComment() {}, onWhitespaceCharacter() {},
+    onStartTag: stop, onEndTag: stop, onCharacter: stop, onNullCharacter: stop, onEof: stop,
+  });
+  tokenizer.write(html, true);
+  // A doctype cut off by the end of the page has no closing >: written back as it is, it would take in the <html> written after it,
+  // so it keeps its name only.
+  return found?.endsWith('>') ? found : null;
+}
+
+export function serializeDoc({ root, source }) {
+  const doctype = source ? writtenDoctype(source) : null;
+  if (!doctype) return serialize(root);
+  return root.childNodes.map((n) => (n.nodeName === '#documentType' ? doctype : serializeOuter(n))).join('');
+}
 export const outerHtml = (node) => serializeOuter(node);
 export const innerHtml = (node) => serialize(node);
 

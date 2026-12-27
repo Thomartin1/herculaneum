@@ -9,11 +9,11 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Runs node with the given arguments under a private temp folder that is removed afterwards. Resolves { code, out };
-// `capture` keeps the output instead of showing it.
-export function runNode(args, { capture = false } = {}) {
+// `capture` keeps the output instead of showing it; `env` adds variables.
+export function runNode(args, { capture = false, env = {} } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-run-'));
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, TMPDIR: tmp }, stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
+    const child = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, ...env, TMPDIR: tmp }, stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
     let out = '';
     if (capture) { child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; }); }
     const done = (code) => { fs.rmSync(tmp, { recursive: true, force: true }); resolve({ code, out }); };

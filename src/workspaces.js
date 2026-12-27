@@ -62,7 +62,7 @@ export class Workspaces {
     const id = `w${this.store.nextCounter('workspace')}`;
     this.store.putWorkspace({ id, name, createdBy: by, at: this.now() });
     this.store.putWorkspaceMember(id, by, 'admin', this.now());
-    this._log(id, by, 'workspace.create', { name });
+    this._log(id, by, 'workspace.create'); // no name: the log is permanent, and a person's own workspace is named after them
     return id;
   }
   create(name, by) {
@@ -101,7 +101,7 @@ export class Workspaces {
       }
       next.joinDomain = d;
     }
-    this.store.tx(() => { this.store.updateWorkspace(ws, next); this._log(ws, by, 'workspace.update', next); });
+    this.store.tx(() => { this.store.updateWorkspace(ws, next); this._log(ws, by, 'workspace.update', { renamed: name !== undefined, ...(joinDomain !== undefined ? { joinDomain: next.joinDomain } : {}) }); });
     return { ok: true, ...next };
   }
 

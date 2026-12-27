@@ -1,5 +1,6 @@
-// npm run test:browser: the viewer's journeys in the installed Google Chrome, against a scratch server. Without Chrome it says so and fails.
-import { chromium } from 'playwright-core';
+// npm run test:browser: the viewer's journeys in the installed Google Chrome, then again in Playwright's Firefox and WebKit (a document's own scripts are off there),
+// against a scratch server. Without Chrome, or without the two builds, it says so and fails.
+import { chromium, firefox, webkit } from 'playwright-core';
 import { guard } from './guard.js';
 import { runNode } from './test.js';
 
@@ -12,4 +13,19 @@ try {
   console.error(`npm run test:browser needs Google Chrome installed (https://www.google.com/chrome), and could not start it: ${String(e.message).split('\n')[0]}`);
   process.exit(1);
 }
-process.exit((await runNode(['--test', 'browser/journeys.test.js', 'browser/signup.test.js'])).code);
+for (const [name, type] of [['Firefox', firefox], ['WebKit', webkit]]) {
+  try {
+    const b = await type.launch({ headless: true });
+    console.log(`${name} ${b.version()}`);
+    await b.close();
+  } catch (e) {
+    console.error(`npm run test:browser also runs ${name} from Playwright's builds (npx playwright-core install firefox webkit), and could not start it: ${String(e.message).split('\n')[0]}`);
+    process.exit(1);
+  }
+}
+let code = (await runNode(['--test', 'browser/journeys.test.js', 'browser/signup.test.js', 'browser/themes.test.js'])).code;
+for (const engine of ['firefox', 'webkit']) {
+  console.log(`\njourneys in ${engine}`);
+  code = (await runNode(['--test', 'browser/journeys.test.js'], { env: { HERC_BROWSER: engine } })).code || code;
+}
+process.exit(code);

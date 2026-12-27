@@ -2,26 +2,29 @@
 
 Several sessions work on this project. None of them sees another's conversation, so leave what matters in the repo or the backlog.
 
+## Read first, update always
+- Before anything else, read `docs/agent/README.md` (gitignored: it exists on the machine where it was written, never in git), then the records it points to that your work touches: `docs/agent/decisions/`, `docs/agent/api.md`, `docs/agent/subscriptions.md`. It lives only in the main checkout, not in worktrees: read it there.
+- Update `docs/agent/` in the same turn as each change: a decision, a route, a subscription, or a fact it records that your change makes stale. Its change log says what you changed.
+- Never write passwords, keys, tokens or personal details into `docs/agent/`.
+
 ## Before building
-- The backlog is `claude/feature-backlog.md`, a doc in the claude.ai Project "Herculaneum" (not a file in this repo). Read it. If you cannot reach it, tell Thomas.
+- The backlog is `docs/feature-backlog.md`, tracked in this repo and the only copy. Read it. Agents update it there and nowhere else.
 - One feature per building session. Check the code first: a status may be out of date.
 - Run `git status` and `git worktree list`, and re-read the backlog. If there are uncommitted changes you did not make, or another feature is `in progress`, do not work in this folder on `main`: use a worktree.
 - Set your feature to `in progress`.
 
-## Status board
-- The status board shows the state of the project. The backlog stays the source of truth.
-- Every time you change the backlog, or what works today, update the board in the same turn with `db_write` (`features/<ID>` and `meta/project`; the format is at the top of the backlog). If you cannot, tell Thomas it is out of date.
-
 ## Worktrees (parallel work)
 - `git worktree add .worktrees/<ID> -b feature/<ID>`, then `npm install` inside it.
 - A server started from a worktree has its own data (`.herculaneum/`) but the same default port, 4180. Do not stop a server you did not start.
+- Never push the archived local history to GitHub: publish only commits whose history starts at the public `main`.
 - To try something by hand, use `npm run try` (or double-click `try.command`) instead: a scratch server on a free port with throwaway data, the three example documents and four people (owner, editor, commenter, viewer). It never reads `.herculaneum` or uses port 4180, and removes its data when stopped.
-- When the feature is committed and tested, merge one branch at a time into `main` and run `npm run check` again.
+- Delivery is by pull request on the public repository (decision 0022): one pull request per change, opened from its branch and rebased onto `main` first. Merges happen only through the merge card, never from the shell, and nothing is pushed to `main` directly.
+- Commit messages, pull request titles and bodies are public: write them in French, with no task keys, private notes, server or provider names, addresses or paths.
 
 ## Before finishing
 - `npm run check` passes: the tests and the bench, on the Node the project pins (`.nvmrc`; run `nvm use`).
 - Commit only your own changes (Thomas lets Claude manage commits). Commit messages are in French, like the history.
-- If `src/ui.js` or what the server serves to the viewer changed, also run `npm run test:browser` (needs Google Chrome); run it too before a release.
+- If `src/ui.js` or what the server serves to the viewer changed, also run `npm run test:browser` (needs Google Chrome and, once, `npx playwright-core install firefox webkit`); run it too before a release.
 - Update `README.md` if behaviour changed.
 - Set the status to `to test`. Only Thomas's own testing makes it `done`.
 - Say what is left unfinished, in the backlog notes.

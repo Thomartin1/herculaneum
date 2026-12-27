@@ -91,10 +91,10 @@ test('front page: a stranger reads what it is and can sign up; only this page ma
     const home = await out.get('/');
     assert.equal(home.status, 200);
     assert.match(home.body, /Share an HTML page/); assert.match(home.body, /Get an account/); assert.match(home.body, /type="email"/);
-    for (const href of ['/terms', '/privacy', '/legal-notice']) assert.match(home.body, new RegExp(`href="${href}"`));
+    for (const href of ['/terms', '/privacy', '/legal']) assert.match(home.body, new RegExp(`href="${href}"`));
     assert.match(home.body, /id="ts"/, 'the Turnstile widget is on the sign-up form');
     assert.match(home.body, /challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
-    for (const p of ['/terms', '/privacy', '/legal-notice']) assert.equal((await out.get(p)).status, 200, p);
+    for (const p of ['/terms', '/privacy', '/legal']) assert.equal((await out.get(p)).status, 200, p);
 
     const raw = await fetch(`${w.base}/`);
     assert.doesNotMatch(raw.headers.get('x-robots-tag') ?? '', /noindex/);
@@ -102,7 +102,7 @@ test('front page: a stranger reads what it is and can sign up; only this page ma
     assert.match(csp, /script-src 'nonce-[^']+' https:\/\/challenges\.cloudflare\.com/);
     assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
     assert.match(csp, /frame-ancestors 'none'/);
-    for (const p of ['/login', '/terms', '/privacy', '/legal-notice', '/health']) assert.match((await fetch(`${w.base}${p}`)).headers.get('x-robots-tag') ?? '', /noindex/, `${p} is not indexed`);
+    for (const p of ['/login', '/terms', '/privacy', '/legal', '/health']) assert.match((await fetch(`${w.base}${p}`)).headers.get('x-robots-tag') ?? '', /noindex/, `${p} is not indexed`);
     assert.equal((await out.get('/robots.txt')).body, 'User-agent: *\nAllow: /$\nDisallow: /\n');
 
     const ann = await w.join('ann.lefevre@example.org');
@@ -187,6 +187,22 @@ test('limits: emailed links and new accounts per address, documents and uploads 
     const big = `<p>${'x'.repeat(1500)}</p>`;
     assert.equal((await ann.b.post('/api/docs/d1/rewrite', { html: big })).status, 200);
     assert.equal((await ann.b.post('/api/docs/d1/rewrite', { html: big.replace('x', 'y') })).status, 429, 'about 2 KB of text an hour per person');
+  } finally { x.close(); }
+});
+
+// F46: pages added from the home page count against the same hourly limits as POST /api/docs.
+test('pages uploaded from the browser count against the hourly document and text limits', async () => {
+  const x = await world({ docRates: { createPerUser: 2, createPerIp: 100, bytesPerUser: 2000, bytesPerIp: 100000 } });
+  try {
+    const ann = await x.join('ann@example.org'); const bob = await x.join('bob@example.org');
+    const up = (who, name, html = HTML) => who.b.post('/api/docs/upload', { filename: name, html });
+    assert.equal((await up(ann, 'un.html')).status, 201);
+    assert.equal((await ann.b.post('/api/docs', { title: 'Deux', html: HTML })).status, 201, 'a page made the other way counts too');
+    const no = await up(ann, 'trois.html');
+    assert.equal(no.status, 429); assert.match(no.body.error, /try again later/);
+    assert.equal((await up(bob, 'quatre.html')).status, 201, 'another person still can');
+    assert.equal((await up(bob, 'big.html', `<p>${'x'.repeat(2500)}</p>`)).status, 429, 'about 2 KB of text an hour per person');
+    assert.equal((await ann.b.get('/api/docs')).body.length, 2, 'a refused upload leaves nothing behind');
   } finally { x.close(); }
 });
 
@@ -279,7 +295,7 @@ test('the first sign-in records the version of the terms and the date; later sig
     assert.deepEqual(w.engine.store.termsOf(ann.id), first);
     const terms = (await browser(w.base).get('/terms')).body;
     assert.match(terms, new RegExp(`Version ${TERMS_VERSION}`));
-    assert.match((await browser(w.base).get('/login')).body, /By signing in you accept the terms/);
+    assert.match((await browser(w.base).get('/login')).body, /By signing in you accept the <a href="\/terms">terms<\/a> \(version /);
   } finally { w.close(); }
   const bare = await world({ env: { HERC_OPERATOR: '' } });
   try {
@@ -332,5 +348,129 @@ test('a company server (sign-up limited to its domains) keeps its defaults: no f
     for (const who of ['bob@example.org', 'chloe@example.org']) assert.ok((await w.join(who)).id, `${who} gets an account despite one link and one account per address`);
     for (const t of ['Un', 'Deux', 'Trois']) assert.equal((await ann.b.post('/api/docs', { title: t, html: HTML.repeat(3) })).status, 201, t);
     assert.equal((await ann.b.post('/api/docs/d1/rewrite', { html: HTML.repeat(5) })).status, 200);
+  } finally { w.close(); }
+});
+
+// Legal pages and abuse reports (F58): the texts carry the operator's details, anyone can report a page,
+// the operator is mailed about it, and the owner is told why a document was taken down.
+const DETAILS = { HERC_ADDRESS: 'Musterstraße 12, 10115 Berlin, Germany', HERC_PHONE: '+49 30 1234 5678', HERC_REGISTRATION: 'Amtsgericht Charlottenburg, HRB 123456 B; VAT ID DE123456789', HERC_DIRECTOR: 'Camille Lumière', HERC_HOST: 'Hôte Cloud SAS, 1 avenue de la Gare, 59100 Roubaix, France', HERC_MAIL_PROVIDER: 'Courrier Sûr SAS' };
+/** The text of a legal page's main part as a reader sees it (the window title also names the operator): tags removed, < and > decoded. */
+async function legalText(w, p) {
+  const r = await browser(w.base).get(p); assert.equal(r.status, 200, p);
+  return r.body.split('<main>')[1].replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+}
+
+test('terms, privacy and the legal notice name the operator, the host and the retention', async () => {
+  const w = await world({ env: { ...DETAILS, HERC_OPERATOR: 'Lumière <Digital> GmbH' } });
+  try {
+    const b = browser(w.base);
+    const terms = await legalText(w, '/terms'), privacy = await legalText(w, '/privacy'), notice = await legalText(w, '/legal');
+    for (const t of [terms, privacy, notice]) { assert.doesNotMatch(t, /\{\{|Still to complete|not set/); assert.match(t, /Lumière <Digital> GmbH/); assert.match(t, /Musterstraße 12, 10115 Berlin, Germany/); assert.match(t, /contact@example\.org/); }
+    assert.match((await b.get('/terms')).body.split('<main>')[1], /Lumière &lt;Digital&gt; GmbH/, 'escaped');
+    assert.match(privacy, /Courrier Sûr SAS/); assert.match(privacy, /Hôte Cloud SAS, 1 avenue de la Gare/); assert.match(privacy, /5 weeks/);
+    assert.match(terms, new RegExp(`Version ${TERMS_VERSION}`));
+    assert.equal((await b.get('/legal-notice')).location, '/legal');
+    assert.match((await b.get('/')).body, /href="\/legal"/);
+  } finally { w.close(); }
+  const bare = await world({ env: { HERC_OPERATOR: '' } });
+  try { assert.equal((await browser(bare.base).get('/legal')).status, 404); } finally { bare.close(); }
+});
+
+// The operator is established in Berlin (F58): the legal notice is an Impressum under section 5 of the German DDG,
+// the terms choose German law and the Berlin courts, and the privacy page names the Berlin authority and says the server is in France.
+test('the legal notice is an Impressum, the terms choose German law and Berlin courts, the privacy page names the Berlin authority', async () => {
+  const company = await world({ env: { ...DETAILS, HERC_OPERATOR: 'Lumière Digital GmbH' } });
+  try {
+    const notice = await legalText(company, '/legal');
+    assert.match(notice, /Legal notice \(Impressum\)/); assert.match(notice, /Information under section 5 of the German Digital Services Act/);
+    assert.match(notice, /Lumière Digital GmbH\s+Musterstraße 12, 10115 Berlin, Germany/);
+    assert.match(notice, /Email: contact@example\.org\s+Telephone: \+49 30 1234 5678/);
+    assert.match(notice, /Amtsgericht Charlottenburg, HRB 123456 B; VAT ID DE123456789/); assert.match(notice, /Represented by: Camille Lumière/);
+    assert.doesNotMatch(notice, /Publication director|Hôte Cloud/, 'French publisher details are gone; the host is named on the privacy page');
+    const terms = await legalText(company, '/terms');
+    assert.match(terms, /governed by the law of the Federal Republic of Germany/); assert.match(terms, /the courts of Berlin, Germany, have jurisdiction/);
+    assert.doesNotMatch(terms, /French law|operator's place of business/);
+    const privacy = await legalText(company, '/privacy');
+    assert.match(privacy, /Berliner Beauftragte für Datenschutz und Informationsfreiheit\), Alt-Moabit 59-61, 10555 Berlin, Germany/);
+    assert.match(privacy, /The server is in a data centre in France\./); assert.doesNotMatch(privacy, /CNIL/);
+  } finally { company.close(); }
+  // An individual has no register entry, VAT number or representative: those lines are left out, not shown as missing.
+  const person = await world({ env: { HERC_OPERATOR: 'Erika Mustermann', HERC_ADDRESS: 'Beispielweg 3, 12045 Berlin, Germany', HERC_PHONE: '+49 30 9876 5432' } });
+  try {
+    const notice = await legalText(person, '/legal');
+    assert.match(notice, /Erika Mustermann\s+Beispielweg 3, 12045 Berlin, Germany/); assert.match(notice, /Telephone: \+49 30 9876 5432/);
+    assert.doesNotMatch(notice, /Represented by|Register and VAT|not set|\{\{/);
+  } finally { person.close(); }
+});
+
+// The host and the mail provider are named only from HERC_HOST and HERC_MAIL_PROVIDER (F24, F58): unset, the privacy page says so.
+test('the privacy page names the host and the mail provider only from their settings', async () => {
+  const w = await world({ env: { ...DETAILS, HERC_OPERATOR: 'Lumière Digital GmbH', HERC_HOST: '', HERC_MAIL_PROVIDER: '' } });
+  try {
+    const privacy = await legalText(w, '/privacy');
+    assert.match(privacy, /The hosting provider of the server: \(hosting provider not set\)\./);
+    assert.match(privacy, /sign-in links and operator mails: \(mail provider not set\)\./);
+  } finally { w.close(); }
+});
+
+test('sign-up and front pages show the terms version that is recorded', async () => {
+  const w = await world();
+  try {
+    const out = browser(w.base);
+    for (const p of ['/', '/login']) assert.match((await out.get(p)).body, new RegExp(`terms</a> \\(version ${TERMS_VERSION}\\)`), p);
+    const ann = await w.join('ann.lefevre@example.org');
+    assert.match(await w.admin('users').then((u) => JSON.stringify(u)), new RegExp(`"version":"${TERMS_VERSION}"`));
+  } finally { w.close(); }
+});
+
+test('a page can be reported from the share page, signed out or in, and from the document page; the operator is mailed', async () => {
+  const w = await world({ env: { ...DETAILS, HERC_TRUST_PROXY: '1' } });
+  try {
+    const ann = await w.join('ann.lefevre@example.org');
+    const bob = await w.join('bob.martin@example.org');
+    const doc = (await ann.b.post('/api/docs', { title: 'Plan', html: HTML })).body.id;
+    const { link } = (await ann.b.post(`/api/docs/${doc}/access`, { link: true })).body;
+    const shared = (await browser(w.base).get(new URL(link).pathname)).body;
+    assert.match(shared, /<a href="#" id="report">Report this page<\/a>/); assert.match(shared, /href="\/legal"/);
+    assert.match((await ann.b.get(`/d/${doc}`)).body, /id="report"/);
+    const before = w.mail.length;
+    const post = (b, p, origin = w.base) => b.post(p, { reason: 'hameçonnage' }, { origin });
+    assert.equal((await post(browser(w.base), new URL(link).pathname + '/report', 'https://evil.test')).status, 403);
+    assert.equal((await post(browser(w.base), new URL(link).pathname + '/report')).status, 201, 'signed out');
+    assert.equal((await post(ann.b, `/api/docs/${doc}/report`)).status, 201, 'from the document page');
+    assert.equal((await post(bob.b, `/api/docs/${doc}/report`)).status, 404, 'no access, no report');
+    const sent = w.mail.slice(before).filter((m) => m.subject === 'Herculaneum: a page was reported');
+    assert.equal(sent.length, 2); assert.equal(sent[0].to, 'operator@example.org');
+    assert.match(sent[0].text, new RegExp(`${doc} \\(Plan\\)`)); assert.match(sent[0].text, /hameçonnage/); assert.match(sent[1].text, /ann\.lefevre@example\.org/);
+    assert.equal((await w.admin('reports')).length, 2);
+    // Each request comes from another address, so only the per-account limit (5 an hour; one used above) can stop the signed-in reporter.
+    const from = (n) => ({ origin: w.base, 'x-forwarded-for': `203.0.113.${n}` });
+    const statuses = []; for (let i = 0; i < 5; i++) statuses.push((await ann.b.post(`/api/docs/${doc}/report`, { reason: 'x' }, from(i + 1))).status);
+    assert.deepEqual(statuses, [201, 201, 201, 201, 429], 'the sixth signed-in report of the hour is refused');
+    // Reports from the share page by many addresses are all stored, but the operator gets at most 20 mails an hour.
+    const mails0 = w.mail.filter((m) => m.subject === 'Herculaneum: a page was reported').length;
+    for (let i = 0; i < 25; i++) { const r = await browser(w.base).post(new URL(link).pathname + '/report', { reason: 'y' }, from(100 + i)); assert.equal(r.status, 201, JSON.stringify([i, r.body])); }
+    assert.equal(w.mail.filter((m) => m.subject === 'Herculaneum: a page was reported').length, 20, `${mails0} before; capped at 20 in the hour`);
+    assert.equal((await w.admin('reports')).length, 2 + 4 + 25);
+  } finally { w.close(); }
+});
+
+test('taking a document down emails its owner the reason and how to contest it, and a mail failure does not undo it', async () => {
+  const w = await world({ env: { ...DETAILS } });
+  try {
+    const ann = await w.join('ann.lefevre@example.org');
+    const doc = (await ann.b.post('/api/docs', { title: 'Plan', html: HTML })).body.id;
+    const { link } = (await ann.b.post(`/api/docs/${doc}/access`, { link: true })).body;
+    const sent = []; const said = [];
+    const env = { HERC_DATA: w.dir, HERC_WORKSPACES: 'multi', SMTP_URL: 'smtp://unused', MAIL_FROM: 'herculaneum@example.org', HERC_PASSWORD: '1', HERC_CONTACT: 'contact@example.org', HERC_OPERATOR: 'Maison Lumière SAS' };
+    await run(['takedown', doc, 'phishing page imitating a bank'], { env, out: (x) => said.push(x), mailer: async (m) => { sent.push(m); } });
+    assert.equal(sent.length, 1); assert.equal(sent[0].to, 'ann.lefevre@example.org');
+    assert.match(sent[0].text, /Reason: phishing page imitating a bank/); assert.match(sent[0].text, /contest it: write to contact@example\.org/); assert.equal(sent[0].replyTo, 'contact@example.org');
+    assert.match(said.at(-1), /1 of 1 owners emailed/);
+    assert.equal((await fetch(link)).status, 404);
+    await run(['allow-link', doc], { env, out: () => {} });
+    await run(['takedown', doc, 'again'], { env, out: (x) => said.push(x), mailer: async () => { throw new Error('smtp down'); } });
+    assert.match(said.at(-1), /0 of 1 owners emailed, 1 failed/);
+    assert.equal((await fetch(link)).status, 404, 'still down');
   } finally { w.close(); }
 });

@@ -20,19 +20,27 @@ Then open http://localhost:4180. Only this machine can reach it. Without Docker,
 
 Caddy obtains and renews the certificate. From here on, add `-f compose.cloud.yaml` to every `docker compose` command.
 
+The alpha server runs in a data centre in Paris, France, in the EU zone read from the instance's metadata on 27 Dec 2026, so the privacy page's "the server is in France" holds for it.
+
 ### For public sign-up (several unrelated people or companies)
 
 - `HERC_WORKSPACES=multi`, so that each person has a private workspace.
-- `HERC_OPERATOR`, `HERC_CONTACT`, and have the drafts in `legal/` reviewed: they are not ready to publish as they are.
+- `HERC_OPERATOR`, `HERC_CONTACT`, `HERC_ADDRESS`, `HERC_PHONE`, `HERC_REGISTRATION` (register court and number, and VAT number; unset when there are none), `HERC_DIRECTOR` (for a company, the person who represents it; unset for an individual), `HERC_HOST` (hosting provider and its address) and `HERC_MAIL_PROVIDER`: they fill the terms, privacy page and legal notice (`/legal`). The texts in `legal/` are complete drafts for an operator established in Berlin, Germany: the legal notice is an Impressum under section 5 of the German DDG, the terms choose German law and the courts of Berlin, and the privacy page names the Berlin data protection authority and says the server is in France. They are not legal advice: have a lawyer review them before opening to the public.
 - A mail server (sign-in links) or Google. Without proof of the address there are no accounts.
 - `HERC_METRICS_TOKEN`, and point a monitor at `https://<domain>/health` and `/metrics`.
-- Read reports of public links (`admin reports`), or turn links off with `HERC_PUBLIC_LINKS=0`.
+- Reports of a page (the Report link on every document and share page) are mailed to `HERC_NOTIFY` and listed by `admin reports`; `admin takedown <doc> <reason>` also emails the owners the reason and how to contest it. Read the reports, or turn links off with `HERC_PUBLIC_LINKS=0`.
 - Cloudflare Turnstile on the sign-up and sign-in forms: create a widget for your domain, then set `HERC_TURNSTILE_SITE_KEY` and `HERC_TURNSTILE_SECRET`. The server warns at start when it is missing.
 - `HERC_MAX_ACCOUNTS` caps the accounts (0, the default, is no cap), and `HERC_NOTIFY` is the address that gets one mail per new account.
 - The limits are per workspace; the cap above is the only limit on the number of accounts: watch the disk.
 
 The alpha settings: `HERC_WORKSPACES=multi`, `HERC_MAX_DOCS=100`, `HERC_MAX_STORAGE_MB=200`, `HERC_MAX_WORKSPACES=2`, `HERC_MAX_ACCOUNTS=50`.
 Review accounts with `admin users`; `admin suspend <email>` and `admin unsuspend <email>` stop and restore one; `admin deny <email>` erases it.
+
+### The alpha's hosting
+
+- **Server:** a virtual server (Ubuntu LTS) with one 10 GB volume for the data folder, set up as in this guide. The privacy page says the server is in France: create it in a French region.
+- **Mail:** a mailbox at the domain's mail host, sent through `SMTP_URL` (an `smtps://` address with its password, kept in `.env` only). Set `HERC_MAIL_PROVIDER` to the same provider name.
+- **Backups:** copies go to an EU storage bucket, never to the server itself. Each night `deploy/herc-backup.sh` encrypts the copy with age and uploads it (see Backups and restore); the manual copy under Backups and restore is what you use to restore by hand.
 
 ## Managed platforms
 
@@ -55,8 +63,16 @@ A backup is a consistent copy taken while the server runs. It contains every doc
 docker compose exec app node src/admin.js backup /data/backups
 docker compose cp app:/data/backups ./backups        # then send it somewhere that is not this server
 ```
-Each backup is a full copy, as large as the database, and nothing deletes old ones. Schedule it (cron), keep a few,
-and remove the older ones.
+Each backup is a full copy, as large as the database, and nothing deletes old ones (on the alpha server the nightly run is the exception, see below). Schedule it (cron), keep 7 daily and
+4 weekly copies (the privacy page promises 5 weeks), and remove the older ones.
+
+The alpha server runs `deploy/herc-backup.sh` every night (`deploy/herc-backup.timer`, installed as `/usr/local/sbin/herc-backup.sh`).
+It takes the backup inside the app container, encrypts it with age using the public key only (`/etc/herc-backup/age.pub`), uploads it to an off-site object store in the EU and keeps 7 daily and 4 weekly copies. The private key is kept outside the server and is not on it: after the restore test with documents the server's copy was deleted. The store's name and
+the rclone settings live in `/etc/herc-backup/target` and `/etc/herc-backup/rclone.conf` on the server, never in the repository.
+A failed run mails `HERC_NOTIFY` and deletes its clear-text copies. Run it by hand with `sudo systemctl start herc-backup.service`.
+The run also empties `/data/backups` in the app container before it starts, so copy a manual backup out of it at once, and copy a restore folder in just before restoring.
+
+The server must reach the mail host on port 465 or 587: sign-in mail and backup alerts both need it. Some hosting providers block these ports by default; open them in the server's firewall or security group (for example "Enable SMTP" on the default group) before relying on mail.
 
 Restore (the data being replaced is moved aside inside `/data`, not deleted):
 ```
@@ -64,10 +80,31 @@ docker compose stop app
 docker compose run --rm app node src/admin.js restore /data/backups/<folder> --yes
 docker compose up -d
 ```
-To restore onto a new server, first copy the folder in: `docker compose cp ./backups/<folder> app:/data/backups/`.
+To restore onto a new server, first copy the folder in: `docker compose cp ./backups/<folder> app:/data/backups/`. On the alpha server, copy it in just before the restore: the nightly run empties `/data/backups`.
 Try a restore before you need one.
 
+To restore a nightly copy on the alpha server, the private key must be brought in for that run and removed afterwards:
+```
+. /etc/herc-backup/target
+rclone --config /etc/herc-backup/rclone.conf copyto "$REMOTE/daily/<stamp>.tar.gz.age" /var/backups/restore/copy.tar.gz.age
+# bring the private key in from the copy kept outside the server, as /var/backups/restore/age.key (mode 600)
+age -d -i /var/backups/restore/age.key /var/backups/restore/copy.tar.gz.age | tar -xzf - -C /var/backups/restore
+# then copy the unpacked folder in and restore as above
+rm -rf /var/backups/restore
+```
+Use the `<stamp>` of the copy you want from `rclone lsf "$REMOTE/daily/"`. Remove the key file and the unpacked copy as soon as the restore is done.
+
 ## Upgrades
+
+Changes reach `main` of the public repository by pull request (see the README, "Changes and their merge"). Until the release route is built, the server is still upgraded by hand, from a checkout of that `main`, as below.
+
+The cloud setup (`compose.cloud.yaml`) runs the app on a read-only root filesystem with no capabilities and a memory limit
+(`HERC_APP_MEM`, `HERC_CADDY_MEM`, see `.env.example`). Only `/data` and `/tmp` (in memory) are writable; `SQLITE_TMPDIR`
+keeps SQLite's temporary files on `/data`, so a purge or erase on a large database does not run out of memory.
+
+The Node base image is pinned by digest in the Dockerfile. `git pull` and `--build` do not move that pin, so Node and
+Debian security fixes reach the server only when the digest is changed on purpose: look up the new digest of
+`node:26-slim` on Docker Hub, put it in the `FROM` line, and pull `caddy:2` again (`docker compose pull caddy`).
 
 ```
 docker compose exec app node src/admin.js backup /data/backups
@@ -96,7 +133,7 @@ and a warm disk cache: expect slower on a small server.
 
 **What gives first**
 
-1. **Disk.** History is never erased. The table above was measured before embedded images were stored once. Since then
+1. **Disk.** History is erased only when an admin purges a document (`admin purge <doc> --yes`); deleting hides it and keeps its space. The table above was measured before embedded images were stored once. Since then
    (measured on 23 December on 1 MB pages, 200 new versions): a new page takes about 0.8 MB if it is mostly images and
    1 MB if it is mostly text and data; a new version that keeps its images adds about 0.005 MB, one that changes text in
    a data-heavy page about 0.16 MB, snapshots included. A version with a new image adds that image. Estimate for 5,000

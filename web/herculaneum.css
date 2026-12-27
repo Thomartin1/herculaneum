@@ -1,0 +1,100 @@
+/* Herculaneum's look. Minimal is the look the app had before themes, light and dark; Fresco is flat cinnabar and black on lime plaster, in a light and a dark palette.
+   The server sets data-theme on <html> (auto, fresco-light, fresco-dark or minimal). Auto is Fresco, light or dark as the system is. Rules whose selector starts with :root:not([data-theme=minimal]) are Fresco only. */
+@font-face{font-family:"Cinzel";src:url(/assets/cinzel-600.woff2?v={{v:cinzel-600.woff2}}) format("woff2");font-weight:600;font-style:normal;font-display:swap}
+
+/* ---- palettes ---- */
+:root{color-scheme:light dark;--f-ui:system-ui,sans-serif;--f-title:var(--f-ui);--ui:15px;--r:6px;--r-card:8px;--aside-w:420px;--head-h:47px;
+--bg:#fff;--surface:#fff;--line:#8884;--line2:#8884;--ink:#000;--muted:#4d4d4d;--acc:#8a2f1d;--acc-t:#8a2f1d;--acc-ink:#fff;--ochre:#b8862c;--black:#221a17;
+--del-bg:#f6dcdc;--del-ink:#7a1f1f;--ins-bg:#dcefe3;--ins-ink:#14532d;--warn:#b45309;--bad:#b91c1c;--ok:#15803d;--input-bg:transparent;--head-bg:transparent;--head-ink:var(--ink);--link:#0000ee;--grain:none}
+@media(prefers-color-scheme:dark){:root{--bg:#121212;--surface:#121212;--ink:#fff;--muted:#b3b3b3;--acc-t:#f0a48f;--del-bg:#4f1c17;--del-ink:#f4b4a8;--ins-bg:#1d3a28;--ins-ink:#bfe5cb;--warn:#e6ac5a;--bad:#f0907c;--ok:#7fd49a;--link:#9e9eff}}
+:root:not([data-theme=minimal]){--ui:14px;--r:2px;--r-card:2px;--aside-w:360px;--head-h:50px;color-scheme:light;
+--f-title:"Cinzel","Trajan Pro",serif;--bg:#ece6dc;--surface:#f5f1ea;--line:#d3c7b5;--line2:#a99880;--ink:#1f1714;--muted:#665548;--acc:#a3221b;--acc-t:#a3221b;--acc-ink:#fbf3ea;--ochre:#b8862c;--black:#221a17;
+--del-bg:#f2d2cc;--del-ink:#8c1d16;--ins-bg:#dfe2c4;--ins-ink:#394a19;--warn:#7a490c;--bad:#a3221b;--ok:#4a5f22;--input-bg:#faf8f4;--head-bg:var(--acc);--head-ink:var(--acc-ink);--link:inherit;
+--grain:url(/assets/grain-light.png?v={{v:grain-light.png}})}
+:root[data-theme=auto]{color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{color-scheme:dark;--bg:#17110f;--surface:#211916;--line:#3d2f29;--line2:#6b5446;--ink:#f0e6da;--muted:#b4a392;--acc:#a8271e;--acc-t:#e0b04f;--acc-ink:#fff3e8;--ochre:#d9a646;--black:#0b0807;
+--del-bg:#4f1c17;--del-ink:#f4b4a8;--ins-bg:#343719;--ins-ink:#d8dc9e;--warn:#e6ac5a;--bad:#f0907c;--ok:#b9c681;--input-bg:#120d0c;--grain:url(/assets/grain-dark.png?v={{v:grain-dark.png}})}}
+:root[data-theme=fresco-dark]{color-scheme:dark;--bg:#17110f;--surface:#211916;--line:#3d2f29;--line2:#6b5446;--ink:#f0e6da;--muted:#b4a392;--acc:#a8271e;--acc-t:#e0b04f;--acc-ink:#fff3e8;--ochre:#d9a646;--black:#0b0807;
+--del-bg:#4f1c17;--del-ink:#f4b4a8;--ins-bg:#343719;--ins-ink:#d8dc9e;--warn:#e6ac5a;--bad:#f0907c;--ok:#b9c681;--input-bg:#120d0c;--grain:url(/assets/grain-dark.png?v={{v:grain-dark.png}})}
+
+/* ---- the page ---- */
+html{background:var(--bg);background-image:var(--grain);background-size:256px 256px}
+body{font:15px/1.5 var(--f-ui);font-size:var(--ui);margin:0;color:var(--ink)}
+header{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap;min-height:var(--head-h);box-sizing:border-box;background:var(--head-bg);color:var(--head-ink)}
+header a{color:inherit}
+main{padding:16px;max-width:900px;margin:auto}
+main.narrow{max-width:360px;margin-top:12vh}main.mid{max-width:420px}main.front{max-width:640px}
+a{color:var(--link)}
+small{color:var(--muted);font-size:smaller}
+.split{display:grid;grid-template-columns:minmax(0,1fr) var(--aside-w);height:calc(100vh - var(--head-h))}
+.stage{display:flex;flex-direction:column;min-width:0}.stage.full{height:calc(100vh - var(--head-h))}.stage.shared{height:calc(100vh - var(--head-h) - 31px)}.sharedfoot{padding:6px 16px;font-size:12px}
+iframe{width:100%;flex:1;border:0;background:#fff;display:block}
+.scriptnote{margin:0;padding:6px 16px;font-size:13px;border-bottom:1px solid var(--line);background:#8881}
+.banner{padding:6px 12px;background:color-mix(in srgb,var(--acc) 14%,transparent);border-bottom:1px solid var(--line);display:none;gap:10px;align-items:center}.banner.on{display:flex}
+aside{overflow:auto;padding:12px;border-left:1px solid var(--line)}
+.tabs{display:flex;gap:6px;margin-bottom:10px}.tabs button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.tabs .cnt::before{content:" ("}.tabs .cnt::after{content:")"}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:10px;margin:0 0 10px}
+.card.focus{border-color:#d97706;box-shadow:0 0 0 1px #d97706}
+button{font:inherit;padding:3px 10px;border-radius:var(--r);border:1px solid var(--line2);background:transparent;color:inherit;cursor:pointer}
+button.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+button.danger{border-color:var(--bad);color:var(--bad)}
+button.wide{width:100%;padding:8px}
+textarea,input{font:inherit;width:100%;box-sizing:border-box;background:var(--input-bg);color:inherit;border:1px solid var(--line2);border-radius:var(--r);padding:4px 6px}
+input[type=checkbox]{width:auto;accent-color:var(--acc)}
+select{font:inherit;background:var(--input-bg);color:inherit;border:1px solid var(--line2);border-radius:var(--r);padding:3px 6px}
+:focus-visible{outline:2px solid var(--acc-t);outline-offset:1px}
+:root:not([data-theme=minimal]) header :focus-visible{outline-color:var(--acc-ink)}
+del{background:var(--del-bg);color:var(--del-ink);text-decoration:line-through}ins{background:var(--ins-bg);color:var(--ins-ink);text-decoration:none}
+.warn{color:var(--warn)}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.reply{margin:6px 0 0 12px;padding-left:8px;border-left:2px solid var(--line)}
+.badge{font-size:11px;border:1px solid var(--line2);border-radius:10px;padding:0 6px}
+code{font:12px ui-monospace,monospace}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>input,.row>select{flex:1;width:auto;min-width:0}
+.drop{border:2px dashed var(--line);border-radius:8px;padding:18px;text-align:center}.drop.over{border-color:var(--acc-t);background:color-mix(in srgb,var(--acc) 5%,transparent)}
+.list{list-style:none;padding:0;margin:0}.list li{padding:6px 0;border-bottom:1px solid var(--line)}
+h3{font-size:15px;margin:22px 0 4px}
+.at{color:var(--acc-t);font-weight:600;background:color-mix(in srgb,var(--acc) 12%,transparent);border-radius:4px;padding:0 2px}
+#sug{position:fixed;z-index:9;display:none;max-height:220px;overflow:auto;min-width:200px;background:var(--bg);color:var(--ink);border:1px solid var(--line2);border-radius:8px;box-shadow:0 6px 20px #0004}
+#sug div{padding:5px 10px;cursor:pointer}#sug div[aria-selected=true]{background:var(--acc);color:var(--acc-ink)}
+.push{margin-left:auto}.grow{flex:1}.scroll{max-height:240px;overflow:auto}.opt{display:block}.rrow{margin-top:6px}.rline{display:flex;gap:6px;margin-bottom:6px}.rline input{flex:1;min-width:0;width:auto}
+.code{font-size:22px;letter-spacing:.15em;text-transform:uppercase}
+.acct{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.acct small{font-size:smaller}
+.thm{width:auto;font-size:smaller;padding:2px 6px}
+.wordmark{font-weight:700}.wordmark .lk{display:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ---- Fresco ---- */
+:root:not([data-theme=minimal]) .wordmark{font-family:var(--f-title);font-weight:600;letter-spacing:.12em;font-size:19px}
+:root:not([data-theme=minimal]) .wordmark .lk{display:inline;white-space:nowrap}
+:root:not([data-theme=minimal]) .wordmark .wt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:root:not([data-theme=minimal]) .lkh svg{display:inline-block;height:.793em;width:auto;max-width:none;vertical-align:-.047em;margin-right:.13em;fill:currentColor}
+:root:not([data-theme=minimal]) a{text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:2px}
+:root:not([data-theme=minimal]) header{border-bottom:0;box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--ochre) 75%,transparent),0 1px 0 var(--black)}
+:root:not([data-theme=minimal]) header button,:root:not([data-theme=minimal]) header select{border-color:color-mix(in srgb,currentColor 45%,transparent);color:inherit;background:transparent}
+:root:not([data-theme=minimal]) header select option{color:#1f1714;background:#fff}
+:root:not([data-theme=minimal]) header small{color:inherit;font-size:13px}
+:root:not([data-theme=minimal]) .doctitle{font-weight:600}
+:root:not([data-theme=minimal]) h1,:root:not([data-theme=minimal]) h2{font-family:var(--f-title);font-weight:600;letter-spacing:.06em;color:var(--acc-t);line-height:1.2}
+:root:not([data-theme=minimal]) h2{font-size:19px;margin:22px 0 6px}
+:root:not([data-theme=minimal]) main.front h1{font-size:26px;margin:0 0 10px}
+:root:not([data-theme=minimal]) h1.wordmark{font-size:30px;margin:4px 0 10px;letter-spacing:.12em;color:var(--ink)}
+:root:not([data-theme=minimal]) h1.wordmark .lkh{color:var(--acc-t)}
+:root:not([data-theme=minimal]) h3{font-size:13.5px;font-weight:600;color:var(--muted);margin:18px 0 2px;line-height:1.3}
+:root:not([data-theme=minimal]) main.narrow{background:var(--surface);border:1px solid color-mix(in srgb,var(--ochre) 55%,var(--line));padding:26px 28px 18px;margin-top:28px}
+:root:not([data-theme=minimal]) .card{border-color:color-mix(in srgb,var(--ochre) 55%,var(--line))}
+:root:not([data-theme=minimal]) .list a{text-decoration:none;font-weight:500}
+:root:not([data-theme=minimal]) .list a:hover{color:var(--acc-t)}
+:root:not([data-theme=minimal]) .tabs{gap:2px;border-bottom:1px solid var(--line);margin-bottom:12px}
+:root:not([data-theme=minimal]) .tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 9px 7px;margin-bottom:-1px;background:none;color:var(--muted);font-size:13.5px}
+:root:not([data-theme=minimal]) .tabs button.on{background:none;color:var(--ink);border-bottom-color:var(--acc-t)}
+:root:not([data-theme=minimal]) .tabs .tl{text-transform:capitalize}
+:root:not([data-theme=minimal]) .tabs .cnt{font-size:11px;padding:0 6px;margin-left:3px;border-radius:9px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--ink)}
+:root:not([data-theme=minimal]) .tabs .cnt::before,:root:not([data-theme=minimal]) .tabs .cnt::after{content:none}
+/* 60vh is the frame's flex-basis, not its height: in the viewer's column, which has no set height here, flex:1's 0% basis falls back to an iframe's
+   default 150px and ignores height. On the share page, whose stage has a set height, the frame still grows to fill it. */
+@media(max-width:800px){.split{grid-template-columns:1fr;height:auto}iframe{flex-basis:60vh}aside{border-left:0;border-top:1px solid var(--line)}}
+.item{border-top:1px solid var(--line);padding:8px 0}.item:first-of-type{border-top:0}
+.item .sum{margin:2px 0 2px 22px}.item>small,.item>.warn,.item>.bad,.item>details{display:block;margin-left:22px}
+.codebox{max-height:260px;overflow:auto;font:12px ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+details>summary{cursor:pointer}.sect{margin:12px 0 6px;font-weight:600}a.badge{text-decoration:none}

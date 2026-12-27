@@ -22,6 +22,11 @@ cleanup() {
     $COMPOSE exec -T app rm -rf "/data/backups/$STAMP" >/dev/null 2>&1 || true
   fi
 }
+# herc-update.sh holds this lock while it runs and exports HERC_LOCK_HELD, so its own backup does not wait for itself.
+if [ -z "${HERC_LOCK_HELD:-}" ]; then
+  exec 9>"${HERC_LOCK:-/run/herc-lock}"
+  flock 9
+fi
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 # A power cut or SIGKILL skips every trap, so staging copies left by an earlier run are removed here; the app

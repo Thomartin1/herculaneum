@@ -1,0 +1,9 @@
+[Unit]
+Description=Herculaneum update to the newest signed release
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+StateDirectory=herc-update
+ExecStart=/usr/local/sbin/herc-update.sh

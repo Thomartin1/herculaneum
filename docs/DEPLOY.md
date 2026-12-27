@@ -109,7 +109,7 @@ Changes reach `main` of the public repository by pull request (see the README, "
 1. verifies the image's build attestation with cosign (3.x) against GitHub's token issuer: the signer must be this repository's `release.yml` at the ref of that very tag, so an image from another tag, workflow or repository is refused;
 2. runs the nightly backup (`herc-backup.sh`);
 3. pulls the image by digest, writes it as `HERC_IMAGE` in `.env` and restarts the app with `compose.cloud.yaml`;
-4. checks that the container runs that image and waits up to 90 seconds for `/health`; if the restart fails, the container runs another image or `/health` fails, it puts the previous image back and mails `HERC_NOTIFY`. A release that was refused or rolled back is not tried again until a newer one appears (remove its marker in the update's state folder to retry);
+4. checks that the container runs that image and waits up to 90 seconds for `/health`; if the restart fails, the container runs another image or `/health` fails, it puts the previous image back and mails `HERC_NOTIFY`. A release that could not be verified, backed up or pulled is tried again every hour and mailed once; one that did not start healthy is not tried again until a newer one appears (remove `skip` in the update's state folder to retry);
 5. removes the images that are neither the running nor the previous one.
 
 The update and the nightly backup share one lock, so they never overlap. The 80 % disk check stays in the backup, which every update runs first.

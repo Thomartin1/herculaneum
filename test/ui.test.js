@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { parse } from 'parse5';
 import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice } from '../src/ui.js';
-import { tagged } from '../dist/ssr.mjs';
+import { tagged } from '../app/comments.js';
 
 const EVIL = `"><img src=x onerror=alert(1)></script></title></option><script>evil()</script>'`;
 const who = { name: EVIL, email: 'a@b.co' };

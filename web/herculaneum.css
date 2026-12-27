@@ -106,7 +106,9 @@ details>summary{cursor:pointer}.sect{margin:12px 0 6px;font-weight:600}a.badge{t
    Everything else reads the theme's variables, so pointing those at the document's colours takes the header, side panel and edges with it. The cinnabar line and the primary buttons stay. */
 html.docbg:root{--bg:var(--doc-bg);--surface:var(--doc-panel);--ink:var(--doc-ink);--muted:var(--doc-muted);--line:var(--doc-line);--line2:var(--doc-line);--input-bg:var(--doc-bg);--head-bg:var(--doc-bg);--head-ink:var(--doc-ink);
 --acc-t:var(--doc-acc-t);--link:var(--doc-acc-t);--warn:var(--doc-warn);--bad:var(--doc-bad);--ok:var(--doc-ok);background-image:none;color:var(--doc-ink)}
-html.docbg:root .tabs .cnt{color:var(--doc-ink)}
+/* A tint of the cinnabar behind text would lower the ink's contrast below what was computed for the document's colour, so on a document page these carry none. */
+html.docbg:root .banner,html.docbg:root .at{background:none}
+html.docbg:root .tabs .cnt{color:var(--doc-ink);background:none;border:1px solid var(--doc-line)}
 @media(prefers-reduced-motion:no-preference){
   html.docbg,html.docbg header,html.docbg aside,html.docbg .card,html.docbg .stage{transition:background-color 260ms ease,color 260ms ease,border-color 260ms ease}
 }

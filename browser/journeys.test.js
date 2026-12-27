@@ -910,3 +910,24 @@ test('the viewer follows a background the document changes while it runs, and re
   assert.equal((await paint(page)).header, 'rgb(200, 220, 190)');
   await context.close();
 });
+
+// With reduced motion every move is a cut. The viewer has two moves: the side panel's tab fade and the surround's colour change.
+test('with reduced motion the side panel shows at full opacity the moment a tab opens and the surround changes colour with no transition, and without it both move', async () => {
+  const doc = await newDoc('journey: calm', PAPER());
+  const tabOpacity = (page) => page.evaluate(() => {
+    const tab = [...document.querySelectorAll('.tabs button')].find((b) => /history/i.test(b.textContent));
+    tab.click(); // React flushes a click's update before click() returns, so this reads the panel as it first appears
+    return getComputedStyle(document.querySelector('.tabs').nextElementSibling).opacity;
+  });
+  const transition = (page) => page.evaluate(() => getComputedStyle(document.querySelector('header')).transitionDuration);
+  const calm = await openAs('owner@bench.test', doc, { reducedMotion: 'reduce' });
+  await calm.frame.locator('p').first().waitFor(WAIT);
+  assert.equal(await tabOpacity(calm.page), '1', 'the panel is not faded in');
+  assert.equal(await transition(calm.page), '0s', 'the colours change at once');
+  await calm.context.close();
+  const lively = await openAs('owner@bench.test', doc, { reducedMotion: 'no-preference' });
+  await lively.frame.locator('p').first().waitFor(WAIT);
+  assert.ok(Number(await tabOpacity(lively.page)) < 1, 'without the preference the panel fades in');
+  assert.notEqual(await transition(lively.page), '0s', 'without the preference the colours glide');
+  await lively.context.close();
+});

@@ -4,19 +4,20 @@
 // The document is served from its own address (/frame/<id>, /s/<token>/frame) with its own policy header, so in Chrome 152 and later its inline scripts and
 // handlers work as written (elsewhere they are refused). The app page that embeds it carries a policy whose frame-src is 'self': that is what stops a document's script or
 // link from navigating its frame to an outside address, and the frame then shows a notice.
-// The channels out of the frame are postMessage (which block was clicked, what text is selected) and, in Chrome 152 and later, nothing else once Connection-Allowlist is enforced.
+// The channels out of the frame are postMessage (which block was clicked, what text is selected, the page's computed background colour) and, in Chrome 152 and later, nothing else once Connection-Allowlist is enforced.
 // CSP does not govern WebRTC, dns-prefetch or preconnect; FRAME_CONNECTIONS below closes those in Chrome 152 and later. In every other
 // browser the document's own scripts are turned off (sealedHeaderCsp) and its hint links removed.
 import { parse, serializeOuter } from 'parse5';
-import { assetUrl, THEMES } from './web.js';
+import { assetUrl } from './web.js';
+import { THEMES, THEME_NAMES, NOTICE } from './shared.js';
 import { renderApp, surroundRule, parseRgb } from '../dist/ssr.mjs';
-import { docBackground } from './docbg.js';
+import { headBackground } from './docbg.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const frameCsp = (scriptSrc) => `default-src 'none'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'`;
 const FRAME_STYLE = '[data-b]:hover{outline:1px dashed #8a2f1d88;outline-offset:2px}.herc-hl{outline:2px solid #d97706!important;outline-offset:2px;background-image:linear-gradient(#fbbf2422,#fbbf2422)}';
-// The only channel out of the frame: which block was clicked, and what to highlight.
+// The only channel out of the frame: which block was clicked, what text is selected, the page's computed background colour (the app accepts it only as rgb(n, n, n)), and what to highlight.
 const BRIDGE_JS = String.raw`(function(){function blk(n){while(n&&n.nodeType!==1)n=n.parentNode;return n&&n.closest&&n.closest("[data-b]")}
 document.addEventListener("click",function(ev){var b=blk(ev.target);if(!b)return;var s=String(getSelection()||"").trim();parent.postMessage({herc:1,block:b.getAttribute("data-b"),quote:s.slice(0,300)},"*")},true);
 var last,wait=0;function bg(){wait=0;var c=null;for(var el of [document.documentElement,document.body]){var v=el&&getComputedStyle(el).backgroundColor;if(/^rgb\(\d+, \d+, \d+\)$/.test(v)){c=v;break}}if(c!==last){last=c;parent.postMessage({herc:1,bg:c},"*")}}
@@ -119,7 +120,6 @@ const DISPATCH = String.raw`const ACT={};
 for(const [t,d] of [['click','click'],['submit','submit'],['change','change'],['focus','focusin'],['keydown','keydown']])document.addEventListener(d,ev=>{const el=ev.target.closest&&ev.target.closest('[data-'+t+']');const f=el&&ACT[el.dataset[t]];if(f)f(el,ev,...JSON.parse(el.dataset.args||'[]'))});
 `;
 
-const THEME_NAMES = { auto: 'Automatic', 'fresco-light': 'Fresco light', 'fresco-dark': 'Fresco dark', minimal: 'Minimal' };
 /** The scroll H: two rolls joined by a bar. The wordmark spells HERCULANEUM in Cinzel capitals with it as the H; a screen reader reads "Herculaneum" (Minimal shows plain text). */
 const SCROLL_H = '<svg viewBox="0 -1.6 19 27.2" aria-hidden="true"><rect x="1" y="0" width="5" height="24" rx="2.5"/><rect x="13" y="0" width="5" height="24" rx="2.5"/><rect x="2.4" y="-1.6" width="2.2" height="2.6" rx=".6"/><rect x="14.4" y="-1.6" width="2.2" height="2.6" rx=".6"/><rect x="2.4" y="23" width="2.2" height="2.6" rx=".6"/><rect x="14.4" y="23" width="2.2" height="2.6" rx=".6"/><rect x="6" y="10.2" width="7" height="3.6"/></svg>';
 const wordmark = (tag = 'b', cls = 'wordmark') => `<${tag} class="${cls}"><span class="lk" aria-hidden="true"><span class="lkh">${SCROLL_H}</span>erculaneum</span><span class="wt">Herculaneum</span></${tag}>`;
@@ -139,7 +139,7 @@ export function renderShared(d, { token = null, legal = false, nonce = '', theme
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${themeMenu(theme)}</span></header>
 <div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame"` : ''}></iframe></div>
 <footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
-` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, docBackground(d.html));
+` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, headBackground(d));
 }
 
 /** The Report link's behaviour, shared by the share page and the document page: ask why, post it, say what happened. */
@@ -149,7 +149,7 @@ document.getElementById('report').onclick=async function(ev){ev.preventDefault()
   if(m)m.textContent=r.ok?'Thank you, the operator was told.':r.status===429?'Too many reports: try again later.':'Could not send the report.'};` : `document.getElementById('report').hidden=true;`;
 
 /** Runs in the page. A frame navigation blocked by frame-src is reported to this page: put the notice in the frame instead of the browser's blocked page. */
-const FRAME_JS = String.raw`const NOTICE='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><body style="font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:#444;background:#fff"><p><b>Herculaneum stopped this document from opening another page.</b></p><p>Documents shown here cannot send anything outside or show an outside page.</p>';
+const FRAME_JS = String.raw`const NOTICE=${JSON.stringify(NOTICE)};
 function watchLeaving(frame,then){document.addEventListener('securitypolicyviolation',ev=>{if(/^(frame|child)-src/.test(ev.violatedDirective)){frame.srcdoc=NOTICE;if(then)then()}})}
 `;
 
@@ -253,5 +253,5 @@ export const renderAccount = (who, { password = false, hasPassword = false, dele
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who }, { nonce, theme });
 export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto' } = {}) {
-  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title }, who, unread, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: docBackground(d.html) });
+  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title }, who, unread, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: headBackground(d) });
 }

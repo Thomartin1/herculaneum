@@ -1,6 +1,6 @@
 // Pieces every signed-in page shares: the wordmark, the theme menu and the account strip. The server pages that stay
 // templates (sign-in, front, link confirmation, legal, read-only link) spell the same markup in src/ui.js, so one stylesheet serves both.
-import { THEMES, THEME_NAMES } from './themes.js';
+import { THEMES, THEME_NAMES } from '../src/shared.js';
 
 export const post = (p, b) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
 /** Like post, but with the status and the JSON body read. */

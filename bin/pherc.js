@@ -29,6 +29,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function server() {
   if (cmd === 'up') {
     if (await healthy()) return out(`already running at ${localBase}`);
+    await (await import('../scripts/build.js')).buildApp(); // the server needs dist/ssr.mjs and dist/app.js
     fs.mkdirSync(dataDir, { recursive: true });
     const log = fs.openSync(logFile, 'a');
     const child = spawn(process.execPath, [path.join(root, 'src/server.js')], {

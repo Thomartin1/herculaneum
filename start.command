@@ -5,7 +5,7 @@ export HERC_URL="http://127.0.0.1:${PORT:-4180}"
 [ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1
 if ! command -v node >/dev/null; then echo "node not found on PATH"; read -n1 -p "Press any key to close"; exit 1; fi
 node scripts/guard.js || { read -n1 -p "Press any key to close"; exit 1; }
-npm ls --omit=dev >/dev/null 2>&1 || npm install --no-audit --no-fund || { echo "npm install failed"; read -n1 -p "Press any key to close"; exit 1; }
+npm ls >/dev/null 2>&1 || npm install --no-audit --no-fund || { echo "npm install failed"; read -n1 -p "Press any key to close"; exit 1; }
 node scripts/build.js || { read -n1 -p "Build failed. Press any key to close"; exit 1; }
 node bin/pherc.js up || { read -n1 -p "Press any key to close"; exit 1; }
 # Push the example only when the list was read successfully and holds no document; a failed read must not add another copy.

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { THEMES } from './shared.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = path.join(ROOT, 'web');
@@ -29,7 +30,6 @@ export const ASSETS = new Map(FILES.map(([name, type]) => [`/assets/${name}`, { 
 /** The address a page uses for one of the files, with its version. */
 export const assetUrl = (name) => `/assets/${name}?v=${versions[name]}`;
 
-export const THEMES = ['auto', 'fresco-light', 'fresco-dark', 'minimal'];
 /** The theme named by a Cookie header: only the four known names count, anything else is Automatic. */
 export function themeFrom(cookieHeader) {
   const m = /(?:^|;\s*)herc_theme=([^;]*)/.exec(cookieHeader ?? '');

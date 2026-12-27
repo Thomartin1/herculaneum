@@ -6,6 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY app ./app
+COPY src/shared.js ./src/shared.js
 COPY scripts/build.js ./scripts/build.js
 RUN node scripts/build.js
 

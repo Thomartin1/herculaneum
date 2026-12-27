@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { m, useReducedMotion } from 'motion/react';
 import { Account } from './shell.jsx';
 import { acceptBackground } from './colour.js';
-import { NOTICE } from './leaving.js';
+import { NOTICE } from '../src/shared.js';
 import { tagged } from './comments.js';
 
 const ROLES = ['viewer', 'commenter', 'editor', 'owner'];
@@ -48,7 +48,7 @@ function CodeLines({ r }) {
 function CollectionCard({ D, DOC, api, refresh, refuse, busy }) {
   const [v, setV] = useState(D.mb.collection || '');
   if (!['editor', 'owner'].includes(D.mb.role)) return D.mb.collection ? <div className="card"><b>Collection</b><p>{D.mb.collection}</p></div> : null;
-  const commit = async (x) => { const r = await api(`/api/docs/${DOC}/collection`, 'POST', { name: x.value.trim() || null }); refuse(r); if (!busy()) await refresh(); };
+  const commit = async (x) => { if ((x.value.trim() || null) === (D.mb.collection || null)) return; const r = await api(`/api/docs/${DOC}/collection`, 'POST', { name: x.value.trim() || null }); refuse(r); if (!busy()) await refresh(); };
   return (
     <div className="card"><label><b>Collection</b><input list="cols" maxLength={80} autoComplete="off" placeholder="None" value={v} onChange={(ev) => setV(ev.target.value)} onBlur={(ev) => commit(ev.target)} onKeyDown={(ev) => { if (ev.key === 'Enter') ev.target.blur(); }} /></label>
       <datalist id="cols">{(D.mb.collections || []).map((c) => <option key={c} value={c} />)}</datalist><small>Groups documents on the home page. Clear it to take this document out.</small></div>
@@ -386,7 +386,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false }) {
   function peopleTab() {
     const own = D.mb.role === 'owner';
     return (
-      <>{accessCard(own)}<CollectionCard D={D} DOC={DOC} api={api} refresh={refresh} refuse={refuse} busy={busy} />{own ? <ShareCard people={people} refresh={refresh} blur={blur} /> : null}{own ? <DeleteCard D={D} onDelete={deleteDoc} /> : null}
+      <>{accessCard(own)}<CollectionCard key={D.mb.collection || ''} D={D} DOC={DOC} api={api} refresh={refresh} refuse={refuse} busy={busy} />{own ? <ShareCard people={people} refresh={refresh} blur={blur} /> : null}{own ? <DeleteCard D={D} onDelete={deleteDoc} /> : null}
         {D.mb.members.map((m) => (
           <div className="card" key={m.id}><b>{m.name}</b>{m.you ? <>{' '}<small>(you)</small></> : null}{m.agent ? <>{' '}<span className="badge">agent</span></> : null}{m.email ? <><br /><small>{m.email}</small></> : null}
             <p>{own && !m.you ? <select value={m.role} onChange={async (ev) => { const s = ev.target; const r = await people({ user: m.id, role: s.value, agent: m.agent }); refuse(r); s.blur(); await refresh(); }}>{ROLES.map((x) => <option key={x}>{x}</option>)}</select> : m.role}

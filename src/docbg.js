@@ -5,18 +5,46 @@
 import { parse } from 'parse5';
 import { NAMED } from './colour-names.js';
 
-const MAX_CSS = 400_000; // a reading is for the first paint: a document with more style than this reads as none
+// A reading runs on the server's one thread, for every viewer and every read-only link request, on text anyone can upload. Every scan below is a
+// single pass (no regex with a lookahead that rescans, no recursion on depth), and these caps keep what is left bounded.
+const MAX_HTML = 1_000_000; // only the start of a page is read: its rules and root attributes come first
+const MAX_CSS = 400_000; // a document with more style than this reads as none
+const MAX_VALUE = 2000; // a longer declaration is one this reader will not settle
+const MAX_SELECTOR = 120;
+const MAX_NEST = 4;
 
-function* nodes(n) { yield n; for (const c of [...(n.childNodes || []), ...(n.content ? [n.content] : [])]) yield* nodes(c); }
+function* nodes(root) {
+  const stack = [root];
+  while (stack.length) { const n = stack.pop(); yield n; const kids = n.childNodes || []; for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]); if (n.content) stack.push(n.content); }
+}
+/** `s` cut at each `sep` (a character, or 'space') that sits outside parentheses, in one pass. */
+function splitTop(s, sep) {
+  const out = []; let depth = 0, from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '(') depth++; else if (c === ')') { if (depth) depth--; }
+    else if (!depth && (sep === 'space' ? /\s/.test(c) : c === sep)) { out.push(s.slice(from, i)); from = i + 1; }
+  }
+  out.push(s.slice(from)); return out;
+}
+function stripComments(css) {
+  let out = '', i = 0;
+  for (;;) {
+    const a = css.indexOf('/*', i); if (a < 0) return out + css.slice(i);
+    out += css.slice(i, a); const b = css.indexOf('*/', a + 2); if (b < 0) return out; i = b + 2;
+  }
+}
 const attr = (n, k) => n.attrs?.find((a) => a.name === k)?.value;
 const text = (n) => (n.childNodes || []).map((c) => c.value ?? '').join('');
 
 /** Rules as { selectors, decls } from a style sheet's text: comments out, @media screen and @supports and @layer blocks entered, every other at-rule skipped. */
-function rules(css, out = []) {
-  css = css.replace(/\/\*[^]*?\*\//g, '');
-  let i = 0;
+function rules(css, out = [], nest = 0) {
+  if (!nest) css = stripComments(css);
+  let i = 0, open = css.indexOf('{'), semi = css.indexOf(';');
   while (i < css.length) {
-    const open = css.indexOf('{', i), semi = css.indexOf(';', i);
+    // The next brace and semicolon are looked for again only once i has passed them, so the scans never overlap.
+    if (open >= 0 && open < i) open = css.indexOf('{', i);
+    if (semi >= 0 && semi < i) semi = css.indexOf(';', i);
     if (open < 0) break;
     if (semi >= 0 && semi < open && css.slice(i, semi).trim().startsWith('@')) { i = semi + 1; continue; }
     let depth = 1, j = open + 1;
@@ -24,17 +52,21 @@ function rules(css, out = []) {
     const head = css.slice(i, open).trim(), body = css.slice(open + 1, j - 1);
     if (head.startsWith('@')) {
       const m = /^@(\w+)\s*([^]*)$/.exec(head);
-      if (m && ((m[1] === 'media' && /^(only\s+)?(screen|all)?$/i.test(m[2].trim())) || m[1] === 'supports' || m[1] === 'layer')) rules(body, out);
-    } else out.push({ selectors: head.split(',').map((s) => s.trim().replace(/\s*>\s*/g, ' > ').replace(/\s+/g, ' ').toLowerCase()), decls: declarations(body) });
+      if (m && ((m[1] === 'media' && /^(only\s+)?(screen|all)?$/i.test(m[2].trim())) || m[1] === 'supports' || m[1] === 'layer')) { if (nest < MAX_NEST) rules(body, out, nest + 1); }
+    } else if (head.length <= MAX_SELECTOR) {
+      const selectors = head.split(',').map((x) => x.trim().replace(/\s*>\s*/g, ' > ').replace(/\s+/g, ' ').toLowerCase());
+      if (selectors.some((x) => SELECTORS[x])) out.push({ selectors, decls: declarations(body) });
+    }
     i = j;
   }
   return out;
 }
 function declarations(body) {
   const out = [];
-  for (const d of body.split(/;(?![^(]*\))/)) {
+  for (const d of splitTop(body, ';')) {
     const k = d.indexOf(':'); if (k < 0) continue;
-    const name = d.slice(0, k).trim().toLowerCase(); let value = d.slice(k + 1).trim(); const important = /!\s*important\s*$/i.test(value);
+    const name = d.slice(0, k).trim().toLowerCase(); let value = d.slice(k + 1).trim(); if (value.length > MAX_VALUE) value = '';
+    const important = /!\s*important\s*$/i.test(value);
     value = value.replace(/!\s*important\s*$/i, '').trim();
     if (name) out.push({ name, value, important });
   }
@@ -72,8 +104,8 @@ function parseColour(v, vars, depth = 0) {
 
 /** The colour a `background` shorthand sets: its last layer's colour, or transparent when it names none. A gradient colour stop is never taken for it. */
 function shorthandColour(v, vars) {
-  const layers = v.split(/,(?![^(]*\))/); const last = layers[layers.length - 1].trim();
-  const tokens = last.replace(/(?:linear|radial|conic|repeating-linear|repeating-radial|repeating-conic)-gradient\((?:[^()]|\([^()]*\))*\)|url\([^)]*\)/gi, ' ').split(/\s+(?![^(]*\))/).filter(Boolean);
+  const layers = splitTop(v, ','); const last = layers[layers.length - 1].trim();
+  const tokens = splitTop(last.replace(/(?:linear|radial|conic|repeating-linear|repeating-radial|repeating-conic)-gradient\((?:[^()]|\([^()]*\))*\)|url\([^)]*\)/gi, ' '), 'space').filter(Boolean);
   let found = null;
   for (const t of tokens) { const c = parseColour(t, vars); if (c) found = c; else if (/^var\(/.test(t)) return undefined; else if (/^(color-mix|light-dark)\(/.test(t)) return undefined; }
   return found || [0, 0, 0, 0];
@@ -100,7 +132,7 @@ function winner(decls, names) {
 /** "rgb(r, g, b)" for the document's opaque page background, or null. */
 export function docBackground(html) {
   if (typeof html !== 'string' || !html) return null;
-  let doc; try { doc = parse(html); } catch { return null; }
+  let doc; try { doc = parse(html.length > MAX_HTML ? html.slice(0, MAX_HTML) : html); } catch { return null; }
   const el = { html: null, body: null }; const sheets = []; let total = 0;
   for (const n of nodes(doc)) {
     if (n.tagName === 'html' && !el.html) el.html = n; else if (n.tagName === 'body' && !el.body) el.body = n;
@@ -119,4 +151,16 @@ export function docBackground(html) {
     if (c[3] === 1) return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
   }
   return null;
+}
+
+// A revision's text never changes, so its reading is made once and kept (the newest 500). Without this, each request for a page would read the whole document again.
+const READ = new Map();
+/** docBackground for a document at its head revision; `d` has id, rev and html. */
+export function headBackground(d) {
+  if (d?.id == null || d.rev == null) return docBackground(d?.html);
+  const key = `${d.id}@${d.rev}`;
+  if (READ.has(key)) return READ.get(key);
+  const v = docBackground(d.html);
+  READ.set(key, v); if (READ.size > 500) READ.delete(READ.keys().next().value);
+  return v;
 }

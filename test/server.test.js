@@ -88,7 +88,7 @@ test('server: comments, revert, restore, verify, partial accept, rewrite, previe
     assert.equal((await call('GET', '/api/docs/d1/revision/2')).body.source, 'proposal');
     const page = (await call('GET', '/d/d1')).body;
     assert.doesNotMatch(page, /allow-same-origin/);
-    const framed = await fetch(`${base}/frame/d1`, { headers: { 'x-herc-user': 'me', authorization: `Bearer ${auth.localKey}` } });
+    const framed = await fetch(`${base}/frame/d1`, { headers: { 'x-herc-user': 'me', authorization: `Bearer ${auth.localKey}`, 'sec-fetch-dest': 'iframe' } });
     assert.match(framed.headers.get('content-security-policy'), /connect-src 'none'/);
     assert.match(await framed.text(), /one/);
   } finally { server.close(); }

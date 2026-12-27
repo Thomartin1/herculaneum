@@ -11,12 +11,12 @@ export async function boot({ commentResponder = null, regenerator = null } = {})
   const app = await startServer({ port: 0, dataDir, settings: serverSettings({}), commentResponder, regenerator });
   const base = `http://127.0.0.1:${app.port}`;
   const client = (headers) => {
-    const go = async (method, p, body) => {
-      const r = await fetch(base + p, { method, redirect: 'manual', headers: { ...headers, ...(method === 'POST' ? { 'content-type': 'application/json', origin: base } : {}) }, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    const go = async (method, p, body, extra = {}) => {
+      const r = await fetch(base + p, { method, redirect: 'manual', headers: { ...headers, ...extra, ...(method === 'POST' ? { 'content-type': 'application/json', origin: base } : {}) }, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
       const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
       return { status: r.status, body: j, csp: r.headers.get('content-security-policy') ?? '' };
     };
-    return { get: (p) => go('GET', p), post: (p, b) => go('POST', p, b) };
+    return { get: (p, extra) => go('GET', p, undefined, extra), post: (p, b) => go('POST', p, b) };
   };
   const signIn = async (email, name) => {
     const r = await fetch(`${base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ email, name }) });

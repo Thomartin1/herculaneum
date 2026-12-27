@@ -22,7 +22,7 @@ test('an owner deletes a document by typing its title: it answers 404 to everyon
 
     assert.equal((await ann.post(`/api/docs/${made}/delete`, { title: 'Quarterly plan' })).status, 200);
     for (const who of [ann, bob]) {
-      for (const p of [`/api/docs/${made}`, `/d/${made}`, `/frame/${made}`, `/api/docs/${made}/history`]) assert.equal((await who.get(p)).status, 404, p);
+      for (const p of [`/api/docs/${made}`, `/d/${made}`, `/frame/${made}`, `/api/docs/${made}/history`]) assert.equal((await who.get(p, { 'sec-fetch-dest': 'iframe' })).status, 404, p);
       assert.deepEqual((await who.get('/api/docs')).body, []);
     }
     assert.equal((await fetch(t.base + link)).status, 404, 'the old link answers 404');

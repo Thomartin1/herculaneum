@@ -36,7 +36,7 @@ const frameHeader = (csp) => `${csp}; sandbox allow-scripts; frame-ancestors 'se
 export const FRAME_HEADER_CSP = frameHeader(FRAME_CSP);
 export const sealedHeaderCsp = (nonce) => frameHeader(frameCsp(nonce ? `'nonce-${nonce}'` : "'none'"));
 /** Every response of a document's own address depends on the browser: the policy differs. */
-export const FRAME_VARY = 'Sec-CH-UA, User-Agent';
+export const FRAME_VARY = 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest';
 
 const HINTS = new Set(['dns-prefetch', 'preconnect', 'prefetch', 'prerender', 'preload', 'modulepreload']);
 const walk = (node, visit) => { for (const c of [...(node.childNodes || []), ...(node.content ? [node.content] : [])]) { if (visit(c) !== false) walk(c, visit); } };

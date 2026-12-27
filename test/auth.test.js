@@ -214,3 +214,35 @@ test('pherc login: approved in the browser, then the terminal acts as that perso
     assert.equal((await browser(base).get('/api/me', { authorization: `Bearer ${token}` })).status, 401, 'logout ends the session on the server');
   } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// HERC-21 finding 2: a stolen terminal token must not list every session's token nor reach anything but its own session.
+test('a terminal sign-in, named or not, reaches only get-session and sign-out, and no answer lists a session token', async () => {
+  const { server, port } = await startServer({ port: 0 }); const base = `http://127.0.0.1:${port}`;
+  try {
+    const t = await signIn(base, 'thomas@example.com', 'Thomas');
+    const terminal = async (scope) => {
+      const c = (await browser(base).post('/api/auth/device/code', { client_id: 'herc-cli', ...(scope ? { scope } : {}) })).body;
+      assert.equal((await t.get(`/api/auth/device?user_code=${c.user_code}`)).status, 200);
+      assert.equal((await t.post('/api/auth/device/approve', { userCode: c.user_code })).status, 200);
+      const tok = (await browser(base).post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: c.device_code, client_id: 'herc-cli' })).body.access_token;
+      assert.ok(tok);
+      return { tok, as: { authorization: `Bearer ${tok}` } };
+    };
+    const plain = await terminal(); const agent = await terminal('agent:Varro');
+
+    const mine = await t.get('/api/auth/list-sessions');
+    assert.equal(mine.status, 200);
+    assert.ok(mine.body.length >= 3);
+    for (const s of mine.body) assert.equal('token' in s, false, 'list-sessions leaks no token');
+    assert.equal(JSON.stringify(mine.body).includes(plain.tok), false);
+
+    for (const x of [plain, agent]) {
+      const b = browser(base);
+      assert.equal((await b.get('/api/auth/list-sessions', x.as)).status, 403);
+      assert.equal((await b.post('/api/auth/revoke-other-sessions', {}, x.as)).status, 403);
+      assert.equal((await b.get('/api/auth/get-session', x.as)).status, 200);
+    }
+    assert.equal((await browser(base).post('/api/auth/sign-out', {}, plain.as)).status, 200);
+    assert.equal((await browser(base).get('/api/me', plain.as)).status, 401);
+  } finally { server.close(); }
+});

@@ -1,5 +1,5 @@
 // Passwords on a server with mail: every account has one, chosen on the page the emailed link opens, and the link alone signs nobody in.
-// The captain's ask (HERC-106): "What prevents someone else from entering the same email? I believe setting a password should be required."
+// The ask behind it: "What prevents someone else from entering the same email? I believe setting a password should be required."
 // The world (mail in a list, stand-ins for Turnstile and Have I Been Pwned) is in helpers-signup.js; everything else is the real server over HTTP.
 import test from 'node:test';
 import assert from 'node:assert/strict';

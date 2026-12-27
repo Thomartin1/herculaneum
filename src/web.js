@@ -1,4 +1,4 @@
-// The files the pages load from this server: one stylesheet, one font, the theme script, two grain tiles and the favicon.
+// The files the pages load from this server: one stylesheet, one font, the theme script, two grain tiles, the favicon and the React pages' bundle.
 // They are served from this fixed list and nothing else: a request is looked up by its exact path, never joined to a folder,
 // so no `..`, encoded or otherwise, can reach another file. Each file's address carries a hash of its bytes (?v=), so caching can last a year.
 import { createHash } from 'node:crypto';
@@ -6,13 +6,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIR = path.join(ROOT, 'web');
+// The React pages' one bundle, from `npm run build`; not in web/ because it is made, never edited.
+const BUNDLE = path.join(ROOT, 'dist', 'app.js');
 const FILES = [
   ['herculaneum.css', 'text/css; charset=utf-8'], ['theme.js', 'text/javascript; charset=utf-8'], ['cinzel-600.woff2', 'font/woff2'],
-  ['grain-light.png', 'image/png'], ['grain-dark.png', 'image/png'], ['favicon.svg', 'image/svg+xml'],
+  ['grain-light.png', 'image/png'], ['grain-dark.png', 'image/png'], ['favicon.svg', 'image/svg+xml'], ['app.js', 'text/javascript; charset=utf-8'],
 ];
 const hash = (b) => createHash('sha256').update(b).digest('hex').slice(0, 10);
-const read = (n) => fs.readFileSync(path.join(DIR, n));
+const read = (n) => {
+  try { return fs.readFileSync(n === 'app.js' ? BUNDLE : path.join(DIR, n)); } catch (e) { throw n === 'app.js' ? new Error('dist/app.js is missing: run npm run build first') : e; }
+};
 
 // The stylesheet names the other files as {{v:name}}; they are hashed first, then the stylesheet with its references filled in.
 const versions = {};

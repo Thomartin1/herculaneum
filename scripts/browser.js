@@ -3,8 +3,10 @@
 import { chromium, firefox, webkit } from 'playwright-core';
 import { guard } from './guard.js';
 import { runNode } from './test.js';
+import { buildApp } from './build.js';
 
 if (guard()) process.exit(1);
+await buildApp();
 try {
   const b = await chromium.launch({ channel: 'chrome', headless: true });
   console.log(`Google Chrome ${b.version()}`);

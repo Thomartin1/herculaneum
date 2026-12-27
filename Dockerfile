@@ -1,5 +1,14 @@
 # One process, one data folder (/data). Run exactly one container per data folder: the database is SQLite.
 # Node 26 LTS, pinned by digest so the image cannot move under a deploy; move the digest on purpose (docs/DEPLOY.md, Upgrades).
+# The build stage compiles the React pages (npm run build: dist/app.js for browsers, dist/ssr.mjs for the server); the running image keeps only what it serves.
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY app ./app
+COPY scripts/build.js ./scripts/build.js
+RUN node scripts/build.js
+
 FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=4180 HERC_DATA=/data NODE_NO_WARNINGS=1
@@ -11,6 +20,7 @@ COPY cli ./cli
 COPY templates ./templates
 COPY legal ./legal
 COPY web ./web
+COPY --from=build /app/dist ./dist
 # Readable by the unprivileged user whatever the file modes were on the machine that built the image.
 RUN chmod -R a+rX /app && mkdir /data && chown node:node /data
 USER node

@@ -9,3 +9,4 @@ bench/results
 
 # Local agent docs: gitignored, never committed or published
 docs/agent/
+dist

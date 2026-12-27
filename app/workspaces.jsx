@@ -1,0 +1,45 @@
+import { useState } from 'react';
+import { Header, postJson } from './shell.jsx';
+
+export function Workspaces({ who, theme, list = [], current = null, mode = 'single' }) {
+  const [err, setErr] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState('member');
+  const [name, setName] = useState(current?.name ?? '');
+  const [domain, setDomain] = useState(current?.joinDomain ?? '');
+  const [nw, setNw] = useState('');
+  const admin = current?.role === 'admin';
+  const W = current?.id ?? '';
+  async function done(p, b) {
+    setErr('');
+    const r = await postJson(p, b);
+    if (r.ok) location.reload(); else setErr(r.b.message || r.b.error || 'That did not work.');
+  }
+  const leave = (m) => { if (confirm('Remove this person from the workspace? Documents shared with them by name stay shared.')) done(`/api/workspaces/${W}/members/remove`, { user: m.id }); };
+  const person = (m) => (
+    <li key={m.id}><b>{m.name}</b>{m.id === who.id ? <>{' '}<small>(you)</small></> : null}{' '}<span className="badge">{m.role}</span>
+      {admin || m.id === who.id ? <>{' '}<button onClick={() => leave(m)}>{m.id === who.id ? 'Leave' : 'Remove'}</button></> : null}
+      {admin && m.id !== who.id ? <>{' '}<button onClick={() => done(`/api/workspaces/${W}/members`, { user: m.id, role: m.role === 'admin' ? 'member' : 'admin' })}>{`Make ${m.role === 'admin' ? 'member' : 'admin'}`}</button></> : null}</li>
+  );
+  return (
+    <>
+      <Header who={who} theme={theme} />
+      <main><p id="err" className="bad" role="alert">{err}</p>
+        {!current ? <p>You are not in a workspace.</p> : <>
+          {list.length > 1 ? <p className="row">{list.map((w, i) => <span key={w.id}>{i ? ' · ' : ''}<a href={`/workspaces?w=${encodeURIComponent(w.id)}`}>{current.id === w.id ? <b>{w.name}</b> : w.name}</a></span>)}</p> : null}
+          <h2>{current.name}</h2>
+          <ul className="list">{current.members.map(person)}{current.invites.map((i) => <li key={`i${i.id}`}>{i.email}{' '}<span className="badge">{`invited as ${i.role}`}</span>{' '}<button onClick={() => done(`/api/workspaces/${W}/members/remove`, { invite: Number(i.id) })}>Cancel</button></li>)}</ul>
+          {admin ? <><h3>Add someone</h3>
+            <form className="row" onSubmit={(ev) => { ev.preventDefault(); done(`/api/workspaces/${W}/members`, { user: email, role }); }}><input id="email" type="email" required placeholder="Email address" aria-label="Email address" value={email} onChange={(ev) => setEmail(ev.target.value)} /><select id="role" aria-label="Role" value={role} onChange={(ev) => setRole(ev.target.value)}><option>member</option><option>admin</option></select><button className="primary">Add</button></form>
+            <p><small>No email is sent. Without an account yet, they join when they first sign in with this address.</small></p>
+            <h3>Settings</h3>
+            <form onSubmit={(ev) => { ev.preventDefault(); done(`/api/workspaces/${W}`, { name, ...(mode === 'multi' ? { joinDomain: domain } : {}) }); }}>
+              <p><label>Name <input id="name" maxLength={80} required value={name} onChange={(ev) => setName(ev.target.value)} /></label></p>
+              {mode === 'multi' ? <p><label>Anyone with an address at this domain joins automatically (empty: invitation only) <input id="domain" placeholder="acme.com" value={domain} onChange={(ev) => setDomain(ev.target.value)} /></label></p> : null}
+              <p><button>Save</button></p></form></> : null}</>}
+        {mode === 'multi' ? <><h3>New workspace</h3>
+          <form className="row" onSubmit={async (ev) => { ev.preventDefault(); const r = await postJson('/api/workspaces', { name: nw }); if (r.ok) location.href = `/workspaces?w=${r.b.id}`; else setErr(r.b.message || r.b.error || 'That did not work.'); }}><input id="nw" maxLength={80} required placeholder="Name" aria-label="Workspace name" value={nw} onChange={(ev) => setNw(ev.target.value)} /><button>Create</button></form></> : null}
+      </main>
+    </>
+  );
+}

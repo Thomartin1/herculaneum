@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildApp } from './build.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -22,7 +23,8 @@ export function runNode(args, { capture = false, env = {} } = {}) {
   });
 }
 
-export function runTests({ capture = false, extra = [] } = {}) {
+export async function runTests({ capture = false, extra = [] } = {}) {
+  await buildApp(); // the tests load dist/ssr.mjs and dist/app.js
   const files = extra.length ? [] : fs.readdirSync(path.join(ROOT, 'test')).filter((f) => f.endsWith('.test.js')).sort().map((f) => path.join('test', f));
   return runNode(['--test', ...(capture ? ['--test-reporter=tap'] : []), ...extra, ...files], { capture });
 }

@@ -1,0 +1,2 @@
+// What the frame shows in place of the browser's blocked page when a document tries to open another one (the server pages carry the same words in src/ui.js).
+export const NOTICE = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><body style="font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:#444;background:#fff"><p><b>Herculaneum stopped this document from opening another page.</b></p><p>Documents shown here cannot send anything outside or show an outside page.</p>';

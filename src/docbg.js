@@ -6,7 +6,7 @@ import { parse } from 'parse5';
 import { NAMED } from './colour-names.js';
 
 // A reading runs on the server's one thread, for every viewer and every read-only link request, on text anyone can upload. Every scan below is a
-// single pass (no regex with a lookahead that rescans, no recursion on depth), and these caps keep what is left bounded.
+// linear scan (the node walk is iterative; rule scanning recurses into @media, @supports and @layer at most MAX_NEST levels, each body scanned once per level; no regex has a lookahead that rescans), and these caps keep what is left bounded.
 const MAX_HTML = 1_000_000; // only the start of a page is read: its rules and root attributes come first
 const MAX_CSS = 400_000; // a document with more style than this reads as none
 const MAX_VALUE = 2000; // a longer declaration is one this reader will not settle

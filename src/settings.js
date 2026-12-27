@@ -1,4 +1,4 @@
-export const TERMS_VERSION = '2026-12-24';
+export const TERMS_VERSION = '2026-12-26';
 // Server settings that are not about sign-in (those are in auth.js). Read from the environment; see .env.example.
 export function serverSettings(env = process.env) {
   const s = (k) => (env[k] ?? '').trim();
@@ -24,6 +24,12 @@ export function serverSettings(env = process.env) {
     accessLog: s('HERC_ACCESS_LOG') === '1',
     operator: s('HERC_OPERATOR'),
     contact: s('HERC_CONTACT'),
+    address: s('HERC_ADDRESS'), // postal address of the operator, for the legal notice
+    phone: s('HERC_PHONE'),
+    registration: s('HERC_REGISTRATION'), // register court and number, and VAT number, for the legal notice; unset when there are none
+    director: s('HERC_DIRECTOR'), // for a company, the person who represents it in the legal notice; unset for an individual
+    host: s('HERC_HOST'), // hosting provider, named on the privacy page as receiving the data
+    mailProvider: s('HERC_MAIL_PROVIDER'),
     cacheBytes: n('HERC_CACHE_MB', 64) * 1e6,
   };
 }

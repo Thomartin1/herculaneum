@@ -6,3 +6,6 @@ _to_delete
 .pherc.json
 .worktrees
 bench/results
+
+# Local agent docs: gitignored, never committed or published
+docs/agent/

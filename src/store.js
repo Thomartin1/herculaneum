@@ -89,6 +89,12 @@ const MIGRATIONS = [
   // 4: embedded files stored once (assets.js). Each document counts the ones it has ever used.
   `CREATE TABLE assets (hash TEXT PRIMARY KEY, prefix TEXT NOT NULL, data BLOB NOT NULL);
    CREATE TABLE doc_assets (doc_id TEXT NOT NULL, hash TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (doc_id, hash));`,
+  // 5: deleting a document (F59). A row hides the document from everyone; purged_at is set once its content is erased.
+  // The row never holds content: it is the server-wide record of who deleted which document, and when.
+  `CREATE TABLE deleted_docs (doc_id TEXT PRIMARY KEY, at INTEGER NOT NULL, by TEXT NOT NULL, purged_at INTEGER);`,
+  // 6: documents hidden by an account deletion keep a keyed fingerprint of the owner's address (until purged), so that an
+  // erasure request can still find them once the account, and so the address, is gone.
+  `ALTER TABLE deleted_docs ADD COLUMN owner_fp TEXT; CREATE INDEX deleted_docs_fp ON deleted_docs (owner_fp) WHERE owner_fp IS NOT NULL;`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -100,7 +106,7 @@ export class SqliteStore {
     this.file = file;
     if (file !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
     this.db = new DatabaseSync(file);
-    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
     this._q = new Map();
     this._depth = 0;
     this._migrate();
@@ -225,7 +231,7 @@ export class SqliteStore {
   docIds() { return this.q('SELECT id FROM documents ORDER BY created_at, id').all().map((r) => r.id); }
   countDocs() { return Number(this.q('SELECT COUNT(*) AS n FROM documents').get().n); }
   docIdsOf(user) { return this.q('SELECT doc_id AS id FROM doc_members WHERE user_id = ?').all(user).map((r) => r.id); }
-  docIdByLink(token) { return this.q('SELECT doc_id AS id FROM doc_props WHERE link_token = ? AND doc_id NOT IN (SELECT doc_id FROM takedowns)').get(token)?.id ?? null; }
+  docIdByLink(token) { return this.q('SELECT doc_id AS id FROM doc_props WHERE link_token = ? AND doc_id NOT IN (SELECT doc_id FROM takedowns) AND doc_id NOT IN (SELECT doc_id FROM deleted_docs)').get(token)?.id ?? null; }
   /**
    * What a person may see, without loading any document: their own memberships, plus (when `company` is true)
    * what is open to everyone in one of their workspaces. Agents never get the latter.
@@ -234,9 +240,9 @@ export class SqliteStore {
     return this.q(`
       SELECT d.id, d.title, d.rev, d.blocks, d.updated_at AS updatedAt, m.role AS own, m.agent AS agent, pr.collection AS collection, d.workspace_id AS workspace,
              CASE WHEN $company = 1 AND d.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE user_id = $user AND role <> 'removed') THEN pr.company_role END AS company
-      FROM (SELECT doc_id FROM doc_members WHERE user_id = $user
+      FROM (SELECT doc_id FROM doc_members WHERE user_id = $user AND doc_id NOT IN (SELECT doc_id FROM deleted_docs)
             UNION SELECT w.id FROM workspace_members wm JOIN documents w ON w.workspace_id = wm.workspace_id JOIN doc_props o ON o.doc_id = w.id
-                  WHERE $company = 1 AND wm.user_id = $user AND wm.role <> 'removed' AND o.company_role IS NOT NULL) v
+                  WHERE $company = 1 AND wm.user_id = $user AND wm.role <> 'removed' AND o.company_role IS NOT NULL AND w.id NOT IN (SELECT doc_id FROM deleted_docs)) v
       JOIN documents d INDEXED BY documents_list ON d.id = v.doc_id
       LEFT JOIN doc_members m ON m.doc_id = d.id AND m.user_id = $user
       LEFT JOIN doc_props pr ON pr.doc_id = d.id
@@ -280,10 +286,60 @@ export class SqliteStore {
   workspaceInvitesFor(email) { return this.q('SELECT id, workspace_id AS workspaceId, role, invited_by AS by FROM workspace_invites WHERE email = ?').all(email).map((r) => ({ ...r })); }
   deleteWorkspaceInvite(id) { this.q('DELETE FROM workspace_invites WHERE id = ?').run(id); }
 
+  // ---------- deleting a document ----------
+  isHidden(docId) { return !!this.q('SELECT 1 FROM deleted_docs WHERE doc_id = ?').get(docId); }
+  hideDoc(docId, by, at, ownerFp = null) { this.q('INSERT OR IGNORE INTO deleted_docs (doc_id, at, by, owner_fp) VALUES (?, ?, ?, ?)').run(docId, at, by, ownerFp); }
+  /** A document deleted earlier by its owner: tie it to the address now that the owner is erasing the account. */
+  setOwnerFp(docId, ownerFp) { this.q('UPDATE deleted_docs SET owner_fp = ? WHERE doc_id = ? AND owner_fp IS NULL AND purged_at IS NULL').run(ownerFp, docId); }
+  docsHiddenFor(ownerFp) { return this.q('SELECT doc_id AS id FROM deleted_docs WHERE owner_fp = ? AND purged_at IS NULL ORDER BY doc_id').all(ownerFp).map((r) => r.id); }
+  /** What a workspace's deleted documents still store, and which they are, oldest deletion first. */
+  hiddenUsage(ws) {
+    const r = this.q('SELECT COUNT(*) AS docs, COALESCE(SUM(d.html_bytes + d.history_bytes), 0) AS bytes FROM documents d JOIN deleted_docs x ON x.doc_id = d.id WHERE d.workspace_id = ?').get(ws);
+    const a = this.q('SELECT COALESCE(SUM(a.bytes), 0) AS bytes FROM documents d JOIN deleted_docs x ON x.doc_id = d.id JOIN doc_assets a ON a.doc_id = d.id WHERE d.workspace_id = ?').get(ws);
+    return { docs: Number(r.docs), bytes: Number(r.bytes) + Number(a.bytes) };
+  }
+  hiddenIn(ws) { return this.q('SELECT d.id FROM documents d JOIN deleted_docs x ON x.doc_id = d.id WHERE d.workspace_id = ? ORDER BY x.at, d.id').all(ws).map((r) => r.id); }
+  /** False when the document was not hidden, or its content is already erased. */
+  unhideDoc(docId) { return this.q('DELETE FROM deleted_docs WHERE doc_id = ? AND purged_at IS NULL').run(docId).changes > 0; }
+  /** Documents hidden and not yet erased, oldest first. */
+  hiddenDocs() { return this.q('SELECT doc_id AS id, at, by FROM deleted_docs WHERE purged_at IS NULL ORDER BY at, doc_id').all().map((r) => ({ ...r })); }
+  deletionLog() { return this.q('SELECT doc_id AS id, at, by, purged_at AS purgedAt FROM deleted_docs ORDER BY at, doc_id').all().map((r) => ({ ...r })); }
+  /**
+   * Erase everything a document holds, and what only it uses (its saved texts, embedded files). With secure_delete on,
+   * SQLite overwrites the removed bytes; the checkpoint then empties the write-ahead log, which would still hold them.
+   * The audit and revision triggers refuse deletes, so they are lifted for this one transaction.
+   */
+  purgeDoc(docId, by, at, { compact = true } = {}) {
+    this.tx(() => {
+      const run = (sql, ...a) => this.db.prepare(sql).run(...a);
+      this.db.exec('DROP TRIGGER audit_no_delete; DROP TRIGGER revisions_no_delete');
+      run('DELETE FROM blobs WHERE hash IN (SELECT html_hash FROM keyframes WHERE doc_id = ?) AND hash NOT IN (SELECT html_hash FROM keyframes WHERE doc_id <> ?)', docId, docId);
+      run('DELETE FROM assets WHERE hash IN (SELECT hash FROM doc_assets WHERE doc_id = ?) AND hash NOT IN (SELECT hash FROM doc_assets WHERE doc_id <> ?)', docId, docId);
+      for (const t of ['documents WHERE id', 'revisions WHERE doc_id', 'keyframes WHERE doc_id', 'proposals WHERE doc_id', 'comments WHERE doc_id', 'invites WHERE doc_id', 'doc_props WHERE doc_id',
+        'notifications WHERE doc_id', 'tombstones WHERE doc_id', 'lineage WHERE doc_id', 'audit WHERE doc_id', 'doc_members WHERE doc_id', 'doc_text WHERE doc_id', 'doc_assets WHERE doc_id',
+        'takedowns WHERE doc_id', 'reports WHERE doc_id']) run(`DELETE FROM ${t} = ?`, docId);
+      this.db.exec(`CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+        CREATE TRIGGER revisions_no_delete BEFORE DELETE ON revisions BEGIN SELECT RAISE(ABORT, 'revisions are append-only'); END;`);
+      this.q('INSERT INTO deleted_docs (doc_id, at, by, purged_at) VALUES (?, ?, ?, ?) ON CONFLICT(doc_id) DO UPDATE SET purged_at = excluded.purged_at, owner_fp = NULL').run(docId, at, by, at);
+    });
+    this._q.clear();
+    if (this.file === ':memory:' || !compact) return; // making room in the middle of a request must not rewrite the whole file: the admin commands compact
+    // secure_delete only zeroes what is freed from now on: a database used before it was on may hold older copies in free
+    // pages, and VACUUM rewrites the file without them. The checkpoint then empties the log, which holds the old pages.
+    this.db.exec('VACUUM');
+    const c = this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    if (c.busy) throw new Error('the document is erased, but the write-ahead log could not be emptied while another program was reading: run the purge again');
+  }
+  /** The workspace made for a person is named after them ("<name>'s space"); a chosen name is left alone. */
+  renameOwnSpaces(user, name) { this.q("UPDATE workspaces SET name = ? WHERE created_by = ? AND name LIKE '%''s space'").run(`${name}'s space`, user); }
+  /** Changes at each commit by another connection (the admin tool, beside a running server); never by this one. */
+  dataVersion() { return Number(this.db.prepare('PRAGMA data_version').get().data_version); }
+  deleteNotificationsOf(user) { this.q('DELETE FROM notifications WHERE user_id = ?').run(user); }
+
   // ---------- usage, moderation ----------
   usage(ws) {
-    const r = this.q('SELECT COUNT(*) AS docs, COALESCE(SUM(html_bytes + history_bytes), 0) AS bytes FROM documents INDEXED BY documents_usage WHERE workspace_id = ?').get(ws);
-    const a = this.q('SELECT COALESCE(SUM(a.bytes), 0) AS bytes FROM documents d INDEXED BY documents_usage JOIN doc_assets a ON a.doc_id = d.id WHERE d.workspace_id = ?').get(ws);
+    const r = this.q('SELECT COUNT(*) AS docs, COALESCE(SUM(html_bytes + history_bytes), 0) AS bytes FROM documents INDEXED BY documents_usage WHERE workspace_id = ? AND id NOT IN (SELECT doc_id FROM deleted_docs)').get(ws);
+    const a = this.q('SELECT COALESCE(SUM(a.bytes), 0) AS bytes FROM documents d INDEXED BY documents_usage JOIN doc_assets a ON a.doc_id = d.id WHERE d.workspace_id = ? AND d.id NOT IN (SELECT doc_id FROM deleted_docs)').get(ws);
     return { docs: Number(r.docs), bytes: Number(r.bytes) + Number(a.bytes) };
   }
   addHistoryBytes(docId, n) { this.q('UPDATE documents SET history_bytes = history_bytes + ? WHERE id = ?').run(n, docId); }

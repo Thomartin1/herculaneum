@@ -10,7 +10,7 @@
 //               to run like this on anything but a loopback address. The CLI uses a key file from the data folder.
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createMailer } from './mail.js';
 import { cleanEmail, isEmail } from './emails.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,6 +26,13 @@ import { setSessionCookie } from 'better-auth/cookies';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 export const isLoopback = (h) => LOOPBACK.has(h);
 const CLI_CLIENT = 'herc-cli';
+/** A terminal signs in as an agent by asking for the scope `agent:<name>`; no other scope is accepted. 'browser' and 'pherc' name channels, so no agent may take them. */
+export const AGENT_SCOPE = 'agent:';
+export const agentName = (scope) => {
+  if (typeof scope !== 'string' || !scope.startsWith(AGENT_SCOPE)) return null;
+  const n = scope.slice(AGENT_SCOPE.length).trim();
+  return /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(n) && !['browser', 'pherc'].includes(n.toLowerCase()) ? n : null;
+};
 export { isEmail };
 export const MIN_PASSWORD = 12;
 const CLAUDE_ISSUER = 'https://identity.anthropic.com/users';
@@ -122,7 +129,9 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   const file = dataDir ? path.join(dataDir, 'auth.db') : ':memory:';
   if (dataDir) fs.mkdirSync(dataDir, { recursive: true });
   const db = new DatabaseSync(file);
+  db.exec('PRAGMA secure_delete = ON'); // a deleted account's rows are overwritten, not left in free pages
   if (dataDir) { db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL'); fs.chmodSync(file, 0o600); }
+  db.exec('CREATE TABLE IF NOT EXISTS herc_device_session (token TEXT PRIMARY KEY, agent TEXT, created_at INTEGER NOT NULL)');
   const localKey = config.local ? keyFile(dataDir, 'local.key') : null;
   const allowed = (email) => !config.domains.length || config.domains.includes(cleanEmail(email).split('@')[1]);
   const send = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from)) : null;
@@ -163,10 +172,11 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     }] : []),
   ];
 
+  const secret = config.secret || keyFile(dataDir, 'auth.secret');
   const auth = betterAuth({
     appName: 'Herculaneum',
     baseURL: url, basePath: '/api/auth',
-    secret: config.secret || keyFile(dataDir, 'auth.secret'),
+    secret,
     database: db,
     telemetry: { enabled: false },
     logger: { level: 'error' },
@@ -209,11 +219,33 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       },
     },
     hooks: {
-      // A suspended person may hold no session, but the device flow is checked here too: nothing is approved on their behalf.
       before: createAuthMiddleware(async (c) => {
-        if (!c.path.startsWith('/device')) return;
-        const s = await getSessionFromCtx(c).catch(() => null);
-        if (s && (gate.suspended?.(s.user.id) || !s.user.emailVerified)) throw new APIError('FORBIDDEN', { message: 'This account is suspended' });
+        // A terminal asks for a scope that is either nothing or an agent name: the person reads exactly this on the approval page.
+        if (c.path === '/device/code' && c.body?.scope !== undefined && !agentName(c.body.scope)) throw new APIError('BAD_REQUEST', { error: 'invalid_scope', error_description: 'An agent name has 1 to 40 letters, digits, spaces, dots, dashes or underscores, and is not "browser" or "pherc".' });
+        if (c.path.startsWith('/device')) {
+          const s = await getSessionFromCtx(c).catch(() => null);
+          // A suspended person may hold no session, but the device flow is checked here too: nothing is approved on their behalf.
+          if (s && (gate.suspended?.(s.user.id) || !s.user.emailVerified)) throw new APIError('FORBIDDEN', { message: 'This account is suspended' });
+        }
+        // The session can arrive as a bearer header (any case of the scheme, as the bearer plugin reads it) or as the signed session cookie that
+        // get-session hands bearer clients on refresh. Both are read here, before the plugin turns one into the other.
+        const h = c.request?.headers ?? c.headers;
+        const decode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+        const given = h?.get('authorization') ?? '';
+        // The context's own reader, so that a quoted value or a space before the `=` is read exactly as the session lookup will read it.
+        const signed = await c.getSignedCookie(c.context.authCookies.sessionToken.name, c.context.secret).catch(() => null);
+        const tokens = [given.slice(0, 7).toLowerCase() === 'bearer ' ? decode(given.slice(7).trim()).split('.')[0] : null, signed || null].filter(Boolean);
+        const tagged = tokens.map((t) => db.prepare('SELECT agent FROM herc_device_session WHERE token = ?').get(t)).find(Boolean);
+        if (!tagged) return;
+        // A terminal never approves another sign-in: a stolen token must not mint more of them. An agent's session also reaches
+        // nothing else of the sign-in system (a password, a linked account), only its own session.
+        if (c.path === '/device/approve' || c.path === '/device/deny') throw new APIError('FORBIDDEN', { message: 'do this in the browser' });
+        if (tagged.agent && !['/get-session', '/sign-out'].includes(c.path)) throw new APIError('FORBIDDEN', { message: 'an agent sign-in cannot do this' });
+      }),
+      after: createAuthMiddleware(async (c) => {
+        if (c.path !== '/device/token') return;
+        const out = c.context.returned;
+        if (typeof out?.access_token === 'string') db.prepare('INSERT OR REPLACE INTO herc_device_session (token, agent, created_at) VALUES (?, ?, ?)').run(out.access_token, agentName(out.scope), Date.now());
       }),
     },
     plugins: [
@@ -246,6 +278,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     ],
   });
   await (await getMigrations(auth.options)).runMigrations();
+  db.exec('DELETE FROM herc_device_session WHERE token NOT IN (SELECT token FROM session)'); // a session that expired or was signed out takes its tag with it
   const ctx = await auth.$context;
 
   const internal = ctx.internalAdapter;
@@ -258,6 +291,8 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   };
   const byEmail = async (email) => (await internal.findUserByEmail(cleanEmail(email)))?.user ?? null;
 
+  /** A session made by the device flow is a terminal's, whatever carries it; `agent` is its name when it signed in as one. */
+  const deviceTag = (token) => { const r = db.prepare('SELECT agent FROM herc_device_session WHERE token = ?').get(token); return { terminal: !!r, agent: r?.agent ?? null }; };
   const sameKey = (given) => { const a = Buffer.from(given); const b = Buffer.from(localKey); return a.length === b.length && timingSafeEqual(a, b); };
   return {
     url, local: config.local, localKey,
@@ -265,6 +300,8 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     /** Can a stranger create an account here? A company provider decides for itself who it knows. */
     open,
     handler: toNodeHandler(auth),
+    /** What the deletion log keeps of an address: it lets an admin find a deleted account's documents, and reveals nothing without this server's secret. */
+    fingerprint(email) { return createHmac('sha256', secret).update(`address:${cleanEmail(email)}`).digest('hex'); },
     /** True when the request carries this machine's local key (the CLI, local mode only). */
     hasLocalKey(req) {
       const h = req.headers.authorization ?? '';
@@ -273,7 +310,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     /** The signed-in person ({id, email, name}) or null. Checked on every request, so a domain that is removed loses access at once. */
     async user(req) {
       const s = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
-      return s && s.user.emailVerified && allowed(s.user.email) ? { id: s.user.id, email: cleanEmail(s.user.email), name: s.user.name, signedInAt: new Date(s.session.createdAt).getTime() } : null;
+      return s && s.user.emailVerified && allowed(s.user.email) ? { id: s.user.id, email: cleanEmail(s.user.email), name: s.user.name, signedInAt: new Date(s.session.createdAt).getTime(), ...deviceTag(s.session.token) } : null;
     },
     async findByEmail(email) { const u = (await ctx.internalAdapter.findUserByEmail(cleanEmail(email)))?.user; return u ? { id: u.id, email: u.email, name: u.name } : null; },
     async findById(id) { const u = await ctx.internalAdapter.findUserById(id); return u ? { id: u.id, email: u.email, name: u.name } : null; },

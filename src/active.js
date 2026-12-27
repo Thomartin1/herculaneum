@@ -25,3 +25,31 @@ export function touchesActive(before, after) {
   const a = activeParts(before), b = activeParts(after);
   return a.length !== b.length || a.some((x, i) => x !== b[i]);
 }
+
+const COLOUR = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|\bhwb\(|\boklch\(|\bcolor\b|\bbackground|\bfill\b|\bstroke\b|--[\w-]+\s*:/i;
+const declarations = (part) => part.replace(/<\/?style[^>]*>/gi, '').split(/[;{}]/).map((s) => s.trim()).filter(Boolean);
+const only = (xs, ys) => { const left = [...ys]; return xs.filter((x) => { const i = left.indexOf(x); if (i < 0) return true; left.splice(i, 1); return false; }); };
+
+/**
+ * What a change to a page touches among the things a reader may want to look at twice, in words for a person:
+ * { colours, styles, script, links }, each true when some script, style or sensitive attribute differs.
+ * A differing declaration that names a colour sets colours, any other sets styles, so one item can set both; script and links are the ones that warrant a warning.
+ */
+export function activeChanges(before, after) {
+  const a = activeParts(before), b = activeParts(after);
+  const gone = only(a, b), added = only(b, a);
+  const out = { colours: false, styles: false, script: false, links: false };
+  for (const part of [...gone, ...added]) {
+    if (part.startsWith('<style')) continue;
+    if (part.startsWith('<script') || /^\w+@on/.test(part) || /^script@src=/.test(part)) out.script = true;
+    else out.links = true;
+  }
+  const styleA = gone.filter((x) => x.startsWith('<style')), styleB = added.filter((x) => x.startsWith('<style'));
+  if (styleA.length || styleB.length) {
+    const da = styleA.flatMap(declarations), db = styleB.flatMap(declarations);
+    const differing = [...only(da, db), ...only(db, da)];
+    if (differing.some((d) => COLOUR.test(d))) out.colours = true;
+    if (differing.some((d) => !COLOUR.test(d))) out.styles = true;
+  }
+  return out;
+}

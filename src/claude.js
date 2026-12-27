@@ -16,9 +16,11 @@ Prefer the smallest op that does the job. A tone or style change is many "replac
 const REGEN = `You maintain a proposed edit to an HTML document. The document changed after the edit was written, so part of it no longer applies.
 Re-derive the edit from its original intent against the CURRENT blocks provided.
 Reply with JSON only, one of:
-  {"ops":[ ... ]}                          a full replacement list
+  {"ops":[ ... ]}                          a full replacement list (only for a revision without items)
   {"items":{"<index>":[ops] | null}}       only for the stale op indices (null drops that op); the other ops stay as they are
+  {"itemOps":{"<item index>":[ops] | null}}  only for the stale items of a revision that has items (null drops the item); every edit stays in its item
   {"obsolete":"short reason"}              the intent no longer makes sense (target deleted, already done)
+A revision that has items (original_items, each with its own ops) answers with itemOps (or "items" of op indices) only, never a flat "ops" list: keep each edit in the item it came from, and never move an edit to another item. stale_item_numbers says which items to redo.
 If a block was split, merged or moved, "lineage" in the conflict says where its content went.
 ${OPS}`;
 
@@ -26,6 +28,12 @@ const COMMENT = `You are a collaborator on an HTML document. Someone wrote a com
 Decide: answer in words, or propose an edit, or both. Reply with JSON only:
   {"reply":"short answer or confirmation"}                                          just talk
   {"reply":"...","intent":"what the edit achieves","kind":"restyle"|"typo"|null,"ops":[ ... ]}   propose an edit (a person will review it)
+  {"reply":"...","intent":"...","unit":"the part of the page, in a few words","items":[{"title":"short, plain","summary":"what a reader will notice, one or two sentences","ops":[ ... ]}]}
+A reviewer approves a revision one comment at a time, so write one revision per part of the page (the unit: "the simulation", "the pricing table") and one item per comment it answers.
+Name the unit in words a reader of the page would use. The title and summary say what changes on the page (colours, wording, a new button), never block ids, ops or code.
+An item holds every edit that has to land together (a button and the script behind it); items must also work alone, so two items never edit the same text.
+A new comment on a part that already has your open revision is one more item of that revision (your_open_revisions lists them with their unit and items; your_open_proposal is the one that already holds this thread): send the new item with that revision's exact unit, or the same comment again to replace its item.
+At most 6 items in a revision; with more comments, write several revisions.
 Never claim an edit is applied: it is only a proposal. Do not touch blocks that are unrelated to the request.
 ${OPS}`;
 
@@ -48,17 +56,17 @@ const cfg = ({ apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.HERC_
 
 export function claudeRegenerator(opts) {
   const c = cfg(opts);
-  return ({ proposal, conflict, blocks, staleItems }) => ask({
+  return ({ proposal, conflict, blocks, staleItems, staleItemNumbers }) => ask({
     ...c, system: REGEN,
-    payload: { intent: proposal.intent, kind: proposal.kind, original_ops: proposal.ops, stale_op_indices: staleItems, why_it_no_longer_applies: conflict, current_blocks: blocks },
+    payload: { intent: proposal.intent, kind: proposal.kind, original_ops: proposal.items ? undefined : proposal.ops, original_items: proposal.items, stale_op_indices: staleItems, stale_item_numbers: staleItemNumbers, why_it_no_longer_applies: conflict, current_blocks: blocks },
   });
 }
 
 /** Answers @mentions and replies in threads where the agent already has a proposal open. */
 export function claudeCommentResponder(opts) {
   const c = cfg(opts);
-  return ({ doc, thread, comment, anchor, block, openProposal }) => ask({
+  return ({ doc, thread, comment, anchor, block, openProposal, openRevisions }) => ask({
     ...c, system: COMMENT,
-    payload: { document_title: doc.title, thread, new_comment: comment, anchor, anchored_block: block, your_open_proposal: openProposal },
+    payload: { document_title: doc.title, thread, new_comment: comment, anchor, anchored_block: block, your_open_proposal: openProposal, your_open_revisions: openRevisions },
   });
 }

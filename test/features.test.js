@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Engine } from '../src/engine.js';
 import { SqliteStore } from '../src/store.js';
 import { migrateLegacy } from '../src/migrate.js';
-import { sha256 } from '../src/ops.js';
+import { sha256, ingest, applyOps } from '../src/ops.js';
 
 const HTML = `<h1>Report</h1>
 <section><h2>Intro</h2><p>Alpha beta.</p><p>Gamma delta.</p></section>
@@ -38,6 +38,25 @@ test('history is ops + keyframes, and every revision replays to its recorded has
   assert.deepEqual(h.filter((x) => x.keyframe).map((x) => x.rev), [1, 5, 10]);
   for (const [rev, html] of Object.entries(snaps)) assert.equal(e.at(id, Number(rev)), html);
   assert.ok(e.verify(id).ok);
+});
+
+// Source: every revision replays to the hash recorded for it (stateAt and verify refuse a history that does not). A rewrite recorded
+// before rewrites kept the whole doctype has no `doctype` field. Each stored text below is what the code before that change stored for
+// the push before it: the doctype's name only, and a byte-order mark read as the page's first text.
+test('a rewrite recorded before rewrites kept the whole doctype still replays to the text it stored', () => {
+  const recorded = [
+    ['<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Reading list</title></head>\n<body>\n<h1>Reading list</h1>\n<p>Three books for March.</p>\n</body>\n</html>\n',
+      '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Reading list</title></head>\n<body>\n<h1 data-b="b1">Reading list</h1>\n<p data-b="b2">Three books for March.</p>\n\n\n</body></html>'],
+    ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">\n<HTML>\n<HEAD><TITLE>Reading list</TITLE></HEAD>\n<BODY>\n<H1>Reading list</H1>\n<P>Three books for March, and one for April.\n</BODY>\n</HTML>\n',
+      '<!DOCTYPE html><html><head><title>Reading list</title></head>\n<body>\n<h1 data-b="b1">Reading list</h1>\n<p data-b="b2">Three books for March, and one for April.\n\n\n</p></body></html>'],
+    ['\uFEFF<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Reading list</title></head>\n<body>\n<h1>Reading list</h1>\n<p>Four books for April.</p>\n</body>\n</html>\n',
+      '<html lang="en"><head></head><body>\uFEFF\n\n<meta charset="utf-8"><title>Reading list</title>\n\n<h1 data-b="b1">Reading list</h1>\n<p data-b="b3">Four books for April.</p>\n\n\n</body></html>'],
+  ];
+  let state = ingest('<h1>Reading list</h1>\n<p>Three books for March.</p>\n');
+  for (const [html, stored] of recorded) {
+    state = applyOps(state, [{ op: 'rewrite', html }], { checkExpect: false, trusted: true }).state;
+    assert.equal(state.html, stored);
+  }
 });
 
 test('cost: a small edit on a big document costs about the size of the edit, not the document', () => {

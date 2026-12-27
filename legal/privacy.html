@@ -1,20 +1,32 @@
 <h1>Privacy</h1>
 <p>Version {{VERSION}}</p>
 <p><b>Draft. Have it reviewed by a lawyer before opening this service to the public.</b></p>
-<p>{{OPERATOR}} is responsible for the personal data processed here. Contact: {{CONTACT}}.</p>
-<h2>What is stored</h2>
-<ul>
-<li>Your name and email address, and if you use one, a hash of your password.</li>
-<li>The version of the terms you accepted when you first signed in, and the date.</li>
-<li>Sessions, with the IP address and browser they came from.</li>
-<li>The documents, comments and suggestions you create, and their full history.</li>
-<li>A log of actions on each document, which cannot be edited.</li>
-</ul>
+<h2>Who is responsible</h2>
+<p>{{OPERATOR}}, {{ADDRESS}}, is the controller of the personal data processed here. Contact: {{CONTACT}}.</p>
+<h2>What is stored, and for how long</h2>
+<table>
+<tr><th>Data</th><th>Kept</th></tr>
+<tr><td>Account: your name, your email address and, if you set one, a hash of your password; the terms version you accepted and the date</td><td>While your account exists; erasing the account removes all of this except the terms version and date you accepted, which stay under a pseudonymous identifier</td></tr>
+<tr><td>Sessions, with the IP address and browser they came from</td><td>Until they expire or you sign out</td></tr>
+<tr><td>Documents, comments, suggestions and the full history of changes, with the name of who made each</td><td>While the document exists, then in backups for up to 5 weeks</td></tr>
+<tr><td>Documents you alone owned when you erased your account</td><td>Hidden until erased for good, on your request or to free space. A keyed fingerprint of your email address (not the address itself) stays beside them so that your request can be answered; it goes when they are erased</td></tr>
+<tr><td>A log of actions on each document, which cannot be edited</td><td>As long as the document</td></tr>
+<tr><td>Access logs: time, method, page, status and duration from the application (without addresses, and with the secret part of a share link hidden), and the web server's own log, which can include the visitor's IP address</td><td>Rotated by size, keeping at most the last 50 MB of each: days to weeks</td></tr>
+<tr><td>Reports of a page, with the reason you wrote. The report is stored without any address, but the mail the operator receives about it names your account address if you were signed in</td><td>As long as the service runs: handling a report marks it handled and does not delete it</td></tr>
+<tr><td>Backups of all of the above</td><td>5 weeks: 7 daily and 4 weekly copies. A backup is not edited, so erased data leaves the backups when they expire</td></tr>
+</table>
 <h2>Why</h2>
-<p>To run the service you asked for, to keep it secure, and to meet legal duties. The operator also gets one mail for each new account, with its address. There is no advertising and no tracking. One cookie keeps you signed in.</p>
+<p>To run the service you asked for (contract), to keep it secure and prevent abuse (the operator's legitimate interest) and to meet legal duties. The operator also gets one mail for each new account, with its address, and one for each report. There is no advertising and no tracking. Two cookies: one keeps you signed in, and one remembers the look you pick in this browser (herc_theme, kept one year, set only when you use the theme menu).</p>
 <h2>Who receives it</h2>
-<p>People you share with; the company hosting the server; the mail provider for sign-in links; Cloudflare, whose Turnstile check on the sign-up and sign-in forms receives your IP address and browser details to tell people from bots; Have I Been Pwned, which receives only the first five characters of a hash of a password you set, to refuse passwords known from breaches; the sign-in provider you choose (Google, Claude or your employer); and, only for comments addressed to an AI agent, the provider of the model, which receives the comment, its thread and the relevant part of the document.</p>
-<h2>How long, and your rights</h2>
-<p>Data is kept while your account exists. On erasure your account is deleted and your name in histories is replaced by a random one; the history itself, including text you wrote in shared documents, is kept. You can ask for access, correction, export or erasure at {{CONTACT}}, and complain to your data protection authority.</p>
-<h2>Still to complete</h2>
-<p>Legal entity, hosting provider and country, mail provider, transfers outside the EU, backup retention period.</p>
+<ul>
+<li>People you share with, who see what you share and your name.</li>
+<li>The hosting provider of the server: {{HOST}}. The server is in a data centre in France. The provider stores everything above and acts only on the operator's instructions.</li>
+<li>The mail provider that sends sign-in links and operator mails: {{MAILPROVIDER}}. It receives your email address and the message.</li>
+<li>Cloudflare, whose Turnstile check on the sign-up and sign-in forms receives your IP address and browser details to tell people from bots.</li>
+<li>Have I Been Pwned, which receives only the first five characters of a hash of a password you set, to refuse passwords known from breaches.</li>
+<li>The sign-in provider you choose (Google, Claude or your employer), if any; Google and Claude are based in the United States.</li>
+<li>Only for comments addressed to an AI agent, and only where the operator has turned it on: the provider of the model, which receives the comment, its thread and the relevant part of the document.</li>
+</ul>
+<p>The operator aims to keep data in the European Union. Cloudflare, Have I Been Pwned, the AI model provider (Anthropic, which receives comments and document parts when the agent is on) and, if you choose them to sign in, Google and Claude may process the data they receive outside it, under the safeguards their own terms describe.</p>
+<h2>Your rights and how to use them</h2>
+<p>You have the right to access your data, correct it, export it, have it erased, object to its use and limit it. Write to {{CONTACT}} from the address of your account; the operator answers within one month. On erasure your account is deleted and your name in histories is replaced by a random one; the history itself, including text you wrote in documents shared with others, is kept for them. Documents you alone own are deleted as when you delete a document yourself: they disappear for everyone and their public links stop working, but the operator can still bring them back until they are erased for good, on your request or to free space. Write to {{CONTACT}} to have them erased. You can also complain to a data protection authority, in particular in the EU country where you live or work, or where you think the law was broken. The authority responsible for the operator is the Berlin Commissioner for Data Protection and Freedom of Information (Berliner Beauftragte für Datenschutz und Informationsfreiheit), Alt-Moabit 59-61, 10555 Berlin, Germany, datenschutz-berlin.de.</p>

@@ -15,7 +15,8 @@
     "bench": "node scripts/guard.js && node bench/run.js",
     "check": "node scripts/check.js",
     "try": "node scripts/try.js",
-    "test:browser": "node scripts/browser.js"
+    "test:browser": "node scripts/browser.js",
+    "test:live": "node scripts/test.js test/live/pwned.test.js"
   },
   "engines": {
     "node": ">=22.13"

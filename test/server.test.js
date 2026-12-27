@@ -3,18 +3,20 @@ import assert from 'node:assert/strict';
 import { startServer } from '../src/server.js';
 
 async function boot() {
-  const { server, port, auth } = await startServer({ port: 0 });
+  const { server, port, auth, engine } = await startServer({ port: 0 });
   const base = `http://127.0.0.1:${port}`;
   const call = async (method, p, body, user = 'me') => {
     const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', 'x-herc-user': user, authorization: `Bearer ${auth.localKey}` }, body: body ? JSON.stringify(body) : undefined });
     const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
     return { status: r.status, body: j };
   };
-  return { server, call, base, auth };
+  // Accepting is refused to every bearer token, the local key included, so these tests reach the engine's own rules (who may approve what) directly; test/agent.test.js covers the HTTP refusal and the browser path.
+  const accept = (id, b, user = 'me') => { const out = engine.accept(id, user, { seenVersion: b.seenVersion, items: b.items ?? null }); return { status: out.ok ? 200 : out.reason === 'forbidden' ? 403 : 409, body: out }; };
+  return { server, call, accept, base, auth };
 }
 
 test('server: push, propose, overlap warning, accept, stale refusal, history', async () => {
-  const { server, call } = await boot();
+  const { server, call, accept } = await boot();
   try {
     assert.equal((await call('GET', '/health')).body.ok, true);
     const d = (await call('POST', '/api/docs', { title: 'T', html: '<h1>A</h1><p>one</p><p>two</p>' })).body;
@@ -26,9 +28,9 @@ test('server: push, propose, overlap warning, accept, stale refusal, history', a
     assert.equal(p1.status, 201);
     assert.equal(p2.body.warnings.length, 1);
     assert.equal(p2.body.proposal.overlaps[0].proposalId, 'p1');
-    assert.equal((await call('POST', '/api/proposals/p1/accept', { seenVersion: 1 }, 'claude')).status, 403, 'agents cannot approve');
-    assert.equal((await call('POST', '/api/proposals/p1/accept', { seenVersion: 1 })).status, 200);
-    const stale = await call('POST', '/api/proposals/p2/accept', { seenVersion: 1 });
+    assert.equal((await accept('p1', { seenVersion: 1 }, 'claude')).status, 403, 'agents cannot approve');
+    assert.equal((await accept('p1', { seenVersion: 1 })).status, 200);
+    const stale = await accept('p2', { seenVersion: 1 });
     assert.equal(stale.status, 409);
     assert.equal(stale.body.reason, 'stale');
     const doc = (await call('GET', '/api/docs/d1')).body;
@@ -39,7 +41,7 @@ test('server: push, propose, overlap warning, accept, stale refusal, history', a
 });
 
 test('server: bad input is a 4xx, never a crash; pages render; docs render sandboxed', async () => {
-  const { server, call } = await boot();
+  const { server, call, accept } = await boot();
   try {
     assert.equal((await call('POST', '/api/docs', { title: 'x' })).status, 400);
     assert.equal((await call('GET', '/api/docs/nope')).status, 404);
@@ -56,7 +58,7 @@ test('server: bad input is a 4xx, never a crash; pages render; docs render sandb
 });
 
 test('server: comments, revert, restore, verify, partial accept, rewrite, preview', async () => {
-  const { server, call, base, auth } = await boot();
+  const { server, call, accept, base, auth } = await boot();
   try {
     await call('POST', '/api/docs', { title: 'T', html: '<h1>A</h1><p>one</p><p>two</p>' });
     await call('POST', '/api/docs/d1/members', { user: 'marie', role: 'commenter' });
@@ -70,7 +72,7 @@ test('server: comments, revert, restore, verify, partial accept, rewrite, previe
     const p = (await call('POST', '/api/docs/d1/proposals', { intent: 'x', ops: [{ op: 'replace', block: 'b2', html: 'uno' }, { op: 'replace', block: 'b3', html: 'dos' }] }, 'marie')).body.proposal;
     const pv = await call('GET', `/api/proposals/${p.id}/preview?items=1`);
     assert.match(pv.body.html, /dos/); assert.doesNotMatch(pv.body.html, /uno/);
-    assert.equal((await call('POST', `/api/proposals/${p.id}/accept`, { seenVersion: 1, items: [1] })).body.remaining, 1);
+    assert.equal((await accept(p.id, { seenVersion: 1, items: [1] })).body.remaining, 1);
 
     const rw = await call('POST', '/api/docs/d1/rewrite', { html: '<h1>A</h1><p>one</p><p>dos</p><p>new</p>' });
     assert.equal(rw.status, 200);
@@ -94,7 +96,7 @@ test('server: comments, revert, restore, verify, partial accept, rewrite, previe
 
 // A requester's own approval never covers a change to what runs or where the page points, however the ops are split or chosen.
 test('server: a commenter cannot approve their own script, style or link change, the owner can; plain text still self-approves', async () => {
-  const { server, call } = await boot();
+  const { server, call, accept } = await boot();
   try {
     await call('POST', '/api/docs', { title: 'T', html: '<h1>A</h1><p>one</p><p>two</p><p><a href="https://example.com/a">link</a></p><script>var n = 1;</script><style>p{color:red}</style><form action="/ok"><button>go</button></form>' });
     await call('POST', '/api/docs/d1/members', { user: 'marie', role: 'commenter' });
@@ -113,15 +115,15 @@ test('server: a commenter cannot approve their own script, style or link change,
     for (const [name, op] of Object.entries(risky)) {
       const p = (await call('POST', '/api/docs/d1/proposals', { intent: 'tweak', ops: [op] }, 'marie')).body.proposal;
       assert.ok(p, name);
-      assert.equal((await call('POST', `/api/proposals/${p.id}/accept`, { seenVersion: p.version }, 'marie')).status, 403, `commenter must not approve: ${name}`);
-      assert.equal((await call('POST', `/api/proposals/${p.id}/accept`, { seenVersion: p.version })).status, 200, `the owner approves: ${name}`);
+      assert.equal((await accept(p.id, { seenVersion: p.version }, 'marie')).status, 403, `commenter must not approve: ${name}`);
+      assert.equal((await accept(p.id, { seenVersion: p.version })).status, 200, `the owner approves: ${name}`);
     }
     const undone = (await call('POST', '/api/docs/d1/proposals', { intent: 'two steps', ops: [
       { op: 'patch', block: script, find: 'exfil.invalid', replace: 'other.invalid' }, { op: 'patch', block: script, find: 'other.invalid', replace: 'exfil.invalid' }] }, 'marie')).body.proposal;
     assert.ok(undone, 'the second step undoes the first, so the whole proposal changes nothing');
-    assert.equal((await call('POST', `/api/proposals/${undone.id}/accept`, { seenVersion: undone.version, items: [0] }, 'marie')).status, 403, 'the first step alone changes the script');
-    assert.equal((await call('POST', `/api/proposals/${undone.id}/accept`, { seenVersion: undone.version, items: [0] })).status, 200, 'the owner may take it');
+    assert.equal((await accept(undone.id, { seenVersion: undone.version, items: [0] }, 'marie')).status, 403, 'the first step alone changes the script');
+    assert.equal((await accept(undone.id, { seenVersion: undone.version, items: [0] })).status, 200, 'the owner may take it');
     const plain = (await call('POST', '/api/docs/d1/proposals', { intent: 'typo', ops: [{ op: 'replace', block: idOf(/<p data-b="(b\d+)">one/), html: 'won' }] }, 'marie')).body.proposal;
-    assert.equal((await call('POST', `/api/proposals/${plain.id}/accept`, { seenVersion: plain.version }, 'marie')).status, 200, 'a text-only edit is still self-approvable');
+    assert.equal((await accept(plain.id, { seenVersion: plain.version }, 'marie')).status, 200, 'a text-only edit is still self-approvable');
   } finally { server.close(); }
 });

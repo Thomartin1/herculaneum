@@ -237,12 +237,14 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         const tokens = [given.slice(0, 7).toLowerCase() === 'bearer ' ? decode(given.slice(7).trim()).split('.')[0] : null, signed || null].filter(Boolean);
         const tagged = tokens.map((t) => db.prepare('SELECT agent FROM herc_device_session WHERE token = ?').get(t)).find(Boolean);
         if (!tagged) return;
-        // A terminal never approves another sign-in: a stolen token must not mint more of them. An agent's session also reaches
-        // nothing else of the sign-in system (a password, a linked account), only its own session.
+        // A terminal never approves another sign-in: a stolen token must not mint more of them. Any device-flow session, named agent or not,
+        // reaches nothing else of the sign-in system (a password, a linked account, the list of sessions), only its own session.
         if (c.path === '/device/approve' || c.path === '/device/deny') throw new APIError('FORBIDDEN', { message: 'do this in the browser' });
-        if (tagged.agent && !['/get-session', '/sign-out'].includes(c.path)) throw new APIError('FORBIDDEN', { message: 'an agent sign-in cannot do this' });
+        if (!['/get-session', '/sign-out'].includes(c.path)) throw new APIError('FORBIDDEN', { message: 'a terminal sign-in cannot do this' });
       }),
       after: createAuthMiddleware(async (c) => {
+        // A session's token is its bearer credential: no answer lists it, to anyone, so that one stolen session cannot lead to the others.
+        if (c.path === '/list-sessions' && Array.isArray(c.context.returned)) return c.json(c.context.returned.map(({ token, ...rest }) => rest));
         if (c.path !== '/device/token') return;
         const out = c.context.returned;
         if (typeof out?.access_token === 'string') db.prepare('INSERT OR REPLACE INTO herc_device_session (token, agent, created_at) VALUES (?, ?, ?)').run(out.access_token, agentName(out.scope), Date.now());

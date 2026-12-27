@@ -33,7 +33,7 @@ function world({ env = `SMTP_URL=smtps://u:p@mail.example.org\nHERC_NOTIFY=ops@e
   fs.copyFileSync(path.join(DEPLOY, 'herc-update.sh'), path.join(scripts, 'herc-update.sh'));
   fs.chmodSync(path.join(scripts, 'herc-update.sh'), 0o755);
   const log = path.join(root, 'calls.log');
-  stub(scripts, 'herc-backup.sh', `echo "backup lock-held=$HERC_LOCK_HELD" >> '${log}'; [ -z "$FAKE_BACKUP_FAILS" ] || exit 1`);
+  stub(scripts, 'herc-backup.sh', `echo "backup lock-held=$HERC_LOCK_HELD no-mail=$HERC_NO_MAIL" >> '${log}'; [ -z "$FAKE_BACKUP_FAILS" ] || exit 1`);
   fs.writeFileSync(path.join(scripts, 'herc-mail.py'), `import sys\nopen(${JSON.stringify(log)}, 'a').write('mail ' + sys.argv[2] + ': ' + sys.argv[3] + '\\n')\n`);
   stub(bin, 'flock', 'exit 0');
   stub(bin, 'sleep', 'exit 0');
@@ -76,7 +76,7 @@ test('a newer verified release is backed up, pulled by digest, started and prune
     const r = w.run();
     assert.equal(r.status, 0, r.stderr);
     const verify = at(r.calls, /^cosign verify-attestation .*refs\/tags\/v0\\\.10\\\.0\$ ghcr\.io\/thomartin1\/herculaneum@sha256:2{64}$/);
-    const backup = at(r.calls, /^backup lock-held=1$/);
+    const backup = at(r.calls, /^backup lock-held=1 no-mail=1$/);
     const pull = at(r.calls, /^docker pull ghcr\.io\/thomartin1\/herculaneum@sha256:2{64}$/);
     const up = at(r.calls, /^docker compose .* up -d --no-build --pull never app$/);
     const prune = at(r.calls, /^docker rmi ghcr\.io\/thomartin1\/herculaneum@sha256:0{64}$/);
@@ -192,6 +192,7 @@ test('a failing backup stops the update before the pull, is retried hourly and i
     const first = w.run({ FAKE_BACKUP_FAILS: '1' });
     assert.equal(first.status, 1);
     assert.equal(count(first.calls, /^docker pull|up -d/), 0);
+    assert.equal(count(first.calls, /^backup lock-held=1 no-mail=1$/), 1, 'the backup is told not to mail its own failure');
     assert.equal(count(first.calls, /^mail .*the backup before the update failed/), 1);
     assert.equal(count(w.run({ FAKE_BACKUP_FAILS: '1' }).calls, /^backup /), 1, 'within the hour the backup is not run again');
     w.ageRetry(3700);

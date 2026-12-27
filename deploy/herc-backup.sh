@@ -22,41 +22,11 @@ cleanup() {
     $COMPOSE exec -T app rm -rf "/data/backups/$STAMP" >/dev/null 2>&1 || true
   fi
 }
-# herc-update.sh holds this lock while it runs and exports HERC_LOCK_HELD, so its own backup does not wait for itself.
-if [ -z "${HERC_LOCK_HELD:-}" ]; then
-  exec 9>"${HERC_LOCK:-/run/herc-lock}"
-  flock 9
-fi
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-# A power cut or SIGKILL skips every trap, so staging copies left by an earlier run are removed here; the app
-# container's leftovers are removed before this run's backup starts, below.
-rm -rf /var/backups/herc-staging
 
 mail_alert() {
-  # Sends one plain mail through the mailbox in SMTP_URL; the text carries no secret.
-  python3 -I - "$ENV_FILE" "$1" <<'PY'
-import smtplib, sys, urllib.parse
-from email.message import EmailMessage
-# Values keep no trailing newline or quotes, and an empty line counts as unset.
-env = {}
-for l in open(sys.argv[1]):
-    l = l.strip()
-    if not l or l.startswith("#") or "=" not in l:
-        continue
-    k, v = l.split("=", 1)
-    env[k.strip()] = v.strip().strip("\"'")
-env = {k: v for k, v in env.items() if v}
-u = urllib.parse.urlsplit(env["SMTP_URL"])
-msg = EmailMessage()
-msg["From"] = env.get("MAIL_FROM") or urllib.parse.unquote(u.username)
-msg["To"] = env.get("HERC_NOTIFY") or env.get("HERC_CONTACT", "")
-msg["Subject"] = "Herculaneum backup problem"
-msg.set_content(sys.argv[2] + "\n")
-with smtplib.SMTP_SSL(u.hostname, u.port or 465) as s:
-    s.login(urllib.parse.unquote(u.username), urllib.parse.unquote(u.password))
-    s.send_message(msg)
-PY
+  python3 -I "$(dirname "$0")/herc-mail.py" "$ENV_FILE" "Herculaneum backup problem" "$1"
 }
 
 fail() {
@@ -64,6 +34,16 @@ fail() {
   mail_alert "$1" || echo "herc-backup: the alert mail could not be sent" >&2
   exit 1
 }
+
+# herc-update.sh holds this lock while it runs and exports HERC_LOCK_HELD, so its own backup does not wait for itself.
+# An update that holds it for more than 15 minutes is a failure worth a mail, not a reason to skip the night's copy silently.
+if [ -z "${HERC_LOCK_HELD:-}" ]; then
+  exec 9>"${HERC_LOCK:-/run/herc-lock}"
+  flock -w 900 9 || fail "the backup waited 15 minutes for an update to finish"
+fi
+# A power cut or SIGKILL skips every trap, so staging copies left by an earlier run are removed here; the app
+# container's leftovers are removed before this run's backup starts, below.
+rm -rf /var/backups/herc-staging
 
 USE=$(df --output=pcent / | tail -n 1 | tr -dc '0-9')
 [ "$USE" -gt 80 ] && mail_alert "The server disk is ${USE} % full." || true

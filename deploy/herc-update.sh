@@ -22,8 +22,8 @@ COMPOSE="docker compose -f $APP/compose.cloud.yaml"
 umask 077
 mkdir -p "$STATE"
 
-# One run at a time, and never during the nightly backup: both clear /var/backups/herc-staging and restart nothing
-# else, so they share this lock. The backup this script starts is told it already has it.
+# One run at a time, and never during the nightly backup: an update restarting the app in the middle of a backup would
+# break the backup's exec and cp, so both take this lock. The backup this script starts is told it already has it.
 exec 9>"${HERC_LOCK:-/run/herc-lock}"
 flock -n 9 || exit 0
 export HERC_LOCK_HELD=1
@@ -40,6 +40,15 @@ env_set() {
   grep -v '^HERC_IMAGE=' "$ENV_FILE" > "$tmp" || true
   [ -z "$1" ] || echo "HERC_IMAGE=$1" >> "$tmp"
   mv "$tmp" "$ENV_FILE"
+}
+# Starts the app on image $1 and succeeds only if the container really runs it (a compose file that predates the
+# HERC_IMAGE line would silently restart the old image) and answers $3 within $2 seconds.
+up_ok() {
+  $COMPOSE up -d --no-build --pull never app || return 1
+  want=$(docker image inspect --format '{{.Id}}' "$1") || return 1
+  have=$(docker inspect --format '{{.Image}}' "$($COMPOSE ps -q app | head -n 1)") || return 1
+  [ "$want" = "$have" ] || return 1
+  healthy "$2" "$3"
 }
 healthy() {
   end=$(( $(date +%s) + $1 ))
@@ -60,8 +69,8 @@ PREV_REF=$(env_get)
 [ -n "$PREV_REF" ] || PREV_REF=$(docker inspect --format '{{.Image}}' "$RUNNING")
 CURRENT=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$PREV_REF" 2>/dev/null || true)
 
-AUTH="Authorization: Bearer $(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$REPO_PATH:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
-TAG=$(curl -fsS -H "$AUTH" "https://ghcr.io/v2/$REPO_PATH/tags/list?n=1000" | python3 -I -c '
+AUTH="Authorization: Bearer $(curl -fsS --max-time 60 "https://ghcr.io/token?service=ghcr.io&scope=repository:$REPO_PATH:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
+TAG=$(curl -fsS --max-time 60 -H "$AUTH" "https://ghcr.io/v2/$REPO_PATH/tags/list?n=1000" | python3 -I -c '
 import sys, json, re
 cur = tuple(int(x) for x in re.findall(r"\d+", sys.argv[1])[:3]) or (0, 0, 0)
 best = max(((tuple(map(int, m.groups())), t) for t in json.load(sys.stdin).get("tags") or [] if (m := re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", t))), default=None)
@@ -70,7 +79,7 @@ if best and best[0] > cur:
 ' "$CURRENT")
 [ -n "$TAG" ] || exit 0
 
-DIGEST=$(curl -fsSI -H "$AUTH" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$REPO_PATH/manifests/$TAG" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')
+DIGEST=$(curl -fsS --max-time 60I -H "$AUTH" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$REPO_PATH/manifests/$TAG" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')
 case "$DIGEST" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "herc-update: no digest for $TAG" >&2; exit 1 ;; esac
 [ "$(cat "$STATE/skip" 2>/dev/null || true)" != "$DIGEST" ] || exit 0
 
@@ -90,15 +99,13 @@ fi
 
 docker pull "$IMAGE@$DIGEST" >/dev/null
 env_set "$IMAGE@$DIGEST"
-$COMPOSE up -d --no-build --pull never app
-if ! healthy "$HEALTH_SECONDS" "$HEALTH_PATH"; then
+if ! up_ok "$IMAGE@$DIGEST" "$HEALTH_SECONDS" "$HEALTH_PATH"; then
   skip "$DIGEST"
   env_set "$PREV_REF"
-  $COMPOSE up -d --no-build --pull never app
-  if healthy "$HEALTH_SECONDS" /health; then
-    alert "Release $TAG failed its health check and was rolled back: the server runs the previous version again."
+  if up_ok "$PREV_REF" "$HEALTH_SECONDS" /health; then
+    alert "Release $TAG did not start healthy and was rolled back: the server runs the previous version again."
   else
-    alert "Release $TAG failed its health check and the previous version is not healthy either: the database may have been upgraded. Restore the backup taken just before the update (docs/DEPLOY.md, Backups and restore)."
+    alert "Release $TAG did not start healthy and the previous version is not healthy either: the database may have been upgraded. Restore the backup taken just before the update (docs/DEPLOY.md, Backups and restore)."
   fi
   exit 1
 fi

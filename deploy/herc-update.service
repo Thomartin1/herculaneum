@@ -6,4 +6,5 @@ After=network-online.target docker.service
 [Service]
 Type=oneshot
 StateDirectory=herc-update
+TimeoutStartSec=30min
 ExecStart=/usr/local/sbin/herc-update.sh

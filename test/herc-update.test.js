@@ -48,8 +48,10 @@ esac`);
   stub(bin, 'docker', `echo "docker $*" >> '${log}'
 case "$*" in
   *"compose "*" ps -q app"*) echo cid ;;
+  *"compose "*" up "*) [ -z "$FAKE_UP_FAILS" ] || ! grep -q '${D('2')}' '${app}/.env'; exit $? ;;
   *"compose "*" exec "*) [ -z "$FAKE_ALL_UNHEALTHY" ] || exit 1; [ -z "$FAKE_NEW_UNHEALTHY" ] || ! grep -q '${D('2')}' '${app}/.env'; exit $? ;;
-  "inspect --format {{.Image}} "*) echo 'sha256:${'a'.repeat(64)}' ;;
+  "inspect --format {{.Image}} "*) if [ -z "$FAKE_STALE_COMPOSE" ] && grep -q '${D('2')}' '${app}/.env'; then echo 'sha256:${'b'.repeat(64)}'; else echo 'sha256:${'a'.repeat(64)}'; fi ;;
+  "image inspect --format {{.Id}} "*) case "$*" in *${D('2')}) echo 'sha256:${'b'.repeat(64)}' ;; *) echo 'sha256:${'a'.repeat(64)}' ;; esac ;;
   "image inspect "*) echo '${current}' ;;
   "image ls "*) printf '${OLD}\\n${NEW}\\n${IMAGE}@${D('0')}\\n' ;;
 esac
@@ -117,7 +119,7 @@ test('an unhealthy release is rolled back to the previous digest, mailed, and no
     assert.equal(first.status, 1);
     assert.match(w.envFile(), new RegExp(`^HERC_IMAGE=${OLD}$`, 'm'), 'the pin is the previous digest again');
     assert.equal(count(first.calls, /up -d --no-build --pull never app$/), 2, 'started on the new image, then on the previous one');
-    assert.equal(count(first.calls, /^mail Herculaneum update problem: Release v0\.10\.0 failed its health check and was rolled back/), 1);
+    assert.equal(count(first.calls, /^mail Herculaneum update problem: Release v0\.10\.0 did not start healthy and was rolled back/), 1);
     assert.equal(count(first.calls, /^docker rmi /), 0, 'a failed update prunes nothing');
     const second = w.run({ FAKE_NEW_UNHEALTHY: '1' });
     assert.equal(count(second.calls, /^backup /), 1, 'no second backup or update for the same digest');
@@ -140,5 +142,27 @@ test('without a pin, the running image is what a rollback returns to and the oth
     assert.equal(r.status, 1);
     assert.deepEqual(w.envFile().split('\n').filter((l) => l.startsWith('HERC_IMAGE=')), [`HERC_IMAGE=sha256:${'a'.repeat(64)}`], 'one pin, the image that was running');
     assert.match(w.envFile(), /^HERC_DOMAIN=docs\.example\.org$/m);
+  } finally { w.done(); }
+});
+
+test('a failing docker compose up on the new image is rolled back and mailed, like an unhealthy one', () => {
+  const w = world();
+  try {
+    const r = w.run({ FAKE_UP_FAILS: '1' });
+    assert.equal(r.status, 1);
+    assert.match(w.envFile(), new RegExp(`^HERC_IMAGE=${OLD}$`, 'm'));
+    assert.equal(count(r.calls, /up -d --no-build --pull never app$/), 2);
+    assert.equal(count(r.calls, /^mail .*rolled back/), 1);
+  } finally { w.done(); }
+});
+
+test('a container that still runs the old image after the restart is not reported as installed', () => {
+  const w = world();
+  try {
+    const r = w.run({ FAKE_STALE_COMPOSE: '1' });
+    assert.equal(r.status, 1);
+    assert.match(w.envFile(), new RegExp(`^HERC_IMAGE=${OLD}$`, 'm'));
+    assert.equal(count(r.calls, /^docker image prune/), 0);
+    assert.equal(count(r.calls, /^mail /), 1);
   } finally { w.done(); }
 });

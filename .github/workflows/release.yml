@@ -1,7 +1,8 @@
 # Builds the image for a release tag vX.Y.Z, pushes it to the GitHub container registry by digest and attests its build
 # provenance. The server's update timer (deploy/herc-update.sh) installs only an image whose attestation names this
-# workflow at that tag. The `release` environment accepts only v* tags and waits for its reviewer's approval, so no
-# job starts until the repository owner approves. No secret is stored here: the registry login uses the job's own token.
+# workflow at that tag. The `release` environment accepts only v* tags and waits for its reviewer's approval, so the
+# image is not built until the repository owner approves. The tests run first in a read-only job, so no dependency
+# install script runs where the registry and attestation rights are held. No secret is stored here: the registry login uses the job's own token.
 name: release
 on:
   push:
@@ -9,14 +10,10 @@ on:
 permissions:
   contents: read
 jobs:
-  release:
+  test:
     runs-on: ubuntu-latest
-    environment: release
     permissions:
       contents: read
-      packages: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +28,19 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci
       - run: npm test
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build and push by digest
         id: image
         env:

@@ -58,9 +58,15 @@ healthy() {
     sleep 3
   done
 }
-# A release that failed or was refused is not retried on every run: the same digest is skipped until its marker is
-# removed (rm "$STATE/skip") or a newer release appears.
+# A release that did not start healthy is not tried again: its digest is skipped until a newer release appears (or
+# rm "$STATE/skip"). A release that could not be verified, backed up or pulled may fail from a passing fault, so it is
+# retried at most once an hour and mailed once.
 skip() { printf %s "$1" > "$STATE/skip"; }
+retry_later() {
+  [ "$(cut -d' ' -f1 "$STATE/retry" 2>/dev/null || true)" = "$DIGEST" ] || alert "$1 It will be tried again every hour."
+  printf '%s %s\n' "$DIGEST" "$(date +%s)" > "$STATE/retry"
+  exit 1
+}
 
 cd "$APP"
 RUNNING=$($COMPOSE ps -q app | head -n 1)
@@ -82,6 +88,7 @@ if best and best[0] > cur:
 DIGEST=$(curl -fsSI --max-time 60 -H "$AUTH" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$REPO_PATH/manifests/$TAG" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p')
 case "$DIGEST" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "herc-update: no digest for $TAG" >&2; exit 1 ;; esac
 [ "$(cat "$STATE/skip" 2>/dev/null || true)" != "$DIGEST" ] || exit 0
+if [ "$(cut -d' ' -f1 "$STATE/retry" 2>/dev/null || true)" = "$DIGEST" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$STATE/retry") )) -lt 3600 ]; then exit 0; fi
 
 # The identity must be the release workflow of this repository at this very tag, so a digest that was attested for
 # another tag, another workflow or another repository is refused.
@@ -91,14 +98,14 @@ if ! cosign verify-attestation --type slsaprovenance1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp "(?i)^https://github\\.com/$REPO_RE/\\.github/workflows/release\\.yml@refs/tags/$TAG_RE\$" \
   "$IMAGE@$DIGEST" >/dev/null 2>&1; then
-  skip "$DIGEST"
-  alert "Release $TAG was not installed: its build attestation could not be verified for this repository's release workflow. The server still runs the previous version."
-  exit 1
+  retry_later "Release $TAG was not installed: its build attestation could not be verified for this repository's release workflow. The server still runs the previous version."
 fi
 
-"$HERE/herc-backup.sh" || { echo "herc-update: the backup before the update failed" >&2; exit 1; }
+# The backup mails its own failures except when this script runs it: one mail per release comes from retry_later.
+HERC_NO_MAIL=1 "$HERE/herc-backup.sh" || retry_later "Release $TAG was not installed: the backup before the update failed."
 
-docker pull "$IMAGE@$DIGEST" >/dev/null
+docker pull "$IMAGE@$DIGEST" >/dev/null || retry_later "Release $TAG was not installed: its image could not be pulled."
+rm -f "$STATE/retry"
 env_set "$IMAGE@$DIGEST"
 if ! up_ok "$IMAGE@$DIGEST" "$HEALTH_SECONDS" "$HEALTH_PATH"; then
   skip "$DIGEST"

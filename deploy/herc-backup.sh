@@ -31,7 +31,7 @@ mail_alert() {
 
 fail() {
   echo "herc-backup: $1" >&2
-  mail_alert "$1" || echo "herc-backup: the alert mail could not be sent" >&2
+  [ -n "${HERC_NO_MAIL:-}" ] || mail_alert "$1" || echo "herc-backup: the alert mail could not be sent" >&2
   exit 1
 }
 

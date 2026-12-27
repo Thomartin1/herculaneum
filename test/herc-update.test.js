@@ -33,7 +33,7 @@ function world({ env = `SMTP_URL=smtps://u:p@mail.example.org\nHERC_NOTIFY=ops@e
   fs.copyFileSync(path.join(DEPLOY, 'herc-update.sh'), path.join(scripts, 'herc-update.sh'));
   fs.chmodSync(path.join(scripts, 'herc-update.sh'), 0o755);
   const log = path.join(root, 'calls.log');
-  stub(scripts, 'herc-backup.sh', `echo "backup lock-held=$HERC_LOCK_HELD" >> '${log}'`);
+  stub(scripts, 'herc-backup.sh', `echo "backup lock-held=$HERC_LOCK_HELD" >> '${log}'; [ -z "$FAKE_BACKUP_FAILS" ] || exit 1`);
   fs.writeFileSync(path.join(scripts, 'herc-mail.py'), `import sys\nopen(${JSON.stringify(log)}, 'a').write('mail ' + sys.argv[2] + ': ' + sys.argv[3] + '\\n')\n`);
   stub(bin, 'flock', 'exit 0');
   stub(bin, 'sleep', 'exit 0');
@@ -62,8 +62,10 @@ exit 0`);
     });
     return { status: r.status, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [] };
   };
+  // Moves the last failure back in time, as the passing of an hour would.
+  const ageRetry = (seconds) => { const f = path.join(root, 'state', 'retry'); const [d, t] = fs.readFileSync(f, 'utf8').trim().split(' '); fs.writeFileSync(f, `${d} ${Number(t) - seconds}\n`); };
   const envFile = () => fs.readFileSync(path.join(app, '.env'), 'utf8');
-  return { run, envFile, done: () => fs.rmSync(root, { recursive: true, force: true }) };
+  return { run, ageRetry, envFile, done: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 const at = (calls, re) => calls.findIndex((c) => re.test(c));
 const count = (calls, re) => calls.filter((c) => re.test(c)).length;
@@ -164,5 +166,37 @@ test('a container that still runs the old image after the restart is not reporte
     assert.match(w.envFile(), new RegExp(`^HERC_IMAGE=${OLD}$`, 'm'));
     assert.equal(count(r.calls, /^docker image prune/), 0);
     assert.equal(count(r.calls, /^mail /), 1);
+  } finally { w.done(); }
+});
+
+test('a refused release is looked at again after an hour, installed once it verifies, and mailed only once', () => {
+  const w = world();
+  try {
+    w.run({ FAKE_COSIGN_EXIT: '1' });
+    w.ageRetry(1800);
+    assert.equal(count(w.run({ FAKE_COSIGN_EXIT: '1' }).calls, /^cosign /), 1, 'half an hour later nothing is tried (the log keeps every run)');
+    w.ageRetry(1900);
+    const still = w.run({ FAKE_COSIGN_EXIT: '1' });
+    assert.equal(count(still.calls, /^cosign /), 2, 'an hour later it is tried again');
+    assert.equal(count(still.calls, /^mail /), 1, 'and fails without a second mail');
+    w.ageRetry(3600);
+    const ok = w.run();
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(w.envFile(), new RegExp(`^HERC_IMAGE=${NEW}$`, 'm'));
+  } finally { w.done(); }
+});
+
+test('a failing backup stops the update before the pull, is retried hourly and is mailed once', () => {
+  const w = world();
+  try {
+    const first = w.run({ FAKE_BACKUP_FAILS: '1' });
+    assert.equal(first.status, 1);
+    assert.equal(count(first.calls, /^docker pull|up -d/), 0);
+    assert.equal(count(first.calls, /^mail .*the backup before the update failed/), 1);
+    assert.equal(count(w.run({ FAKE_BACKUP_FAILS: '1' }).calls, /^backup /), 1, 'within the hour the backup is not run again');
+    w.ageRetry(3700);
+    const again = w.run({ FAKE_BACKUP_FAILS: '1' });
+    assert.equal(count(again.calls, /^backup /), 2);
+    assert.equal(count(again.calls, /^mail /), 1);
   } finally { w.done(); }
 });

@@ -1,0 +1,26 @@
+# Runs npm run check (the tests and the bench) on every pull request and on every push to main, on the Node the project pins.
+# Needs no secret and runs nothing from a fork with write access: never switch this trigger to pull_request_target.
+# npm run test:browser is not run here: it needs Chrome plus Firefox and WebKit downloads and is run by hand before a release.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npm run check

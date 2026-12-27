@@ -49,16 +49,32 @@ test('a stranger finds the front page, signs up with an emailed link, lands on t
   await page.locator('#ts input[name="cf-turnstile-response"]').waitFor({ state: 'attached', ...WAIT });
   await page.waitForFunction(() => document.querySelector('#ts input[name="cf-turnstile-response"]')?.value, null, WAIT);
   await page.getByLabel('Email').fill('ann.lefevre@example.org');
-  await page.getByRole('button', { name: 'Email me a confirmation link' }).click();
+  await page.getByRole('button', { name: 'Email me a link' }).click();
   await page.getByText('Check your mail', { exact: false }).waitFor(WAIT);
   assert.equal(mail.length, 1);
   assert.equal(await page.getByRole('alert').textContent(), '', 'no error shown');
 
   await page.goto(mail[0].text.match(/https?:\S+/)[0]);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('heading', { name: 'Herculaneum' }).waitFor(WAIT);
+  assert.equal(await page.getByLabel('Password').count(), 1, 'the link opens a page that asks for a password');
+  await page.getByLabel('Password').fill('une-phrase-peu-probable-93');
+  await page.getByRole('button', { name: 'Save and sign in' }).click();
   await page.getByRole('link', { name: 'Account' }).waitFor(WAIT);
   assert.equal(new URL(page.url()).pathname, '/', 'signed in, the home page shows their documents, not the front page');
   assert.equal(await page.getByText('Get an account').count(), 0);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.waitForURL(/\/login/, WAIT);
+  await page.goto(`${base}/`);
+  await page.getByRole('heading', { name: /Share an HTML page/ }).waitFor(WAIT);
+
+  // Back later: email, password and the captcha at /login.
+  await page.goto(`${base}/login`);
+  await page.getByRole('button', { name: 'No password yet, or forgot it?' }).waitFor(WAIT);
+  await page.waitForFunction(() => document.querySelector('#ts input[name="cf-turnstile-response"]')?.value, null, WAIT);
+  await page.getByLabel('Email').fill('ann.lefevre@example.org');
+  await page.getByLabel('Password').fill('une-phrase-peu-probable-93');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('link', { name: 'Account' }).waitFor(WAIT);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.waitForURL(/\/login/, WAIT);
   await page.goto(`${base}/`);
@@ -92,7 +108,7 @@ test('real siteverify refuses a link when Cloudflare says the check failed (live
     await page.goto(`http://127.0.0.1:${refusing.port}/`);
     await page.waitForFunction(() => document.querySelector('#ts input[name="cf-turnstile-response"]')?.value, null, { timeout: 30000 });
     await page.getByLabel('Email').fill('ann.lefevre@example.org');
-    await page.getByRole('button', { name: 'Email me a confirmation link' }).click();
+    await page.getByRole('button', { name: 'Email me a link' }).click();
     await page.getByRole('alert').filter({ hasText: /.+/ }).waitFor(WAIT);
     assert.equal(mail.length, before, 'no mail is sent when siteverify says no');
   } finally { await context.close(); refusing.server.close(); }

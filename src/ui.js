@@ -169,7 +169,7 @@ const recap=()=>{tsToken='';if(window.turnstile&&tsId!==null)turnstile.reset(tsI
 const captchaTail = (siteKey, nonce) => (siteKey ? `<script src="${TURNSTILE_API}" async defer nonce="${nonce}"></script>` : '');
 const captchaBox = (siteKey) => (siteKey ? '<p><div id="ts"></div></p>' : '');
 
-/** What the sign-in and front pages do: ask for a link, sign in with a password or a provider. */
+/** What the sign-in and front pages do: sign in with a password or a provider, or ask for the link that sets a password. */
 const signInScript = (siteKey) => `${NEXT}
 ${POST}
 ${captchaScript(siteKey)}
@@ -179,7 +179,7 @@ const v=id=>document.getElementById(id).value;
 async function social(provider){const r=await post('/api/auth/sign-in/social',{provider,callbackURL:next,errorCallbackURL:'/login'});r.ok&&r.b.url?location.href=r.b.url:err(r.b.message||'Sign-in is not available right now.')}
 async function local(ev){ev.preventDefault();const r=await post('/api/auth/sign-in/local',{email:v('email'),name:v('name')});r.ok?location.href=next:err(r.b.message||'Sign-in failed.')}
 async function password(ev){ev.preventDefault();err('');const r=await post('/api/auth/sign-in/email',{email:v('email'),password:v('password')},cap());recap();r.ok?location.href=next:err(r.status===429?'Too many attempts. Wait a minute.':r.status===401?'Wrong email or password.':(r.b.message||'Sign-in did not work. Please try again.'))}
-async function link(ev){ev.preventDefault();err('');if(!document.getElementById('email').reportValidity())return;const r=await post('/api/auth/sign-in/magic-link',{email:v('email'),callbackURL:next,errorCallbackURL:'/login'},cap());recap();r.ok?document.getElementById('ok').textContent='Check your mail: the link works once, for ten minutes. It confirms your address and opens your account.':err(r.b.message||'Could not send the link.')}
+async function link(ev){ev.preventDefault();err('');if(!document.getElementById('email').reportValidity())return;const r=await post('/api/auth/herc/link',{email:v('email')},cap());recap();r.ok?document.getElementById('ok').textContent='Check your mail. If we can send you a link, it is there: it works once, for 30 minutes, and opens a page where you choose a password.':err(r.b.message||'Could not send the link.')}
 Object.assign(ACT,{social:(el,ev,id)=>social(id),local:(el,ev)=>local(ev),password:(el,ev)=>password(ev),link:(el,ev)=>link(ev)});`;
 
 const emailField = (auto) => `<p><label>Email <input id="email" type="email" required autocomplete="email"${auto ? ' autofocus' : ''}></label></p>`;
@@ -191,11 +191,10 @@ const socialButtons = (methods) => {
 export function renderLogin(methods, { legal = false, terms = '', nonce = '', theme = 'auto' } = {}) {
   let form = '';
   if (methods.local) form = `<form${on('submit', 'local')}>${emailField(true)}<p><label>Name (first time only) <input id="name" autocomplete="name"></label></p>${wide('Continue')}</form><p><small>Local mode: no password is checked, and this server only answers on this computer.</small></p>`;
-  else if (methods.password || methods.link) {
-    form = `<form${on('submit', methods.password ? 'password' : 'link')}>${emailField(false)}
-${methods.password ? `<p><label>Password <input id="password" type="password" autocomplete="current-password"${methods.link ? '' : ' required'}></label></p>${captchaBox(methods.captcha)}${wide('Sign in')}` : `${captchaBox(methods.captcha)}${wide('Email me a sign-in link')}`}
-${methods.password && methods.link ? `<p><button type="button" class="wide"${on('click', 'link')}>Email me a sign-in link instead</button></p><p><small>No account yet, or forgot your password? Use the link, then set a password under Account.</small></p>` : ''}
-${methods.password && !methods.link ? '<p><small>Accounts and password resets are handled by whoever runs this server.</small></p>' : ''}</form>`;
+  else if (methods.password) {
+    form = `<form${on('submit', 'password')}>${emailField(false)}
+<p><label>Password <input id="password" type="password" autocomplete="current-password" required></label></p>${captchaBox(methods.captcha)}${wide('Sign in')}
+${methods.link ? `<p><button type="button" class="wide"${on('click', 'link')}>No password yet, or forgot it?</button></p><p><small>We email you a link. It opens a page where you choose a password, which is also how you create an account.</small></p>` : '<p><small>Accounts and password resets are handled by whoever runs this server.</small></p>'}</form>`;
   }
   const body = `<main class="narrow">${wordmark('h1')}<p>Sign in to open your documents.</p>
 ${socialButtons(methods)}
@@ -206,7 +205,7 @@ ${form}<p id="err" class="bad" role="alert"></p><p id="ok" role="status"></p>${l
 /** What a signed-out visitor sees at /: the one page search engines may index. */
 export function renderFront(methods, { legal = false, terms = '', nonce = '', theme = 'auto' } = {}) {
   const signup = methods.link
-    ? `<form${on('submit', 'link')}>${emailField(false)}${captchaBox(methods.captcha)}${wide('Email me a confirmation link')}</form><p><small>Your account opens when you click the link we send: that confirms the address is yours. No password to invent.</small></p>`
+    ? `<form${on('submit', 'link')}>${emailField(false)}${captchaBox(methods.captcha)}${wide('Email me a link')}</form><p><small>We email you a link, which proves the address is yours. It opens a page where you choose a password, and your account is created when you do.</small></p>`
     : '<p>Sign-up is not open on this server.</p>';
   const body = `<header>${brand}<span class="acct">${themeMenu(theme)}<a href="/login">Sign in</a></span></header>
 <main class="front"><h1>Share an HTML page, and review every change to it</h1>
@@ -218,10 +217,16 @@ ${legal ? `<p><small>By signing in you accept the <a href="/terms">terms</a> (ve
   return page('Herculaneum: share HTML pages and review every change', body, signInScript(methods.captcha), nonce, captchaTail(methods.captcha, nonce), '<meta name="description" content="Herculaneum hosts HTML documents for you and the people you invite: comments on any block, reviewed edits and a full history. Early alpha.">', theme);
 }
 
-/** Where the emailed link lands. Signing in takes a click, so a mail scanner that opens links does not use it up. */
-export function renderLinkConfirm({ nonce = '', theme = 'auto' } = {}) {
-  return page('Sign in · Herculaneum', `<main class="narrow">${wordmark('h1')}<p><button class="primary wide" id="go">Sign in</button></p></main>`, `
-document.getElementById('go').onclick=()=>{const t=new URLSearchParams(location.search).get('token')||'';location.href='/api/auth/magic-link/verify?token='+encodeURIComponent(t)+'&callbackURL=%2F&errorCallbackURL=%2Flogin'};`, nonce, '', '', theme);
+/** Where the emailed link lands: it asks for the password. Opening the page uses nothing up, so a mail scanner that follows links does no harm. */
+export function renderLinkPassword(link, { token = '', nonce = '', theme = 'auto' } = {}) {
+  const body = link
+    ? `<main class="narrow">${wordmark('h1')}<p>Choose a password for <b>${esc(link.email)}</b>.</p><form${on('submit', 'choose')}>
+<p><label>Password (15 to 128 characters) <input id="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" required autofocus></label></p>${wide('Save and sign in')}</form>
+<p><small>Any characters, spaces included: a few ordinary words make a good one. This ends every other session of this account.</small></p><p id="err" class="bad" role="alert"></p></main>`
+    : `<main class="narrow">${wordmark('h1')}<p>That link was already used or has expired.</p><p><a href="/login">Ask for a new one</a></p></main>`;
+  return page('Choose a password · Herculaneum', body, `${POST}
+ACT.choose=async(el,ev)=>{ev.preventDefault();err('');const r=await post('/api/auth/herc/link/complete',{token:${jsString(token)},password:document.getElementById('password').value});
+  r.ok?location.href='/':err(r.b.message||'Could not save the password.')};`, nonce, '', '', theme);
 }
 
 

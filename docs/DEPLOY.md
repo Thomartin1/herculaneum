@@ -7,7 +7,7 @@ is no second replica, and the disk must be persistent and local (not a network s
 
 ```
 docker compose up -d --build
-docker compose exec app node src/admin.js add-user you@example.com "Your name"    # prints a password, once
+docker compose exec app node src/admin.js add-user you@example.com "Your name"    # prints a password, once (needs HERC_PASSWORD=1 and no mail server)
 ```
 Then open http://localhost:4180. Only this machine can reach it. Without Docker, see the README.
 
@@ -28,8 +28,10 @@ The alpha server runs in a data centre in Paris, France, in the EU zone read fro
 
 - `HERC_WORKSPACES=multi`, so that each person has a private workspace.
 - `HERC_OPERATOR`, `HERC_CONTACT`, `HERC_ADDRESS`, `HERC_PHONE`, `HERC_REGISTRATION` (register court and number, and VAT number; unset when there are none), `HERC_DIRECTOR` (for a company, the person who represents it; unset for an individual), `HERC_HOST` (hosting provider and its address) and `HERC_MAIL_PROVIDER`: they fill the terms, privacy page and legal notice (`/legal`). The texts in `legal/` are complete drafts for an operator established in Berlin, Germany: the legal notice is an Impressum under section 5 of the German DDG, the terms choose German law and the courts of Berlin, and the privacy page names the Berlin data protection authority and says the server is in France. They are not legal advice: have a lawyer review them before opening to the public.
-- A mail server (sign-in links) or Google. Without proof of the address there are no accounts.
-- `HERC_METRICS_TOKEN`, and point a monitor at `https://<domain>/health` and `/metrics`. Outside `/api/auth/`, every address that answers GET answers HEAD with the same status and headers and no body, so a monitor may use either.
+- A mail server or Google. Without proof of the address there are no accounts. With a mail server every email account has a password, chosen on the page the emailed link opens (30 minutes, once); the link alone never signs anyone in. Leave `HERC_PASSWORD` unset there: it is for servers without mail, where whoever runs the server makes the accounts.
+- Password hashing is Argon2id (`node:crypto`, Node 24.7 or later; the image runs Node 26). It starts at 19 MiB and 2 passes. Time it on the server itself, then raise `HERC_ARGON2_MEMORY_KIB` or `HERC_ARGON2_PASSES` in `.env` until it takes about 100 ms: `docker compose exec app node src/admin.js argon2-time`. Raising it never locks anyone out; hashes are rewritten at the next sign-in.
+- Existing accounts that have no password choose one by asking for a link at `/login` ("No password yet, or forgot it?"); their open sessions keep working until then. `admin users` shows who has one. To end every session of someone suspected of a mailbox takeover, `admin reset-password` (needs `HERC_PASSWORD=1`) or have them choose a new password through the link.
+- `HERC_METRICS_TOKEN`, and point a monitor at `https://<domain>/health` and `/metrics`.
 - Reports of a page (the Report link on every document and share page) are mailed to `HERC_NOTIFY` and listed by `admin reports`; `admin takedown <doc> <reason>` also emails the owners the reason and how to contest it. Read the reports, or turn links off with `HERC_PUBLIC_LINKS=0`.
 - Cloudflare Turnstile on the sign-up and sign-in forms: create a widget for your domain, then set `HERC_TURNSTILE_SITE_KEY` and `HERC_TURNSTILE_SECRET`. The server warns at start when it is missing.
 - `HERC_MAX_ACCOUNTS` caps the accounts (0, the default, is no cap), and `HERC_NOTIFY` is the address that gets one mail per new account.
@@ -76,7 +78,7 @@ the rclone settings live in `/etc/herc-backup/target` and `/etc/herc-backup/rclo
 A failed run mails `HERC_NOTIFY` and deletes its clear-text copies. Run it by hand with `sudo systemctl start herc-backup.service`.
 The run also empties `/data/backups` in the app container before it starts, so copy a manual backup out of it at once, and copy a restore folder in just before restoring.
 
-The server must reach the mail host on port 465 or 587: sign-in mail and backup alerts both need it. Some hosting providers block these ports by default; open them in the server's firewall or security group (for example "Enable SMTP" on the default group) before relying on mail.
+The server must reach the mail host on port 465 or 587: link mail, password notices and backup alerts all need it. Some hosting providers block these ports by default; open them in the server's firewall or security group (for example "Enable SMTP" on the default group) before relying on mail.
 
 Restore (the data being replaced is moved aside inside `/data`, not deleted):
 ```

@@ -10,7 +10,7 @@ import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
 import { ASSETS, themeFrom } from './web.js';
-import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkConfirm, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY } from './ui.js';
+import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY } from './ui.js';
 import { Workspaces } from './workspaces.js';
 import { eraseAccount } from './erase.js';
 import { serverSettings, TERMS_VERSION } from './settings.js';
@@ -209,7 +209,10 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (!legal) return send(res, 404, { error: 'not found' });
       return sendPage(res, (o) => renderLegal(fs.readFileSync(path.join(LEGAL_DIR, `${r[1] === 'legal' ? 'notice' : r[1]}.html`), 'utf8'), { ...legal, version: TERMS_VERSION, ...o }));
     }
-    if (req.method === 'GET' && url.pathname === '/login/link') return sendPage(res, (o) => renderLinkConfirm({ ...o }));
+    // The emailed link opens a page that asks for a password; opening it uses nothing up, so a mail scanner that follows links does no harm.
+    if (req.method === 'GET' && url.pathname === '/login/link') {
+      return sendPage(res, (o) => renderLinkPassword(auth.linkInfo(url.searchParams.get('token') ?? ''), { token: url.searchParams.get('token') ?? '', ...o }));
+    }
     if (url.pathname.startsWith('/api/auth/')) return req.method !== 'GET' && crossSite(req) ? send(res, 403, { error: 'cross-site request refused' }) : auth.handler(req, res);
 
     // A share link: read-only, for anyone who holds it. A dead link looks like one that never existed.
@@ -264,7 +267,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         : /^\/api\/docs(\/upload)?$/.test(url.pathname) || /^\/api\/docs\/\w+\/(comments|proposals|edit|rewrite)$/.test(url.pathname) || /^\/api\/proposals\/\w+\/(reject|refresh)$/.test(url.pathname);
       if (!may) return send(res, 403, { error: 'an agent sign-in cannot do this', agent });
     }
-    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (o) => renderAccount(who, { password: auth.methods.password, hasPassword, deletable: !terminal && !auth.local, ...o })); }
+    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (o) => renderAccount(who, { password: auth.methods.password, hasPassword, link: auth.methods.link, deletable: !terminal && !auth.local, ...o })); }
     if (req.method === 'POST' && url.pathname === '/api/account/delete') {
       if (terminal || auth.local) return send(res, 403, { error: 'do this in the browser, signed in to an account' });
       const b = await readBody(req);
@@ -273,11 +276,17 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const out = await eraseAccount({ engine, store, auth, user, email: who.email });
       return send(res, 200, { ok: true, hidden: out.hidden.length });
     }
+    // A first password is chosen through the emailed link, which proves the mailbox: the signed-in person asks for it here, with no captcha to solve.
+    if (req.method === 'POST' && url.pathname === '/api/account/password-link') {
+      if (who.key || terminal || !who.email) return send(res, 403, { error: 'do this in the browser' });
+      const out = await auth.requestLink(who.email, ip ?? 'unknown');
+      return send(res, out.ok ? 200 : out.status, out.ok ? { ok: true } : { error: out.message, message: out.message });
+    }
     if (req.method === 'POST' && url.pathname === '/api/account/password') {
       if (who.key || terminal) return send(res, 403, { error: 'do this in the browser' });
       const b = await readBody(req);
       const out = await auth.setPassword(who, b);
-      return send(res, out.ok ? 200 : out.reason === 'forbidden' ? 403 : 400, out);
+      return send(res, out.ok ? 200 : out.reason === 'paused' ? 429 : out.reason === 'forbidden' ? 403 : 400, out);
     }
     const wsCode = (out) => (out.ok ? 200 : { forbidden: 403, invalid: 400, quota: 413 }[out.reason] ?? 409);
     const wsMissing = () => send(res, 404, { error: 'no such workspace' });
@@ -549,7 +558,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
   };
 }
 
-export async function startServer({ dbFile = ':memory:', legacyFile = null, dataDir = null, host = '127.0.0.1', port = 4180, regenerator = null, commentResponder = null, config = authConfig({}), settings = serverSettings({}), mailer = null } = {}) {
+export async function startServer({ dbFile = ':memory:', legacyFile = null, dataDir = null, host = '127.0.0.1', port = 4180, regenerator = null, commentResponder = null, config = authConfig({}), settings = serverSettings({}), mailer = null, now = () => Date.now() } = {}) {
   if (config.local && !isLoopback(host)) throw new Error(`Refusing to listen on ${host} without a sign-in method: set GOOGLE_CLIENT_ID or OIDC_ISSUER first.`);
   // Listen first (port 0 picks a free port, and the public address depends on it), answer once sign-in is ready.
   let handler = (req, res) => send(res, 503, { error: 'starting' });
@@ -561,7 +570,7 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
     const { store } = engine;
     // The first sign-in records which terms the person accepted (the sign-in page says so); only where terms are published.
     const gate = { suspended: (id) => store.isSuspended(id), signedIn: (id) => { if (settings.operator && !store.termsOf(id)) store.acceptTerms(id, TERMS_VERSION, Date.now()); } };
-    const auth = await createAuth({ config, dataDir, mailer, gate, baseUrl: `http://${isLoopback(host) || host === '0.0.0.0' ? '127.0.0.1' : host}:${actual}` });
+    const auth = await createAuth({ config, dataDir, mailer, gate, now, baseUrl: `http://${isLoopback(host) || host === '0.0.0.0' ? '127.0.0.1' : host}:${actual}` });
     const mailOut = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from)) : null;
     const to = config.notify || (isEmail(settings.contact) ? settings.contact : '');
     handler = createHandler({ engine, auth, settings, operatorMail: mailOut && to ? (m) => mailOut({ to, ...m }) : null });

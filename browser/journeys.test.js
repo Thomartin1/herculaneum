@@ -32,6 +32,23 @@ const LAUNCH = { chrome: () => chromium.launch({ channel: 'chrome', headless: tr
 const SCRIPTS_RUN = ENGINE === 'chrome';
 const needsScripts = { skip: !SCRIPTS_RUN && 'the document\'s own scripts do not run outside Chrome-family browsers' };
 
+// Playwright's WebKit on macOS (1.65 and later) sends every mouse event to the wrong place while the display is asleep
+// (microsoft/playwright#44960): a click then times out on "<html> intercepts pointer events" or misses its target in the frame.
+// One click on a bare page says where clicks arrive; when they miss, the journeys that click are skipped with that reason,
+// and those that do not click still run. Firefox and Chrome are not affected.
+async function webkitClickMiss() {
+  const probe = await LAUNCH.webkit();
+  try {
+    const page = await probe.newPage();
+    await page.evaluate(() => addEventListener('mousedown', (e) => { window.arrived = `${e.clientX},${e.clientY}`; }));
+    await page.mouse.click(240, 120);
+    const arrived = await page.evaluate(() => window.arrived ?? 'nowhere in the page');
+    return arrived === '240,120' ? null : arrived;
+  } finally { await probe.close(); }
+}
+const MISSED = ENGINE === 'webkit' ? await webkitClickMiss() : null;
+const needsClicks = { skip: MISSED !== null && `Playwright's WebKit sends clicks to the wrong place on macOS while the display is asleep (microsoft/playwright#44960): a click sent to 240,120 arrived at ${MISSED}` };
+
 before(async () => {
   scratch = await startScratch();
   owner = await scratch.signIn('owner@bench.test', 'Owner');
@@ -59,7 +76,7 @@ async function openAs(email, docId, options = {}) {
 
 const firstBlock = (frame) => frame.locator('p[data-b]').first();
 
-test('clicking a block opens a comment on it, and the posted comment shows on that block after a reload', async () => {
+test('clicking a block opens a comment on it, and the posted comment shows on that block after a reload', needsClicks, async () => {
   const doc = await newDoc('journey: comment');
   const { page, frame, context } = await openAs('commenter@bench.test', doc);
   const block = firstBlock(frame);
@@ -103,7 +120,7 @@ async function orbitDoc(title) {
   return { doc, ids, colours, options, ...orbitItems(ids, colours, options) };
 }
 
-test('a revision shows one checkmark per comment, previews the ticked ones, and accepting one marks only its comment addressed', async () => {
+test('a revision shows one checkmark per comment, previews the ticked ones, and accepting one marks only its comment addressed', needsClicks, async () => {
   const { doc, colourItem, optionItem } = await orbitDoc('journey: items');
   const { page, frame, context } = await openAs('owner@bench.test', doc);
   await frame.locator('canvas').waitFor(WAIT);
@@ -154,7 +171,7 @@ test('a revision shows one checkmark per comment, previews the ticked ones, and 
   await context.close();
 });
 
-test('an agent\'s revision reads AI-addressed, a person resolves it, and resolved comments leave the open list until a reply', async () => {
+test('an agent\'s revision reads AI-addressed, a person resolves it, and resolved comments leave the open list until a reply', needsClicks, async () => {
   const { doc, colourItem, optionItem } = await orbitDoc('journey: ai-addressed');
   const { page, context } = await openAs('owner@bench.test', doc);
   const as = await signInAgent(page, 'Varro');
@@ -188,7 +205,7 @@ test('an agent\'s revision reads AI-addressed, a person resolves it, and resolve
 });
 
 // Agent sign-in (backlog F27).
-test('the approval page names the agent and what it may do; once approved, its comment shows as "Varro (agent), for Owner" and cannot be accepted by it', async () => {
+test('the approval page names the agent and what it may do; once approved, its comment shows as "Varro (agent), for Owner" and cannot be accepted by it', needsClicks, async () => {
   const doc = await newDoc('journey: agent sign-in');
   const { page, frame, context } = await openAs('owner@bench.test', doc);
   const post = (p, body, headers = {}) => fetch(scratch.base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
@@ -212,7 +229,7 @@ test('the approval page names the agent and what it may do; once approved, its c
   await context.close();
 });
 
-test('History shows an older revision, and Verify reports that the history holds', async () => {
+test('History shows an older revision, and Verify reports that the history holds', needsClicks, async () => {
   const doc = await newDoc('journey: history');
   const { page, frame, context } = await openAs('owner@bench.test', doc);
   const block = firstBlock(frame);
@@ -312,7 +329,7 @@ async function openWatched(docId, { dropPolicy = false, shared = false } = {}) {
 }
 
 for (const [name, v] of Object.entries(LEAVING)) {
-  test(`a document that tries to leave by ${name} sends no request outside`, async () => {
+  test(`a document that tries to leave by ${name} sends no request outside`, v.click ? needsClicks : {}, async () => {
     const doc = await newDoc(`journey: leave by ${name}`, v.html);
     const { page, frame, context, outside } = await openWatched(doc);
     await page.waitForTimeout(800);
@@ -351,7 +368,7 @@ test('when a document tries to leave, the frame shows a Herculaneum notice, not 
   }
 });
 
-test('a read-only link page sends no request outside either, and shows the notice', async () => {
+test('a read-only link page sends no request outside either, and shows the notice', needsClicks, async () => {
   for (const name of ['script navigation', 'clicked link', 'meta refresh', 'form post']) {
     const doc = await newDoc(`journey: shared, leave by ${name}`, LEAVING[name].html);
     const { page, frame, context, outside, policy } = await openWatched(doc, { shared: true });
@@ -384,7 +401,7 @@ const TOP_LEVEL = {
 };
 
 for (const [name, v] of Object.entries(TOP_LEVEL)) {
-  test(`a document's own address opened as a page goes to the viewer and never leaves by ${name}`, async () => {
+  test(`a document's own address opened as a page goes to the viewer and never leaves by ${name}`, v.click ? needsClicks : {}, async () => {
     const doc = await newDoc(`journey: opened as a page, ${name}`, v.html);
     const { page, context, outside } = await openWatched(doc);
     await page.goto(`${scratch.base}/frame/${doc}`);
@@ -427,7 +444,7 @@ var s = document.createElement('script'); s.textContent = "document.getElementBy
   await context.close();
 });
 
-test('sign-in, home, viewer, share link, account and workspaces run with no policy errors in the console', async () => {
+test('sign-in, home, viewer, share link, account and workspaces run with no policy errors in the console', needsClicks, async () => {
   const context = await browser.newContext();
   const page = await context.newPage();
   const policy = [];
@@ -607,7 +624,7 @@ const webkitPids = () => new Set(execFileSync('/bin/ps', ['-axo', 'pid=,command=
 // Firefox as installed starts speculative DNS and connections (dns-prefetch, preconnect); Playwright turns them off, which would make the check prove nothing.
 const FIREFOX_SPECULATIVE = { 'network.dns.disablePrefetch': false, 'network.dns.disablePrefetchFromHTTPS': false, 'network.http.speculative-parallel-limit': 6, 'network.predictor.enabled': true, 'network.prefetch-next': true };
 
-test('outside Chrome-family browsers a document\'s script, handlers and javascript: links do not run, but its text and the comment click still do', { skip: SCRIPTS_RUN && 'Chrome keeps document scripts' }, async () => {
+test('outside Chrome-family browsers a document\'s script, handlers and javascript: links do not run, but its text and the comment click still do', { skip: (SCRIPTS_RUN && 'Chrome keeps document scripts') || needsClicks.skip }, async () => {
   const doc = await newDoc('journey: scripts off', '<p id="s" data-b="x1" onmouseover="this.textContent = \'handler ran\'">text of the document</p><p id="j"><a id="go" href="javascript:document.getElementById(\'j\').textContent = \'link ran\'">js link</a></p><script>document.getElementById("s").textContent = "script ran";</script>');
   const { page, frame, context } = await openWatched(doc);
   await frame.locator('#s').waitFor(WAIT);
@@ -720,7 +737,7 @@ async function openHome(email) {
   return { page, context };
 }
 
-test('three pages chosen on the home page become private documents that open, and the page loading outside files says which will not run', async () => {
+test('three pages chosen on the home page become private documents that open, and the page loading outside files says which will not run', needsClicks, async () => {
   const { page, context } = await openHome('uploader@bench.test');
   await page.getByRole('heading', { name: 'Upload a page' }).waitFor(WAIT);
   const chooser = page.waitForEvent('filechooser', WAIT);
@@ -767,7 +784,7 @@ test('files dropped on the home page are added, and one that is not an HTML page
   await context.close();
 });
 
-test('the Report link on a document page and on a read-only link page sends the report under the page policy', async () => {
+test('the Report link on a document page and on a read-only link page sends the report under the page policy', needsClicks, async () => {
   const doc = await newDoc('journey: report a page');
   for (const shared of [false, true]) {
     const { page, context, policy } = await openWatched(doc, { shared });
@@ -830,7 +847,7 @@ test('on a phone a read-only link page whose title wraps its header shows its fo
 const SHOTS = process.env.HERC_SHOTS;
 const shot = async (page, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, name) }); } };
 
-test('Delete document asks for the exact title; the document then answers 404 to its owner, the others and its link', async () => {
+test('Delete document asks for the exact title; the document then answers 404 to its owner, the others and its link', needsClicks, async () => {
   const doc = await newDoc('journey: delete me');
   const link = (await owner.post(`/api/docs/${doc}/access`, { link: true })).body.link.replace(/^https?:\/\/[^/]+/, '');
   const editor = await openAs('editor@bench.test', doc);
@@ -860,7 +877,7 @@ test('Delete document asks for the exact title; the document then answers 404 to
   await context.close();
 });
 
-test('Account > Delete my account asks for the address, then signs the person out for good and hides what only they owned', async () => {
+test('Account > Delete my account asks for the address, then signs the person out for good and hides what only they owned', needsClicks, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-acct-'));
   const env = { HERC_PASSWORD: '1', HERC_DATA: dir };
   const app = await startServer({ port: 0, dataDir: dir, dbFile: path.join(dir, 'herculaneum.db'), config: authConfig(env) });

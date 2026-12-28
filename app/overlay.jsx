@@ -22,8 +22,10 @@ function Dialog({ d, close }) {
     if (ev.key === 'Escape') { ev.stopPropagation(); answer(false); return; }
     if (ev.key !== 'Tab') return;
     const f = [...box.current.querySelectorAll(FOCUSABLE)]; if (!f.length) return;
-    const first = f[0], last = f[f.length - 1];
-    if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); } else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    // Moved by hand on every press: Safari's Tab skips buttons, so waiting for the last element would let focus walk out of the page's dialog.
+    ev.preventDefault();
+    const at = f.indexOf(document.activeElement);
+    f[(at + (ev.shiftKey ? -1 : 1) + f.length) % f.length].focus();
   };
   return (
     <m.div className="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(ev) => { if (ev.target === ev.currentTarget) answer(false); }}>

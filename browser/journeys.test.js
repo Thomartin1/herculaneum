@@ -447,7 +447,7 @@ test('a document\'s own handler attributes and scripts still run in the sealed f
   const doc = await newDoc('journey: handlers', '<p id="s">before</p><button id="bad" onclick="}{ not javascript">bad</button><button id="end" onclick="</script>">end</button><button id="b" onclick="this.textContent = \'clicked\'">press</button><script>document.getElementById("s").textContent = "script ran";</script>');
   const { page, frame, context, policy } = await openWatched(doc);
   await frame.getByText('script ran').waitFor(WAIT);
-  await painted(page);
+  await page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); await painted(page); await framePainted(frame); // a click into a frame that has not drawn yet is lost
   await frame.locator('#b').click();
   await frame.getByRole('button', { name: 'clicked' }).waitFor(WAIT); // a handler that cannot be parsed must not take the later ones with it
   assert.deepEqual(policy.filter((m) => !m.startsWith('pageerror')), []);

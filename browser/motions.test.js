@@ -8,14 +8,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, firefox, webkit } from 'playwright-core';
+import { firefox, webkit } from 'playwright-core';
+import { launchChrome } from './launch.js';
 import { startScratch } from '../scripts/try.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REVIEW = fs.readFileSync(path.join(ROOT, 'examples', 'review.html'), 'utf8');
 const WAIT = { timeout: 10000 };
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
-const LAUNCH = { chrome: () => chromium.launch({ channel: 'chrome', headless: true }), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
+const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
 const CHROME = ENGINE === 'chrome';
 const RECORD = process.env.HERC_RECORD;
 let scratch, browser, owner;
@@ -316,6 +317,18 @@ test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, al
   await finish(c, 'h-palette');
 });
 
+// Review finding frame-palette-unrestricted: the frame's palette message opens the app's modal palette only after a real key press.
+test('h: a document\'s own script cannot open the command palette: no key press, no palette', { skip: !CHROME && 'documents\' scripts run only in Chrome-family browsers' }, async () => {
+  const doc = await newDoc('motion h: hostile palette', '<!doctype html><p id="t">hostile</p><script>function ask(){parent.postMessage({herc:1,palette:true},"*")} setTimeout(function(){ setInterval(ask, 250); }, 6500);</script>');
+  const c = await openAs('owner@bench.test', `/d/${doc}`);
+  await c.frame.locator('#t').waitFor(WAIT);
+  // Opening a page counts as a user gesture for a few seconds, so the document starts asking once that has run out.
+  await c.page.waitForFunction(() => !navigator.userActivation.isActive, null, { timeout: 8000 });
+  await c.page.waitForTimeout(3000);
+  assert.equal(await c.page.getByRole('dialog', { name: 'Command palette' }).count(), 0, 'the document asked for the palette every quarter second and none opened');
+  await finish(c, 'h-palette-hostile');
+});
+
 // ---- i. focus mode ----
 test('i: focus mode slides the side panel away and the document takes the width; a second press turns the move around', async () => {
   const doc = await newDoc('motion i: focus');
@@ -354,10 +367,12 @@ test('j: Home shows documents as tiles in their own colours, with ink that reads
   assert.equal(plain, null, 'a document with no background of its own keeps the theme colours');
   // Opened in place from the tile, the viewer keeps the document's colour: the page wears it without a reload.
   await c.page.evaluate(() => { window.__marker = 'same page'; });
+  // The document's frame is held back, so the colour can only come from what the tile's hover read, not from the frame's own report.
+  await c.page.route('**/frame/*', async (r) => { await new Promise((ok) => setTimeout(ok, 3000)); await r.continue(); });
   await tile.click();
   await c.page.waitForURL(/\/d\//);
+  await c.page.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(16, 32, 48)' || getComputedStyle(document.documentElement).backgroundColor === 'rgb(16, 32, 48)', null, { timeout: 2000 });
   await c.frame.locator('[data-b]:not(style):not(script)').first().waitFor(WAIT);
-  await c.page.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(16, 32, 48)' || getComputedStyle(document.documentElement).backgroundColor === 'rgb(16, 32, 48)', null, WAIT);
   assert.equal(await c.page.evaluate(() => window.__marker), 'same page', 'the colour came without a page load');
   await finish(c, 'j-colour-tiles');
 });

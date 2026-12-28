@@ -46,8 +46,8 @@ export const Frames = forwardRef(function Frames(_, ref) {
       try { frontEl().contentWindow.postMessage({ herc: 1, mark: ids, scroll: !!scroll }, '*'); } catch { /* the frame is gone */ } },
     glow(ids) { try { frontEl().contentWindow.postMessage({ herc: 1, glow: ids }, '*'); } catch { /* the frame is gone */ } },
     owns(win) { return [...els.current.values()].some((e) => e.contentWindow === win); },
-    /** The frame in front shows `html` in place of the page it tried to open. */
-    replace(html) { const e = frontEl(); if (e) e.srcdoc = html; },
+    /** The newest frame shows `html` in place of the page it tried to open: a document can leave while it is still loading, before it is the one in front. */
+    replace(html) { const k = live.current.at(-1)?.key; const e = els.current.get(k); if (e) e.srcdoc = html; },
     get count() { return els.current.size; },
   }), []);
 

@@ -139,15 +139,18 @@ const brand = `<b class="brand">${wordmark('span')}</b>`;
 export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto' } = {}) {
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${themeMenu(theme)}</span></header>
 <div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame"` : ''}></iframe></div>
-<footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
+<footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
 ` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, headBackground(d));
 }
 
 /** The Report link's behaviour, shared by the share page and the document page: ask why, post it, say what happened. */
 const REPORT_JS = (url) => url ? `
-document.getElementById('report').onclick=async function(ev){ev.preventDefault();const reason=prompt('What is wrong with this page? (phishing, abuse, illegal content…)');if(!reason)return;
+(function(){const box=document.getElementById('reportbox'),why=document.getElementById('reportwhy');
+document.getElementById('reportno').onclick=function(){box.close()};
+document.getElementById('report').onclick=function(ev){ev.preventDefault();why.value='';box.returnValue='';box.showModal();why.focus()};
+box.onclose=async function(){const reason=why.value.trim();if(!reason||box.returnValue!=='go')return;
   const r=await fetch(${url},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reason})});const m=document.getElementById('rmsg');
-  if(m)m.textContent=r.ok?'Thank you, the operator was told.':r.status===429?'Too many reports: try again later.':'Could not send the report.'};` : `document.getElementById('report').hidden=true;`;
+  if(m)m.textContent=r.ok?'Thank you, the operator was told.':r.status===429?'Too many reports: try again later.':'Could not send the report.'};})();` : `document.getElementById('report').hidden=true;`;
 
 /** Runs in the page. A frame navigation blocked by frame-src is reported to this page: put the notice in the frame instead of the browser's blocked page. */
 const FRAME_JS = String.raw`const NOTICE=${JSON.stringify(NOTICE)};
@@ -259,5 +262,5 @@ export const renderAccount = (who, { password = false, hasPassword = false, link
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });
 export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto' } = {}) {
-  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title }, who, unread, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: headBackground(d) });
+  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: headBackground(d) });
 }

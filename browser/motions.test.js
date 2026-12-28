@@ -88,6 +88,7 @@ const sampler = ({ name, arg, span }) => new Promise((done) => {
     reveal: () => Number(getComputedStyle(document.documentElement).getPropertyValue('--reveal') || 'NaN'),
     text: (sel) => { const e = q(sel); return e ? e.textContent : null; },
     filters: (sel) => [...document.querySelectorAll(sel)].map((e) => getComputedStyle(e).filter),
+    boxShadow: (sel) => { const e = q(sel); return e ? getComputedStyle(e).boxShadow : null; },
     cardTop: (text) => [...document.querySelectorAll('.card')].filter((c) => c.textContent.includes(text)).map((c) => Math.round(c.getBoundingClientRect().top)),
     transformX: (sel) => { const e = q(sel); return e ? Math.round(new DOMMatrix(getComputedStyle(e).transform).m41) : null; },
   };
@@ -197,12 +198,21 @@ test('e: a sent comment shows at once and settles in the thread, resolving moves
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
   await c.page.getByRole('button', { name: /^comments/ }).click();
+  // Clicking a block anchors the New comment box to it and rings the box once, then it rests.
+  await c.page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))); // a click in the frame is lost until the page has drawn
+  const rung = await watch(c.page, 'boxShadow', '#ncbox', () => c.frame.locator('[data-b]:not(style):not(script)').first().click(), 1100);
+  const spread = (s) => { const px = (s || '').match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? Number(px[3].replace('px', '')) : 0; };
+  assert.ok(rung.some((s) => spread(s) >= 2), `the New comment box rings when a block is clicked (${JSON.stringify([...new Set(rung)])})`);
+  assert.ok(spread(rung.at(-1)) < 0.5, 'and rests again afterwards');
+  await c.page.getByRole('button', { name: 'Clear anchor' }).click();
   await c.page.route('**/api/docs/*/comments', async (r) => { if (r.request().method() === 'POST') await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
   await c.page.getByLabel('New comment').fill('Where does this number come from?');
   const tops = await watch(c.page, 'cardTop', 'Where does this number come from?', () => c.page.getByRole('button', { name: 'Comment', exact: true }).click(), 1500);
   const early = tops.slice(0, 12).findIndex((t) => t.length > 0);
   assert.ok(early >= 0, 'the comment shows within a few frames, before the server has answered');
-  assert.ok(distinct(tops.filter((t) => t.length).map((t) => t[0])) >= 3, 'the card travels, passing places between the box and its place in the thread');
+  const seen = tops.filter((t) => t.length).map((t) => t[0]), from = seen[0], to = tops.at(-1)[0];
+  const between = seen.filter((t) => t > Math.min(from, to) + 2 && t < Math.max(from, to) - 2);
+  assert.ok(Math.abs(from - to) > 12 && between.length >= 2, `the card travels: on two frames or more it is strictly between where it started (${from}) and its place in the thread (${to}), saw ${JSON.stringify(seen)}`);
   assert.equal(tops.at(-1).length, 1, 'once the server has answered the comment is there once');
   await c.page.locator('.card', { hasText: 'Where does this number come from?' }).locator('.badge', { hasText: 'sending' }).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
   await c.page.getByRole('button', { name: 'Resolve', exact: true }).click();
@@ -301,11 +311,11 @@ test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, al
   await c.page.keyboard.press('Enter');
   await c.page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT);
   await c.page.keyboard.press('ControlOrMeta+k');
+  await noPolicyErrors(c.page); // before the next page load, whose own list starts empty
   await pal.getByRole('combobox').fill('other document');
   await pal.getByRole('option', { name: /motion h: other document/ }).waitFor(WAIT);
   await c.page.keyboard.press('Enter');
   await c.page.waitForURL(new RegExp(`/d/${other}$`));
-  await noPolicyErrors(c.page).catch(() => {}); // a full page load: the new page's own list starts empty
   await finish(c, 'h-palette');
 });
 

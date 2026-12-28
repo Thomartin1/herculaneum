@@ -469,7 +469,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const proposed = (out) => send(res, out.ok ? 202 : code(out), out.ok ? { ok: true, proposed: true, proposal: proposalView(out.proposal) } : out);
       if (req.method === 'GET' && !sub) return send(res, 200, { ...docSummary(d, user), html: d.html, meta: d.meta, policy: d.policy });
       // What the viewer needs to open this document in place from Home: its title, its page background (the server's reading) and whether it carries scripts.
-      if (req.method === 'GET' && sub === 'look' && !a3) return send(res, 200, { title: d.title, bg: headBackground(d), scripts: hasScripts(d.html) });
+      if (req.method === 'GET' && sub === 'look' && !a3) return send(res, 200, { title: d.title, rev: d.rev, bg: headBackground(d), scripts: hasScripts(d.html) });
       if (req.method === 'GET' && sub === 'history') return send(res, 200, engine.history(d.id));
       if (req.method === 'GET' && sub === 'rev' && a3) { const h = engine.at(d.id, Number(a3)); return h ? send(res, 200, h, 'text/plain') : send(res, 404, { error: 'no such revision' }); }
       if (req.method === 'GET' && sub === 'revision' && a3) { const v = engine.revision(d.id, Number(a3)); return v ? send(res, 200, v) : send(res, 404, { error: 'no such revision' }); }

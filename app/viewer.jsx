@@ -12,7 +12,7 @@ import { Roll, Skeleton } from './small.jsx';
 import { useOverlays } from './overlay.jsx';
 import { useCommands, usePalette } from './palette.jsx';
 import { take } from './prefetch.js';
-import { IN, REST, leave, spring, useMedia } from './motion.js';
+import { IN, REST, leave, move, spring, useMedia } from './motion.js';
 
 const ROLES = ['viewer', 'commenter', 'editor', 'owner'];
 const SAY = { viewer: 'view it', commenter: 'comment on it', editor: 'edit it' };
@@ -154,6 +154,18 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const refresh = useCallback(async () => { const next = await load(); st.drawn = JSON.stringify(next); setD(next); }, [load, st]);
   const busy = () => !!document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
 
+  // Clicking a block anchors the New comment box to it; the box rings once so the eye follows the click there.
+  const ncBox = useRef(null);
+  const lightBox = useCallback(() => {
+    (async () => {
+      await nextFrame();
+      const el = ncBox.current; if (!el) return;
+      const acc = getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || 'currentColor';
+      await move(el, { boxShadow: `0 0 0 3px ${acc}` });
+      await move(el, { boxShadow: `0 0 0 0px ${acc}` });
+    })();
+  }, []);
+
   // ---- the frame's own messages ----
   const { open: openPalette } = usePalette();
   useEffect(() => {
@@ -165,8 +177,9 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
       if (!frames.current || !frames.current.owns(ev.source)) return;
       const d = ev.data;
       if (!d || d.herc !== 1) return;
-      if (typeof d.block === 'string') { setSel({ id: d.block, quote: d.quote || '' }); markBlocks([d.block]); setTab('comments'); return; }
-      if (d.palette === true) { openPalette(); return; }
+      if (typeof d.block === 'string') { setSel({ id: d.block, quote: d.quote || '' }); markBlocks([d.block]); setTab('comments'); lightBox(); return; }
+      // Only a real key press in the frame may open the palette: a document's own script can post the same message at any time.
+      if (d.palette === true) { if (!navigator.userActivation || navigator.userActivation.isActive) openPalette(); return; }
       if ('bg' in d) acceptBackground(d.bg);
     };
     window.addEventListener('message', onMsg);
@@ -177,6 +190,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   useEffect(() => {
     let alive = true, timer;
     (async () => {
+      // The server knows the head's revision already, so the document's frame starts at once instead of after the panel's reads.
+      if (doc.rev && frames.current) { st.headRev = doc.rev; setRev(doc.rev); frames.current.show(`/frame/${DOC}?head=${doc.rev}`, { pos: doc.rev }); }
       await refresh();
       if (!alive) return;
       const c = new URLSearchParams(location.search).get('c');
@@ -450,7 +465,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     ));
     const sect = (name, ts, empty, extra) => <><div className="sect">{`${name} · ${ts.length + (extra ? mine.length : 0)}`}</div>{list(ts, extra ? ghost.filter((g) => mine.some((x) => x.pid === g.key)) : [])}{ts.length || (extra && mine.length) ? null : <p><small>{empty}</small></p>}</>;
     return (
-      <LayoutGroup><div className="card"><b>New comment</b><div><small>{sel ? <>on <code>{sel.id}</code>{sel.quote ? ` · “${sel.quote}”` : ''}</> : 'Click a block in the document to anchor it, or leave it as a document comment.'}</small></div>
+      <LayoutGroup><div className="card" id="ncbox" ref={ncBox}><b>New comment</b><div><small>{sel ? <>on <code>{sel.id}</code>{sel.quote ? ` · “${sel.quote}”` : ''}</> : 'Click a block in the document to anchor it, or leave it as a document comment.'}</small></div>
         {sending ? <m.div layoutId={`say-${sending.pid}`} className="ghost">{sending.text}</m.div> : null}
         <textarea id="nc" rows={2} aria-autocomplete="list" aria-label="New comment" placeholder="Write a comment… (@ to tag someone)" value={drafts.nc || ''} onChange={changeField} /><p><button className="primary" onClick={addComment}>Comment</button>{sel ? <>{' '}<button onClick={() => setSel(null)}>Clear anchor</button></> : null}</p></div>
         {D.cs.length || pend.length ? <>{sect('Open', by3.open, 'Nothing open.', true)}{by3.addressed.length ? sect('Addressed', by3.addressed, '') : null}

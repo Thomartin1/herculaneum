@@ -12,7 +12,9 @@ export async function get(path) {
 function ensure(path) {
   const e = cache.get(path);
   if (e && Date.now() - e.at < TTL) return e.p;
-  const p = get(path); cache.set(path, { at: Date.now(), p }); if (cache.size > 40) cache.delete(cache.keys().next().value);
+  const p = get(path); cache.set(path, { at: Date.now(), p });
+  // A failed read must not keep the tile dead for the whole TTL: forget it so the next press asks again.
+  p.catch(() => { if (cache.get(path)?.p === p) cache.delete(path); }); if (cache.size > 40) cache.delete(cache.keys().next().value);
   return p;
 }
 /** What the viewer will ask for, started early. */

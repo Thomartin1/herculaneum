@@ -17,13 +17,13 @@ export function App({ page, ...props }) {
   const openDoc = useCallback(async (id) => {
     if (busy.current) return; busy.current = true;
     try {
-      const l = await look(id);
-      if (l.status !== 200 || typeof l.body.title !== 'string') { location.href = `/d/${id}`; return; }
+      let l; try { l = await look(id); } catch { l = null; }
+      if (!l || l.status !== 200 || typeof l.body.title !== 'string') { location.href = `/d/${id}`; return; }
       const note = props.notifications || [];
       fetch('/api/notifications/read', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ doc: id }) }).catch(() => {});
       startTransition(() => {
         history.pushState({ herc: 1 }, '', `/d/${id}`); moved.current = true;
-        setRoute({ page: 'viewer', props: { doc: { id, title: l.body.title }, who: props.who, theme: props.theme, unread: note.filter((n) => n.docId !== id).length, scriptNote: !!l.body.scripts, bg: l.body.bg } });
+        setRoute({ page: 'viewer', props: { doc: { id, title: l.body.title, rev: l.body.rev }, who: props.who, theme: document.documentElement.dataset.theme || props.theme, unread: note.filter((n) => n.docId !== id).length, scriptNote: !!l.body.scripts, bg: l.body.bg } });
       });
     } finally { busy.current = false; }
   }, [props.who, props.theme, props.notifications]);

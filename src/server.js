@@ -10,6 +10,7 @@ import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
 import { ASSETS, themeFrom } from './web.js';
+import { securityTxt } from './securitytxt.js';
 import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY } from './ui.js';
 import { Workspaces } from './workspaces.js';
 import { eraseAccount } from './erase.js';
@@ -204,6 +205,9 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     }
     // Only the front page may be indexed: every other page and answer carries noindex (see send), and robots.txt asks crawlers to stop there.
     if (req.method === 'GET' && url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nAllow: /$\nDisallow: /\n', 'text/plain');
+    if (req.method === 'GET' && url.pathname === '/.well-known/security.txt' && settings.securityContact) {
+      return send(res, 200, securityTxt({ contact: settings.securityContact, url: auth.url }), 'text/plain', { 'cache-control': 'public, max-age=3600', 'x-robots-tag': 'noindex' });
+    }
     if (req.method === 'GET' && url.pathname === '/legal-notice') return redirect(res, '/legal');
     if (req.method === 'GET' && (r = m(/^\/(terms|privacy|legal)$/))) {
       if (!legal) return send(res, 404, { error: 'not found' });

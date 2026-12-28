@@ -1,3 +1,4 @@
+import { securityContact } from './securitytxt.js';
 export const TERMS_VERSION = '2026-12-26';
 // Server settings that are not about sign-in (those are in auth.js). Read from the environment; see .env.example.
 export function serverSettings(env = process.env) {
@@ -24,6 +25,7 @@ export function serverSettings(env = process.env) {
     accessLog: s('HERC_ACCESS_LOG') === '1',
     operator: s('HERC_OPERATOR'),
     contact: s('HERC_CONTACT'),
+    securityContact: securityContact(s('HERC_SECURITY_CONTACT')), // empty: /.well-known/security.txt is not served
     address: s('HERC_ADDRESS'), // postal address of the operator, for the legal notice
     phone: s('HERC_PHONE'),
     registration: s('HERC_REGISTRATION'), // register court and number, and VAT number, for the legal notice; unset when there are none

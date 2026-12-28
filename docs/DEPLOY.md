@@ -13,7 +13,7 @@ Then open http://localhost:4180. Only this machine can reach it. Without Docker,
 
 ## On a server (any Linux machine with Docker)
 
-1. Point a domain at the server and open ports 80 and 443.
+1. Point a domain at the server and open ports 80 and 443 (TCP, and UDP 443 for HTTP/3). Caddy runs on the machine's own network, so a firewall on the server itself (ufw, for example) filters it too: without UDP 443 open there, browsers fall back to HTTP/2.
 2. `cp .env.example .env`, set `HERC_DOMAIN`, and at least one way to sign in (`HERC_PASSWORD=1`, a mail server,
    Google, Claude or OIDC). Set `ALLOWED_DOMAINS` if only your company should get in.
 3. `docker compose -f compose.cloud.yaml up -d --build`
@@ -112,9 +112,17 @@ Changes reach `main` of the public repository by pull request (see the README, "
 4. checks that the container runs that image and waits up to 90 seconds for `/health`; if the restart fails, the container runs another image or `/health` fails, it puts the previous image back and mails `HERC_NOTIFY`. A release that could not be verified, backed up or pulled is tried again every hour and mailed once; one that did not start healthy is not tried again until a newer one appears (remove `skip` in the update's state folder to retry);
 5. removes the images that are neither the running nor the previous one.
 
-The update and the nightly backup share one lock, so they never overlap. The 80 % disk check stays in the backup, which every update runs first.
+The update and the nightly backup share one lock, so they never overlap. A backup names its copy when it gets the lock, to the second, so a backup that waited for an update never replaces the copy the update took before installing. The 80 % disk check stays in the backup, which every update runs first.
 
-Setting it up on a server (needs `cosign` 3.x, `curl`, `python3` and the backup's set-up already in place). A release replaces only the app image, never the server's checkout: `compose.cloud.yaml`, the Caddy service and the `deploy/` scripts and units are those of the checkout, so first update the checkout to a version whose `compose.cloud.yaml` has the `HERC_IMAGE` line (otherwise the update restarts the old image, sees it is not the new one and rolls back), and repeat that by hand when a release changes those files. `herc-backup.sh` now sends its alerts through `herc-mail.py`, so install both together:
+Setting it up on a server (needs `cosign` 3.x, `curl`, `python3` and the backup's set-up already in place). A release replaces only the app image, never the server's copy of the repository: `compose.cloud.yaml`, the Caddy service and the `deploy/` scripts and units are those of the copy, so first bring the copy to a version whose `compose.cloud.yaml` has the `HERC_IMAGE` line (otherwise the update restarts the old image, sees it is not the new one and rolls back), and repeat that by hand when a release changes those files. The copy can be a git checkout or the tag's files unpacked from `git archive`; keep `.env`. An update restarts only the app, so after it, recreate Caddy if `compose.cloud.yaml` changed it: `docker compose -f compose.cloud.yaml up -d --no-deps caddy`.
+
+cosign comes as one binary from its releases on GitHub. Check it against the SHA-256 that the release's `cosign_checksums.txt` lists (3.1.7 is shown here):
+```
+curl -fsSLo cosign https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
+echo '51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  cosign' | sha256sum -c -
+sudo install -m 755 cosign /usr/local/bin/cosign
+```
+`herc-backup.sh` sends its alerts through `herc-mail.py`, so install both together:
 ```
 sudo install -m 755 deploy/herc-update.sh deploy/herc-backup.sh /usr/local/sbin/
 sudo install -m 644 deploy/herc-mail.py /usr/local/sbin/
@@ -122,7 +130,9 @@ sudo install -m 644 deploy/herc-update.service deploy/herc-update.timer /etc/sys
 sudo install -d -m 755 /etc/herc-update && echo 'APP=<the folder holding compose.cloud.yaml and .env>' | sudo tee /etc/herc-update/conf
 sudo systemctl daemon-reload && sudo systemctl enable --now herc-update.timer
 ```
-`conf` may also set `REPO` and `IMAGE` (a fork's releases), `HEALTH_PATH` and `HEALTH_SECONDS`. The image package on the registry must be public so the server needs no login: after the first release, set its visibility to public once in the package's settings on GitHub. Run it by hand with `sudo systemctl start herc-update.service`; it prints nothing when there is nothing to do.
+`conf` may also set `REPO` and `IMAGE` (a fork's releases), `HEALTH_PATH` and `HEALTH_SECONDS`. The image package on the registry must be public so the server needs no login. A package that the workflow of a public repository publishes is linked to it and comes out public: check that the package's page on GitHub says Public after the first release, and change its visibility there if it does not. Run it by hand with `sudo systemctl start herc-update.service`; it prints nothing when there is nothing to do.
+
+To try the rollback once, add `HEALTH_PATH=/assets/rollback-check` to `conf` and run the service: the new image starts, the check fails after 90 seconds and the previous image comes back, with a mail. Any path under `/assets/` that is not one of its files answers 404; other unknown paths redirect to the sign-in page and would pass. Then remove the line and the `skip` file in the update's state folder (`/var/lib/herc-update`) so the next run installs the release.
 
 A release that changes the database is installed like any other; the database upgrades itself at start and keeps `herculaneum.db.before-v<N>`. An older version refuses a newer database, so if a rollback finds the previous version unhealthy too, the mail says so: restore the backup taken just before the update (Backups and restore).
 

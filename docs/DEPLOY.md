@@ -38,6 +38,8 @@ Read the record from outside with `dig +short TXT _dmarc.<domain>`, and check SP
 
 Caddy runs on the machine's own network (`network_mode: host`) and the app is published on `127.0.0.1:4180` only. Behind Docker's port forwarding, every IPv6 visitor reached the app as the bridge's gateway address, so all of them shared each per-address limit. The server counts an IPv6 visitor under its /64; IPv4 is counted per address. After a deploy, check that two IPv6 addresses of one /64 share a limit and that a visitor's address on a session is theirs, not `172.x.0.1`.
 
+The proxy's configuration comes from `deploy/caddy-config.sh`. Its `request_body` limit on the main address is 8 MB, above the app's own 5 MB limit, on purpose: a body between the two reaches the app, which answers 413 with its message ("body too large: the limit is 5 MB") while the rest of the body is thrown away, instead of the proxy answering with a bare 413 or a 502. Keep the proxy limit above 5 MB if you change either. The running proxy only picks up a change to that script when it is recreated: `docker compose -f compose.cloud.yaml up -d --force-recreate caddy`. After a deploy, send a 6 MB body to `POST /api/docs/upload` with the upload API (the home page refuses such a file before sending it) and check that the answer is 413 with that message.
+
 The alpha server runs in a data centre in Paris, France, in the EU zone read from the instance's metadata on 27 Dec 2026, so the privacy page's "the server is in France" holds for it.
 
 ### For public sign-up (several unrelated people or companies)

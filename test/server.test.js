@@ -127,3 +127,24 @@ test('server: a commenter cannot approve their own script, style or link change,
     assert.equal((await accept(plain.id, { seenVersion: plain.version }, 'marie')).status, 200, 'a text-only edit is still self-approvable');
   } finally { server.close(); }
 });
+
+// Alpha review F76 (ASVS V3.2.1, V4.1.1): answers under /api/auth/ came from the auth library without nosniff or a charset.
+test('F76: every answer under /api/auth/ carries nosniff and a charset, like the app\'s other answers', async () => {
+  const { server, base } = await boot();
+  try {
+    const asks = [
+      ['GET', '/api/auth/get-session', undefined, {}],
+      ['GET', '/api/auth/does-not-exist', undefined, {}],
+      ['POST', '/api/auth/sign-in/email', { email: 'x@acme.com', password: 'wrong-password-123' }, { origin: base }],
+      ['POST', '/api/auth/sign-out', {}, { origin: base }],
+      ['POST', '/api/auth/herc/link', { email: 'x@acme.com' }, { origin: base }],
+      ['POST', '/api/auth/sign-out', {}, { origin: 'https://evil.example' }],
+    ];
+    for (const [method, p, body, headers] of asks) {
+      const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined, redirect: 'manual' });
+      await r.text();
+      assert.equal(r.headers.get('x-content-type-options'), 'nosniff', `${method} ${p} ${r.status}`);
+      assert.match(r.headers.get('content-type') ?? '', /; charset=utf-8$/i, `${method} ${p} ${r.status}`);
+    }
+  } finally { server.close(); }
+});

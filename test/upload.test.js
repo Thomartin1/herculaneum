@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boot } from './helpers.js';
@@ -105,16 +106,62 @@ test('other file types, binary files, empty files and strangers are refused, and
   } finally { s.close(); }
 });
 
-test('a page over 5 MB is refused like POST /api/docs refuses it: the connection is cut and nothing is created', async () => {
+// Alpha review F75: a 6 MB upload ended in a 502 from the proxy because the app cut the connection before answering.
+test('F75: a page over 5 MB gets the app\'s own 413 with its message, on upload and on POST /api/docs, and nothing is created', async () => {
   const s = await boot();
   try {
     const a = await s.signIn('a@acme.com');
-    const html = `<p>${'x'.repeat(5 * 1024 * 1024)}</p>`;
-    const outcome = (p) => p.then((r) => r.status, () => 'connection cut');
-    assert.equal(await outcome(upload(a, 'big.html', html)), 'connection cut');
-    assert.equal(await outcome(a.post('/api/docs', { title: 'big', html })), 'connection cut');
+    const html = `<p>${'x'.repeat(6 * 1024 * 1024)}</p>`;
+    for (const r of [await upload(a, 'big.html', html), await a.post('/api/docs', { title: 'big', html })]) {
+      assert.equal(r.status, 413);
+      assert.match(r.body.error, /body too large.*5 MB/);
+    }
     assert.deepEqual((await a.get('/api/docs')).body, []);
-    assert.equal((await upload(a, 'ok.html', `<p>${'x'.repeat(1024 * 1024)}</p>`)).status, 201, 'a 1 MB page is fine');
+    assert.equal((await upload(a, 'ok.html', `<p>${'x'.repeat(1024 * 1024)}</p>`)).status, 201, 'a 1 MB page is fine, and the connection still works after a refusal');
+  } finally { s.close(); }
+});
+
+// F75 again, for a body that announces no length (chunked). The proxy's 502 came from the server cutting the connection around its answer,
+// so this sender keeps the request open until the answer arrives, then goes on sending: it must see the 413 before it has finished,
+// meet no write error, and find its connection still usable.
+test('F75: a chunked body over 5 MB is answered 413 while it is still being sent, and the connection stays usable', async () => {
+  const s = await boot();
+  try {
+    const r0 = await fetch(`${s.base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base }, body: JSON.stringify({ email: 'a@acme.com' }) });
+    const cookie = r0.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    const url = new URL(s.base);
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const ask = (path, method, headers) => http.request({ host: url.hostname, port: url.port, method, path, headers, agent });
+    const MB = Buffer.alloc(1024 * 1024, 'x');
+    const answered = await new Promise((resolve, reject) => {
+      const req = ask('/api/docs/upload', 'POST', { 'content-type': 'application/json', origin: s.base, cookie });
+      let end = false; let text = ''; let status; let sent = false; let closed = false;
+      const done = () => { if (sent && closed) resolve({ status, text, end }); };
+      req.on('finish', () => { sent = true; done(); });
+      req.on('error', reject);
+      req.on('response', (res) => {
+        status = res.statusCode; res.on('data', (c) => { text += c; });
+        res.on('end', () => { end = true; });
+        const onTime = setTimeout(() => reject(new Error('no answer yet')), 10_000); onTime.unref();
+        // The answer is here with the body unfinished: now send two more megabytes and close the request.
+        req.write(MB, () => req.write(MB, () => req.end('"}')));
+        res.on('close', () => { clearTimeout(onTime); closed = true; done(); });
+      });
+      req.write('{"filename":"a.html","html":"');
+      for (let i = 0; i < 6; i++) req.write(MB);
+    });
+    assert.equal(answered.status, 413);
+    assert.match(JSON.parse(answered.text).error, /body too large/);
+    assert.equal(answered.end, true, 'the answer arrived whole');
+    const again = await new Promise((resolve, reject) => {
+      const req = ask('/health', 'GET', {});
+      req.on('error', reject);
+      req.on('response', (res) => { res.resume(); res.on('end', () => resolve({ status: res.statusCode, reused: req.reusedSocket })); });
+      req.end();
+    });
+    assert.equal(again.status, 200);
+    assert.equal(again.reused, true, 'the connection was not cut: the next request used it');
+    agent.destroy();
   } finally { s.close(); }
 });
 

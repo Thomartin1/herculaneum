@@ -24,11 +24,18 @@ import { createMailer } from './mail.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 
+/** A body over the limit is refused with the app's own 413, and the rest of it is read and thrown away: closing the connection first would reach a proxy as a 502 (alpha review F75). */
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let size = 0; const chunks = [];
-    req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(new OpError('invalid', 'body too large')); req.destroy(); } else chunks.push(c); });
+    let size = 0; let over = false; const chunks = [];
+    if (Number(req.headers['content-length']) > MAX_BODY) { over = true; reject(new OpError('too_large', 'body too large: the limit is 5 MB')); }
+    req.on('data', (c) => {
+      size += c.length;
+      if (over) return;
+      if (size > MAX_BODY) { over = true; chunks.length = 0; reject(new OpError('too_large', 'body too large: the limit is 5 MB')); } else chunks.push(c);
+    });
     req.on('end', () => {
+      if (over) return;
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve({});
       let v; try { v = JSON.parse(raw); } catch { return reject(new OpError('invalid', 'body is not valid JSON')); }
@@ -37,6 +44,21 @@ function readBody(req) {
     });
     req.on('error', reject);
   });
+}
+
+/**
+ * better-auth writes its own answers, with neither nosniff nor a charset (alpha review F76, ASVS V3.2.1 and V4.1.1).
+ * It sets its headers one by one and then calls writeHead, and on its error path removes them all first, so the
+ * two are completed inside writeHead, the last moment before they go out.
+ */
+function sealAuthAnswer(res) {
+  const writeHead = res.writeHead.bind(res);
+  res.writeHead = (...args) => {
+    res.setHeader('x-content-type-options', 'nosniff');
+    const type = String(res.getHeader('content-type') ?? 'application/json');
+    if (!/charset=/i.test(type)) res.setHeader('content-type', `${type.split(';')[0].trim()}; charset=utf-8`);
+    return writeHead(...args);
+  };
 }
 
 const LEGAL_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'legal');
@@ -217,7 +239,11 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/login/link') {
       return sendPage(res, (o) => renderLinkPassword(auth.linkInfo(url.searchParams.get('token') ?? ''), { token: url.searchParams.get('token') ?? '', ...o }));
     }
-    if (url.pathname.startsWith('/api/auth/')) return req.method !== 'GET' && crossSite(req) ? send(res, 403, { error: 'cross-site request refused' }) : auth.handler(req, res);
+    if (url.pathname.startsWith('/api/auth/')) {
+      if (req.method !== 'GET' && crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
+      sealAuthAnswer(res);
+      return auth.handler(req, res);
+    }
 
     // A share link: read-only, for anyone who holds it. A dead link looks like one that never existed.
     if ((r = m(/^\/s\/([\w-]{20,64})(\/report|\/frame)?$/))) {
@@ -584,7 +610,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     });
     route(req, res).catch((e) => {
       if (res.headersSent) return res.end();
-      if (e instanceof OpError) return send(res, e.code === 'quota' ? 413 : 400, { error: e.message, code: e.code });
+      if (e instanceof OpError) return send(res, e.code === 'quota' || e.code === 'too_large' ? 413 : 400, { error: e.message, code: e.code });
       console.error(e);
       send(res, 500, { error: 'internal error' });
     }).finally(() => engine.trim());

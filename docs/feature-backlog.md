@@ -15,6 +15,48 @@ Code: this repository, branch `main`. Sharing, finding and CLI were built on 22 
 
 **Source:** `Thomas` = he asked for it · `Port` = existed in the Inkwell prototype, port approved by Thomas · `Approved` = proposed by Claude, added with Thomas's agreement · `Suggested` = proposed by Claude, not confirmed by Thomas
 
+## Roadmap, January to March 2027
+
+Planned week by week from the week of 4 Jan 2027. The dates are targets. The live re-check and the second security review decide when the next step starts. IDs point to the tables below.
+
+**January: make the live alpha safe, then invite people**
+
+- **Week of 4 Jan:** merge the frame, email-account password and release-route changes. Sign-in by link becomes a POST, which meets F77. The React move of the account, workspace and viewer pages is approved first, because the workspace fix and personal tokens build on it.
+- **Week of 11 Jan:** the first signed release, carrying the two merged-but-not-live changes and the frame and password changes. It also runs the deferred live update, rollback and backup-lock checks. If the release route slips past 11 Jan, one manual upgrade to main is worth it.
+- **Week of 18 Jan:** the three fixes close F70 to F76. Workspace consent, the sharing answer and the first-sign-in domain claim (F70, F71, F72). Auth headers and the upload limit (F75, F76). The www certificate and DMARC quarantine (F73, F74). Then the live re-check: go or no-go.
+- **Week of 25 Jan:** invitations, if the re-check says go.
+- **Beside the gate:** personal tokens (F49).
+
+**February: connect agents and add passkeys**
+
+- **Week of 1 Feb:** agent kit starts: the skill file (F29), local templates (F42) and `pherc setup` (F30). The passkeys plan is written. The lawyer's read is due by 15 Feb.
+- **Week of 8 Feb:** passkeys are built as a second factor (F78), the local MCP server (F32) and the connect panel (F31). Mail notifications (F24).
+- **Week of 15 Feb:** proposal checks from benchmark findings 2 and 5 (F80). DMARC reject and the first monthly patch release (F79), both mid-February.
+- **Week of 22 Feb:** motions. Testing of the 35 items marked to test.
+
+**March: Varro, then a wider alpha**
+
+- **Week of 1 Mar:** the Varro name check before the handle ships (F81). The local agent (F01) and pulling the full document (F34).
+- **Week of 8 Mar:** the `@varro` tag (F25), the "Ask the agent" button (F35) and the working indicator (F36). Remote MCP address (F33), which needs the hosted server.
+- **Week of 15 Mar:** review polish (F39, F41, F44, F47, F48). A restore drill, and one more queued change.
+- **Week of 22 Mar:** the second live security review (F82), before widening.
+- **Week of 29 Mar:** raise the account cap by 31 Mar, only after that review.
+
+**After March**
+
+- **F02** Claude replies through the API: waits for the answer on who pays for agent replies, and needs an API key.
+- **F03** Claude asks a question: waits until the local agent (F01) is in use, since that is where it matters first.
+- **F04** Background note for Claude: comes with the agent context work (F34).
+- **F10** Edit text in the page: direct edits go through the CLI and API for now; live co-editing (F11) is the next step.
+- **F11** Live co-editing: decided to come after the proposals workflow.
+- **F12** Connect the soft lock to the server: a stopgap until F11.
+- **F13** Create a document from a prompt: low priority, since documents are created outside Herculaneum.
+- **F26** Any LLM source: waits for the answer on who connects the LLM source.
+- **F37** Apply edits without review: agents' proposals must be trusted in use first, and it stays a per-document setting.
+- **F43** Add or update a template through the CLI: waits for the answer on who may add company templates.
+- **F51** Real search index: search takes about 650 ms at 5,000 documents, not yet a problem at today's size.
+- **F60** Scripts in Firefox and Safari: a large engine job; Chrome only until then (decision 0013).
+
 ## Claude and agents
 
 | ID | Feature | Status | Source | Notes |
@@ -29,6 +71,8 @@ Code: this repository, branch `main`. Sharing, finding and CLI were built on 22 
 | F35 | "Ask the agent" button next to "Comment" | open | Port | Adds the agent's tag (F25) for you. Inkwell also reacted to comments starting with "Claude, …". |
 | F36 | Show that the agent is working on a comment, or waiting for a local agent | open | Port | |
 | F37 | Apply the agent's edits without review, set per document | open | Port | Off by default. The engine can already auto-accept chosen kinds of edit, but nothing in the app or CLI turns it on. Reconciled with F27: agents never approve, so this must stay a per-document setting of a person made in the browser. |
+| F80 | Proposals checked when they are made | open | Approved | From benchmark findings 2 and 5 (`bench/FINDINGS.md`). Planned for mid-February. |
+| F81 | Varro name check before F25 ships | open | Approved | A trademark check on "Varro" as the agent's name, before the `@varro` tag ships (see open decisions). Planned for the week of 1 March. |
 
 ## Connecting any agent
 
@@ -99,6 +143,7 @@ Goal: someone pastes one sentence into their agent and it can use Herculaneum. B
 | F62 | Alpha deploy: the hosted alpha on a rented EU server | to test | Thomas | Part alpha-deploy of the hosting plan. Done: image pinned by digest and containers hardened (`compose.cloud.yaml`); the alpha runs at its public address over HTTPS, with IPv6 records added and checked; Turnstile keys in place; outbound mail open on ports 465 and 587; sign-in mail arrives and passes SPF, DKIM and DMARC; the nightly encrypted off-site backup (`deploy/herc-backup.sh`) runs, and its copies are held for 7 daily and 4 weekly; a restore test with documents passed: the copy from 10:31 UTC was decrypted with the age key kept outside the server, and the document's title was in the restored database; the server's copy of the age private key was then deleted (the nightly run needs only the public key); TLS 1.2 accepted and 1.1 refused, security headers set on the home page; of the 15 common ports tried from outside, only 22, 80 and 443 answer. Live check on the public site: two test accounts confirmed and signed in, one test document created and shared between them, and both accounts and the document erased for good. The bounded rate probe refused the fourth sign-in link request to one address within ten minutes with 'too many links': the in-memory limit of three link mails per address in ten minutes (src/auth.js, tooMany), which counts sign-up mails too. Head 3066f8b is deployed on the alpha server (Node 26.15.1), with the legal notice's telephone line set; on that server the read-only link, report and delete steps of the live check ran, the test document was erased for good, the test alert's arrival was confirmed, and the sign-up refusals without captcha returned 400. Real IPv6 visitor addresses: Caddy now runs on the host network and the app is published on the loopback only (`compose.cloud.yaml`), and per-address limits count IPv6 by its /64 (`addressKey`, `src/limits.js`); not yet checked live. Not done: the sign-up path of the live check (sign-up by email link) has no observation at the head; the npm test inside the built production image has not run (the test passed in the pinned base image on a copy of the head). |
 | F19 | Hosted version with public sign-up | to test | Thomas | Live on the alpha server at its public address (F62): quotas, rate limits, link reports, takedown, suspension, erasure, metrics, draft legal pages. Sign-in by emailed link was checked live on 27 Dec 2026. Unfinished: legal review, and the account cap is a setting (`HERC_MAX_ACCOUNTS`, 0 means no cap). |
 | F20 | More sign-in methods: direct sign-in, possibly Claude / ChatGPT | to test | Thomas | Password, emailed link, Google, Sign in with Claude, OIDC. Emailed link tried live on 27 Dec 2026 (F62). Unfinished: Claude and Google never tried live (Claude is beta: client from the Claude Console, review before outside users). ChatGPT left out: limited to selected partners. |
+| F78 | Passkeys as a second factor | open | Approved | Planned in February: plan in the week of 1 Feb, build from the week of 8 Feb. Follows the password work for email accounts (decision 0025). |
 | F21 | Workspaces / organisations | to test | Approved | `HERC_WORKSPACES=single` (default) or `multi`. Invitations and optional email domain. Unfinished: a workspace cannot be deleted; no invitation email. |
 | F22 | Load documents on demand instead of all at startup | to test | Approved | Also: versioned schema, large revisions compressed, indexed lists. Measured at 5,000 documents of about 1.4 MB each (`docs/DEPLOY.md`). Fixed on 24 Dec 2026 (F53): lists and search failed on Node before 22.20 (the home page and search returned 500) until `readable()` and `matchText()` switched to named parameters. |
 | F50 | Store embedded images once, across versions and documents | to test | Approved | Base64 `data:` URIs of 1.5 KB or more (`src/assets.js`). A version of an image-heavy page went from about 0.77 MB to 0.005 MB. Unfinished: history saved before this keeps its copies; not re-measured at 5,000 documents or in Docker. |
@@ -111,6 +156,8 @@ Goal: someone pastes one sentence into their agent and it can use Herculaneum. B
 | F75 | Upload: a 6 MB file gets a 502, not a 413 with a message | open | Approved | Found in the alpha review. The 5 MB cap holds, but a 6 MB upload ends in a 502 from the proxy instead of a 413 with the app's message. Fix: the proxy's body limit matches the app's. |
 | F76 | Answers under `/api/auth/` lack nosniff and a charset | open | Approved | Found in the alpha review. These answers lack `X-Content-Type-Options: nosniff` and a charset (ASVS V3.2.1, V4.1.1). Fix: set both on those answers. |
 | F77 | Sign-in: the link is verified by GET, which allows login cross-site request forgery | open | Approved | Found in the alpha review. The sign-in link is verified by a GET, so another site can sign a visitor into that site's own account. Read in the code; not run live. Fix: verify the link on a POST, not a GET. |
+| F79 | Monthly patch release refreshing the pinned base image and dependencies | open | Approved | The first in mid-February, then monthly. Refreshes the image pinned by digest (F18) and the dependencies. |
+| F82 | Second launch review before widening | open | Approved | A second live security review before the account cap is raised, planned for the week of 22 March. |
 
 ## Quality
 
@@ -138,5 +185,5 @@ Goal: someone pastes one sentence into their agent and it can use Herculaneum. B
 - Who pays for the agent's edits in the hosted version? Users connecting their own LLM source is one possible answer. (F02, F19, F26)
 - Who connects the LLM source: each user, the company's admin, or both? (F26)
 - Self-hosting before public sign-up, or the reverse? (F18, F19)
-- Open source, source-available or closed? (F18)
+- ~~Open source, source-available or closed?~~ Answered: Apache-2.0 (F18, F28).
 - Trademark check on "Herculaneum" and on "Varro" as the agent's name. The domain is bought and `pherc` is on npm already, so the check comes late. (F19, F25, F28)

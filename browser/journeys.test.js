@@ -13,7 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { chromium, firefox, webkit } from 'playwright-core';
+import { firefox, webkit } from 'playwright-core';
+import { launchChrome, launchChromeProfile } from './launch.js';
 import { startScratch, signIn } from '../scripts/try.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
@@ -27,7 +28,7 @@ const REVIEW = fs.readFileSync(path.join(ROOT, 'examples', 'review.html'), 'utf8
 const WAIT = { timeout: 10000 };
 let scratch, browser, owner;
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
-const LAUNCH = { chrome: () => chromium.launch({ channel: 'chrome', headless: true }), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
+const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
 // A document's own scripts run only in Chrome-family browsers (README, Viewer): the other engines get a sealed policy.
 const SCRIPTS_RUN = ENGINE === 'chrome';
 const needsScripts = { skip: !SCRIPTS_RUN && 'the document\'s own scripts do not run outside Chrome-family browsers' };
@@ -583,7 +584,7 @@ test('a document\'s script cannot send data out through WebRTC, dns-prefetch or 
     const { link } = (await owner.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
     assert.ok(link, 'the owner gets a read-only link');
 
-    context = await chromium.launchPersistentContext(path.join(dir, 'profile'), { channel: 'chrome', headless: true, args: [`--log-net-log=${netlog}`] });
+    context = await launchChromeProfile(path.join(dir, 'profile'), { args: [`--log-net-log=${netlog}`] });
     const me = await scratch.signIn('owner@bench.test');
     await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
     const ran = {};

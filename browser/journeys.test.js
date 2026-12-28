@@ -17,6 +17,7 @@ import { chromium, firefox, webkit } from 'playwright-core';
 import { startScratch, signIn } from '../scripts/try.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
+import { serverSettings } from '../src/settings.js';
 import { run as adminRun } from '../src/admin.js';
 import { browser as cookieClient, passwordServer } from '../test/helpers.js';
 import { ORBIT, orbitIds, orbitItems, COMMENT_COLOURS, COMMENT_OPTIONS } from '../test/helpers-orbit.js';

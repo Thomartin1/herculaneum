@@ -119,10 +119,10 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
       store.tx(() => { store.takedown(a, rest.join(' ') || 'taken down', Date.now()); store.closeReports(a, Date.now()); store.appendAudit(a, { at: Date.now(), actor: 'system:admin', type: 'doc.takedown', data: {} }); });
       // The owners are told why and how to contest; a mail that cannot be sent is reported, never undoes the takedown.
       const reason = rest.join(' ') || 'taken down';
-      const send = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from)) : null;
+      const send = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null;
       const doc = store.loadDoc(a);
       const owners = (await Promise.all(Object.entries(doc.members).filter(([, m]) => m.role === 'owner').map(([id]) => auth.findById(id)))).filter(Boolean);
-      const contact = env.HERC_CONTACT?.trim() || config.smtp?.from;
+      const contact = env.HERC_CONTACT?.trim() || config.smtp?.replyTo || config.smtp?.from;
       let told = 0, failed = 0;
       for (const o of owners) {
         if (!send) break;

@@ -604,7 +604,7 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
     // The first sign-in records which terms the person accepted (the sign-in page says so); only where terms are published.
     const gate = { suspended: (id) => store.isSuspended(id), signedIn: (id) => { if (settings.operator && !store.termsOf(id)) store.acceptTerms(id, TERMS_VERSION, Date.now()); } };
     const auth = await createAuth({ config, dataDir, mailer, gate, now, baseUrl: `http://${isLoopback(host) || host === '0.0.0.0' ? '127.0.0.1' : host}:${actual}` });
-    const mailOut = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from)) : null;
+    const mailOut = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null;
     const to = config.notify || (isEmail(settings.contact) ? settings.contact : '');
     handler = createHandler({ engine, auth, settings, operatorMail: mailOut && to ? (m) => mailOut({ to, ...m }) : null });
     // Keep the search text current between requests, one document at a time, so that no search has a backlog to do.

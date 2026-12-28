@@ -48,3 +48,37 @@ test('the emailed link is delivered by SMTP and opens the page where the person 
     assert.equal((await b.get('/api/me')).body.email, 'ann.lefevre@example.org');
   } finally { app.server.close(); smtp.close(); }
 });
+
+async function linkMail(env) {
+  const smtp = await sink();
+  const app = await startServer({ port: 0, config: authConfig({ SMTP_URL: `smtp://127.0.0.1:${smtp.port}`, MAIL_FROM: 'herculaneum@example.org', ...env }) });
+  try {
+    await browser(`http://127.0.0.1:${app.port}`).post('/api/auth/herc/link', { email: 'ann.lefevre@example.org' });
+    for (let i = 0; i < 100 && !smtp.messages.length; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(smtp.messages.length, 1);
+    return smtp.messages[0];
+  } finally { app.server.close(); smtp.close(); }
+}
+
+test('MAIL_REPLY_TO is the Reply-To of the emailed link', async () => {
+  assert.match(await linkMail({ MAIL_REPLY_TO: 'support@example.org' }), /^Reply-To: support@example\.org$/mi);
+});
+
+test('an empty MAIL_REPLY_TO adds no Reply-To', async () => {
+  assert.doesNotMatch(await linkMail({ MAIL_REPLY_TO: '' }), /^Reply-To:/mi);
+  assert.doesNotMatch(await linkMail({}), /^Reply-To:/mi);
+});
+
+test('a message with its own Reply-To keeps it over MAIL_REPLY_TO (the takedown mail keeps HERC_CONTACT)', async () => {
+  const smtp = await sink();
+  try {
+    const { createMailer } = await import('../src/mail.js');
+    await createMailer(`smtp://127.0.0.1:${smtp.port}`, 'herculaneum@example.org', 'support@example.org')({ to: 'a@example.org', subject: 's', text: 't', replyTo: 'contact@example.org' });
+    assert.match(smtp.messages[0], /^Reply-To: contact@example\.org$/mi);
+    assert.doesNotMatch(smtp.messages[0], /support@example\.org/);
+  } finally { smtp.close(); }
+});
+
+test('MAIL_REPLY_TO that is not one address stops the server from starting', () => {
+  assert.throws(() => authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'h@example.org', MAIL_REPLY_TO: 'a@example.org, b@example.org' }), /MAIL_REPLY_TO/);
+});

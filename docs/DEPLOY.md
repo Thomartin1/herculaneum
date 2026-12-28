@@ -61,7 +61,7 @@ Review accounts with `admin users`; `admin suspend <email>` and `admin unsuspend
 ### The alpha's hosting
 
 - **Server:** a virtual server (Ubuntu LTS) with one 10 GB volume for the data folder, set up as in this guide. The privacy page says the server is in France: create it in a French region.
-- **Mail:** a mailbox at the domain's mail host, sent through `SMTP_URL` (an `smtps://` address with its password, kept in `.env` only). Set `HERC_MAIL_PROVIDER` to the same provider name.
+- **Mail:** a mailbox at the domain's mail host, sent through `SMTP_URL` (an `smtps://` address with its password, kept in `.env` only). Set `HERC_MAIL_PROVIDER` to the same provider name. `MAIL_REPLY_TO` (optional) names an address a person reads: the mail sent from `MAIL_FROM` then carries it as Reply-To; empty adds none, and takedown mails keep `HERC_CONTACT` as their Reply-To. The backup and update alerts of `deploy/herc-mail.py` go to the operator and carry none.
 - **Backups:** copies go to an EU storage bucket, never to the server itself. Each night `deploy/herc-backup.sh` encrypts the copy with age and uploads it (see Backups and restore); the manual copy under Backups and restore is what you use to restore by hand.
 
 ## Managed platforms

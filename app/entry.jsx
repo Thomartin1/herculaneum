@@ -1,6 +1,6 @@
 import { hydrateRoot } from 'react-dom/client';
-import { LazyMotion, domAnimation, MotionConfig } from 'motion/react';
 import { App } from './app.jsx';
+import { Root } from './root.jsx';
 
 const props = JSON.parse(document.getElementById('herc-props').textContent);
-hydrateRoot(document.getElementById('root'), <MotionConfig reducedMotion="user"><LazyMotion features={domAnimation}><App {...props} /></LazyMotion></MotionConfig>);
+hydrateRoot(document.getElementById('root'), <Root><App {...props} /></Root>);

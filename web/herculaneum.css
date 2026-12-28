@@ -34,10 +34,14 @@ small{color:var(--muted);font-size:smaller}
    dvh after vh: on a phone, vh is the height with the browser's bars hidden, which would put the footer under them; vh stays for browsers without dvh. */
 .sharedpage{display:flex;flex-direction:column;height:100vh;height:100dvh}.stage.shared{flex:1;min-height:0}.sharedfoot{padding:6px 16px;font-size:12px}
 iframe{width:100%;flex:1;border:0;background:#fff;display:block}
+.frames{position:relative;flex:1;min-height:0}.frames iframe{position:absolute;inset:0;height:100%;flex:none}
 .scriptnote{margin:0;padding:6px 16px;font-size:13px;border-bottom:1px solid var(--line);background:#8881}
 .banner{padding:6px 12px;background:color-mix(in srgb,var(--acc) 14%,transparent);border-bottom:1px solid var(--line);display:none;gap:10px;align-items:center}.banner.on{display:flex}
 aside{overflow:auto;padding:12px;border:1px solid var(--line);border-radius:var(--r-card);background:var(--surface);box-shadow:0 10px 30px color-mix(in srgb,var(--black) 22%,transparent)}
-.tabs{display:flex;gap:6px;margin-bottom:10px}.tabs button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.tabs{display:flex;gap:6px;margin-bottom:10px;position:relative}.tabs button{position:relative;z-index:1}.tabs button.on{border-color:transparent}
+.tabs .mark{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:var(--r);pointer-events:none;z-index:0}
+.tabs .lit{position:absolute;inset:0;display:flex;gap:inherit;pointer-events:none;z-index:2;color:var(--acc-ink)}
+.tabs .tabcopy{font:inherit;padding:3px 10px;border:1px solid transparent;border-radius:var(--r);display:inline-block}
 .tabs .cnt::before{content:" ("}.tabs .cnt::after{content:")"}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:10px;margin:0 0 10px}
 .card.focus{border-color:#d97706;box-shadow:0 0 0 1px #d97706}
@@ -92,14 +96,15 @@ h3{font-size:15px;margin:22px 0 4px}
 :root:not([data-theme=minimal]) .list a{text-decoration:none;font-weight:500}
 :root:not([data-theme=minimal]) .list a:hover{color:var(--acc-t)}
 :root:not([data-theme=minimal]) .tabs{gap:2px;border-bottom:1px solid var(--line);margin-bottom:12px}
-:root:not([data-theme=minimal]) .tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 9px 7px;margin-bottom:-1px;background:none;color:var(--muted);font-size:13.5px}
-:root:not([data-theme=minimal]) .tabs button.on{background:none;color:var(--ink);border-bottom-color:var(--acc-t)}
+:root:not([data-theme=minimal]) .tabs button,:root:not([data-theme=minimal]) .tabs .tabcopy{border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 9px 7px;margin-bottom:-1px;background:none;color:var(--muted);font-size:13.5px}
+:root:not([data-theme=minimal]) .tabs .lit{color:var(--ink)}:root:not([data-theme=minimal]) .tabs .tabcopy{color:inherit}
+:root:not([data-theme=minimal]) .tabs .mark{top:auto;bottom:-1px;height:2px;background:var(--acc-t);border-radius:0}
 :root:not([data-theme=minimal]) .tabs .tl{text-transform:capitalize}
 :root:not([data-theme=minimal]) .tabs .cnt{font-size:11px;padding:0 6px;margin-left:3px;border-radius:9px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--ink)}
 :root:not([data-theme=minimal]) .tabs .cnt::before,:root:not([data-theme=minimal]) .tabs .cnt::after{content:none}
 /* 60vh is the frame's flex-basis, not its height: in the viewer's column, which has no set height here, flex:1's 0% basis falls back to an iframe's
    default 150px and ignores height. On the share page, whose stage has a set height, the frame still grows to fill it. */
-@media(max-width:800px){.split{grid-template-columns:1fr;height:auto;padding:8px;gap:8px}iframe{flex-basis:60vh}}
+@media(max-width:800px){.split{grid-template-columns:1fr;height:auto;padding:8px;gap:8px}iframe{flex-basis:60vh}.frames{flex:1;height:auto;min-height:320px}#root:has(>.split){display:flex;flex-direction:column;min-height:100dvh}#root>.split{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}.stage:not(.shared):not(.full){min-height:0}.focusbtn{display:none}}
 .item{border-top:1px solid var(--line);padding:8px 0}.item:first-of-type{border-top:0}
 .item .sum{margin:2px 0 2px 22px}.item>small,.item>.warn,.item>.bad,.item>details{display:block;margin-left:22px}
 .codebox{max-height:260px;overflow:auto;font:12px ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -117,4 +122,40 @@ html.docbg:root:not([data-theme=minimal]) .tabs .cnt{color:var(--doc-ink);backgr
 @media(prefers-reduced-motion:no-preference){
   html.docbg,html.docbg header,html.docbg aside,html.docbg .card,html.docbg .stage{transition:background-color 260ms ease,color 260ms ease,border-color 260ms ease}
 }
-@media(prefers-reduced-motion:reduce){*,::before,::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media(prefers-reduced-motion:reduce){*,::before,::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
+
+/* ---- motion: tiles, dialogs, notices, the palette, placeholders, the sheet ----
+   Moves are made by Motion (app/); what is left here is the places things sit, and the two things CSS owns: the placeholders' shimmer and the view transitions. */
+.tiles{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.tile{display:flex;flex-direction:column;gap:3px;min-height:92px;box-sizing:border-box;padding:12px 14px;border-radius:var(--r-card);border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;
+  --tile-bg:var(--surface);--tile-ink:var(--ink);--tile-muted:var(--muted);--tile-line:var(--line);background:var(--tile-bg);color:var(--tile-ink);border-color:var(--tile-line);transition:transform .2s,box-shadow .2s}
+.tile small{color:var(--tile-muted)}.tile b{font-weight:600;overflow-wrap:anywhere}.tile .snip{margin-top:2px}.tile .badge{align-self:flex-start;border-color:var(--tile-line)}
+.tile:hover,.tile:focus-visible{transform:translateY(-2px);box-shadow:0 8px 20px color-mix(in srgb,var(--black) 18%,transparent)}
+::view-transition-group(.herc-morph){animation-duration:.42s;animation-timing-function:linear(0,.2,.55,.84,1.03,1.04,1.01,1)}
+::view-transition-old(.herc-morph),::view-transition-new(.herc-morph){height:100%}
+html.reveal::view-transition-old(root),html.reveal::view-transition-new(root){animation:none;mix-blend-mode:normal}
+html.reveal::view-transition-new(root){z-index:2;clip-path:circle(calc(var(--reveal,0) * var(--rmax,0px)) at var(--rx,50%) var(--ry,50%))}
+.scrim{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:color-mix(in srgb,var(--black) 38%,transparent)}.scrim.top{place-items:start center;padding-top:14vh}
+.dialog,.palette{width:min(440px,calc(100vw - 32px));box-sizing:border-box;background:var(--bg);color:var(--ink);border:1px solid var(--line2);border-radius:var(--r-card);box-shadow:0 18px 50px color-mix(in srgb,var(--black) 40%,transparent)}
+.dialog{padding:16px 18px 12px}.dmsg{margin:0 0 10px;overflow-wrap:anywhere}.dbtn{display:flex;gap:8px;justify-content:flex-end;margin:10px 0 0}
+.palette{width:min(560px,calc(100vw - 32px));overflow:hidden}.palette input{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 14px;background:transparent;font-size:16px}.palette input:focus-visible{outline:0}
+#pal-list{max-height:min(48vh,360px);overflow:auto;padding:6px}.opt-row{position:relative;display:flex;justify-content:space-between;gap:12px;padding:7px 10px;border-radius:var(--r);cursor:pointer}
+.opt-row>*{position:relative}.pal-mark{position:absolute!important;inset:0;background:color-mix(in srgb,var(--acc) 16%,transparent);border-radius:var(--r)}.pal-none{padding:6px 10px;margin:0}
+.notices{position:fixed;right:14px;bottom:14px;z-index:40;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 28px))}
+.notice{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:10px 12px;border-radius:var(--r-card);background:var(--bg);color:var(--ink);border:1px solid var(--line2);box-shadow:0 10px 30px color-mix(in srgb,var(--black) 30%,transparent);overflow-wrap:anywhere}
+.notice.bad{border-color:var(--bad)}.notice button{border:0;padding:0 4px;font-size:18px;line-height:1}
+.kbtn,.focusbtn{font-size:12px}.kbtn{font-family:ui-monospace,monospace}
+
+.panes{position:relative}.pane>.card:last-child{margin-bottom:0}
+.roll{display:inline-block;position:relative;font-variant-numeric:tabular-nums}.roll>span{display:inline-block}
+.ghost,.card.pending{opacity:.78}.ghost{margin:6px 0;padding:6px 10px;border:1px solid var(--line2);border-radius:var(--r);background:var(--surface);overflow-wrap:anywhere}
+.scrubber input[type=range]{width:100%;accent-color:var(--acc);padding:0}
+.skel i,.skel-line{display:block;height:11px;border-radius:6px;margin:8px 0;background:linear-gradient(100deg,color-mix(in srgb,var(--ink) 9%,transparent) 30%,color-mix(in srgb,var(--ink) 18%,transparent) 50%,color-mix(in srgb,var(--ink) 9%,transparent) 70%) 0 0/300% 100%}
+.skel-tabs{display:flex;gap:10px;margin-bottom:12px}.skel-tabs i{width:72px;height:14px;margin:4px 0}.w90{width:90%}.w60{width:60%}.w40{width:40%}
+@media(prefers-reduced-motion:no-preference){.skel i,.skel-line{animation:shimmer 1.4s linear infinite}@keyframes shimmer{to{background-position:-300% 0}}}
+@media(max-width:800px){
+  aside.sheet{position:fixed;left:0;right:0;bottom:0;z-index:20;height:72dvh;margin:0;border-radius:18px 18px 0 0;padding:0 12px 12px;box-sizing:border-box}
+  .grab{position:sticky;top:0;z-index:3;display:grid;place-items:center;height:30px;margin:0 -12px 6px;background:var(--surface);border-radius:18px 18px 0 0;cursor:grab;touch-action:none}
+  .grab i{width:44px;height:5px;border-radius:3px;background:var(--line2)}
+  .split{padding-bottom:84px}
+}

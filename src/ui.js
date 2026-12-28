@@ -4,26 +4,27 @@
 // The document is served from its own address (/frame/<id>, /s/<token>/frame) with its own policy header, so in Chrome 152 and later its inline scripts and
 // handlers work as written (elsewhere they are refused). The app page that embeds it carries a policy whose frame-src is 'self': that is what stops a document's script or
 // link from navigating its frame to an outside address, and the frame then shows a notice.
-// The channels out of the frame are postMessage (which block was clicked, what text is selected, the page's computed background colour) and, in Chrome 152 and later, nothing else once Connection-Allowlist is enforced.
+// The channels out of the frame are postMessage (which block was clicked, what text is selected, the page's computed background colour, and that Cmd or Ctrl+K was pressed) and, in Chrome 152 and later, nothing else once Connection-Allowlist is enforced.
 // CSP does not govern WebRTC, dns-prefetch or preconnect; FRAME_CONNECTIONS below closes those in Chrome 152 and later. In every other
 // browser the document's own scripts are turned off (sealedHeaderCsp) and its hint links removed.
 import { parse, serializeOuter } from 'parse5';
 import { assetUrl } from './web.js';
 import { THEMES, THEME_NAMES, NOTICE } from './shared.js';
-import { renderApp, surroundRule, parseRgb } from '../dist/ssr.mjs';
+import { renderApp, surroundRule, tileRules, parseRgb } from '../dist/ssr.mjs';
 import { headBackground } from './docbg.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const frameCsp = (scriptSrc) => `default-src 'none'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'`;
-const FRAME_STYLE = '[data-b]:hover{outline:1px dashed #8a2f1d88;outline-offset:2px}.herc-hl{outline:2px solid #d97706!important;outline-offset:2px;background-image:linear-gradient(#fbbf2422,#fbbf2422)}';
-// The only channel out of the frame: which block was clicked, what text is selected, the page's computed background colour (the app accepts it only as rgb(n, n, n)), and what to highlight.
+const FRAME_STYLE = '[data-b]:hover{outline:1px dashed #8a2f1d88;outline-offset:2px}.herc-hl{outline:2px solid #d97706!important;outline-offset:2px;background-image:linear-gradient(#fbbf2422,#fbbf2422)}.herc-glow{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677!important;transition:box-shadow .26s cubic-bezier(.3,1.3,.5,1)}@media(prefers-reduced-motion:reduce){.herc-glow{transition:none}}';
+// The only channel out of the frame: which block was clicked, what text is selected, the page's computed background colour (the app accepts it only as rgb(n, n, n)), that Cmd or Ctrl+K was pressed (a bare true), and what to highlight or light up.
 const BRIDGE_JS = String.raw`(function(){function blk(n){while(n&&n.nodeType!==1)n=n.parentNode;return n&&n.closest&&n.closest("[data-b]")}
 document.addEventListener("click",function(ev){var b=blk(ev.target);if(!b)return;var s=String(getSelection()||"").trim();parent.postMessage({herc:1,block:b.getAttribute("data-b"),quote:s.slice(0,300)},"*")},true);
 var last,wait=0;function bg(){wait=0;var c=null;for(var el of [document.documentElement,document.body]){var v=el&&getComputedStyle(el).backgroundColor;if(/^rgb\(\d+, \d+, \d+\)$/.test(v)){c=v;break}}if(c!==last){last=c;parent.postMessage({herc:1,bg:c},"*")}}
 function soon(){if(!wait)wait=setTimeout(bg,250)}
 bg();addEventListener("load",bg);try{var mo=new MutationObserver(soon);mo.observe(document.documentElement,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.body&&mo.observe(document.body,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.addEventListener("transitionend",soon,true);document.addEventListener("animationend",soon,true)}catch(x){}
-addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;document.querySelectorAll(".herc-hl").forEach(function(x){x.classList.remove("herc-hl")});(d.mark||[]).forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x){x.classList.add("herc-hl");if(d.scroll&&x.scrollIntoView)x.scrollIntoView({block:"center"})}})});})();`;
+addEventListener("keydown",function(ev){if((ev.metaKey||ev.ctrlKey)&&!ev.altKey&&!ev.shiftKey&&String(ev.key).toLowerCase()==="k"){ev.preventDefault();parent.postMessage({herc:1,palette:true},"*")}},true);
+addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;if(d.glow){document.querySelectorAll(".herc-glow").forEach(function(x){x.classList.remove("herc-glow")});d.glow.forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x)x.classList.add("herc-glow")});return}document.querySelectorAll(".herc-hl").forEach(function(x){x.classList.remove("herc-hl")});(d.mark||[]).forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x){x.classList.add("herc-hl");if(d.scroll&&x.scrollIntoView)x.scrollIntoView({block:"center"})}})});})();`;
 
 /** Chrome 152 and later enforce Connection-Allowlist, which is what closes WebRTC, dns-prefetch and preconnect for a document's own scripts.
  * Only a Chromium brand at that version in Sec-CH-UA counts; a request without the hint (plain HTTP away from localhost, any other browser) is sealed. */
@@ -138,15 +139,18 @@ const brand = `<b class="brand">${wordmark('span')}</b>`;
 export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto' } = {}) {
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${themeMenu(theme)}</span></header>
 <div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame"` : ''}></iframe></div>
-<footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
+<footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
 ` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, headBackground(d));
 }
 
 /** The Report link's behaviour, shared by the share page and the document page: ask why, post it, say what happened. */
 const REPORT_JS = (url) => url ? `
-document.getElementById('report').onclick=async function(ev){ev.preventDefault();const reason=prompt('What is wrong with this page? (phishing, abuse, illegal content…)');if(!reason)return;
+(function(){const box=document.getElementById('reportbox'),why=document.getElementById('reportwhy');
+document.getElementById('reportno').onclick=function(){box.close()};
+document.getElementById('report').onclick=function(ev){ev.preventDefault();why.value='';box.returnValue='';box.showModal();why.focus()};
+box.onclose=async function(){const reason=why.value.trim();if(!reason||box.returnValue!=='go')return;
   const r=await fetch(${url},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reason})});const m=document.getElementById('rmsg');
-  if(m)m.textContent=r.ok?'Thank you, the operator was told.':r.status===429?'Too many reports: try again later.':'Could not send the report.'};` : `document.getElementById('report').hidden=true;`;
+  if(m)m.textContent=r.ok?'Thank you, the operator was told.':r.status===429?'Too many reports: try again later.':'Could not send the report.'};})();` : `document.getElementById('report').hidden=true;`;
 
 /** Runs in the page. A frame navigation blocked by frame-src is reported to this page: put the notice in the frame instead of the browser's blocked page. */
 const FRAME_JS = String.raw`const NOTICE=${JSON.stringify(NOTICE)};
@@ -246,17 +250,17 @@ export function renderLegal(body, { operator, contact, address = '', phone = '',
 // ---- the signed-in pages: React, rendered here and hydrated by dist/app.js ----
 const dataJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 /** The page shell around a React page: the server's rendering inside #root, its props for the browser as inert JSON, then the two scripts under the nonce. `bg` is the document's own background from the server's reading, as three integers. */
-function reactPage(title, props, { nonce = '', theme = 'auto', bg = null } = {}) {
+function reactPage(title, props, { nonce = '', theme = 'auto', bg = null, tiles = '' } = {}) {
   const t = THEMES.includes(theme) ? theme : 'auto';
   return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ' class="docbg"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}
+<title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}${tiles ? `<style>${tiles}</style>` : ''}
 <div id="root">${renderApp({ ...props, theme: t })}</div><script type="application/json" id="herc-props">${dataJson({ ...props, theme: t })}</script><script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script src="${assetUrl('app.js')}" nonce="${nonce}"></script>`;
 }
 
-export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme });
+export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme, tiles: tileRules((data.docs || []).map((d) => d.bg)) });
 export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, tokens = false, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable, tokens }, { nonce, theme });
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });
 export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto' } = {}) {
-  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title }, who, unread, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: headBackground(d) });
+  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: headBackground(d) });
 }

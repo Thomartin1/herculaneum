@@ -73,7 +73,7 @@ const pages = [
   ['home', () => '/', 'editor@bench.test', async () => {}],
   ['search', () => '/?q=review', 'owner@bench.test', async () => {}],
   ['viewer-proposals', () => `/d/${doc}`, 'owner@bench.test', async (p) => { await p.getByRole('button', { name: /^proposals/ }).click(); await p.getByText('Say it shorter').waitFor(WAIT); }],
-  ['viewer-preview', () => `/d/${doc}`, 'owner@bench.test', async (p) => { await p.getByRole('button', { name: 'Preview' }).click(); await p.getByText('not applied').waitFor(WAIT); }],
+  ['viewer-preview', () => `/d/${doc}`, 'owner@bench.test', async (p) => { if (await p.locator('.grab').isVisible()) await p.locator('.grab').click(); await p.getByRole('button', { name: 'Preview' }).click(); await p.getByText('not applied').waitFor(WAIT); }],
   ['viewer-comments', () => `/d/${doc}`, 'owner@bench.test', async (p) => { await p.getByRole('button', { name: /^comments/ }).click(); await p.getByText('Is this still true').waitFor(WAIT); }],
   ['viewer-history', () => `/d/${doc}`, 'owner@bench.test', async (p) => { await p.getByRole('button', { name: /^history/ }).click(); await p.getByRole('button', { name: 'Verify trail' }).click(); await p.getByText('Trail intact').waitFor(WAIT); }],
   ['viewer-people', () => `/d/${doc}`, 'owner@bench.test', async (p) => { await p.getByRole('button', { name: /^people/ }).click(); await p.getByText('General access').waitFor(WAIT); }],
@@ -161,6 +161,7 @@ test('the menu in the header and on Account saves the theme in a cookie, the pag
     const menu = page.getByLabel('Theme').first();
     assert.deepEqual(await menu.locator('option').allInnerTexts(), ['Automatic', 'Fresco light', 'Fresco dark', 'Minimal']);
     await menu.selectOption('fresco-dark');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT); // the new theme spreads in as a circle, so it lands a frame later
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'fresco-dark');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), BG['fresco-dark']);
     assert.equal((await context.cookies()).find((c) => c.name === 'herc_theme')?.value, 'fresco-dark');
@@ -170,6 +171,7 @@ test('the menu in the header and on Account saves the theme in a cookie, the pag
     assert.equal(await both.count(), 2, 'the header and Account');
     assert.equal(await both.nth(1).inputValue(), 'fresco-dark');
     await both.nth(1).selectOption('minimal');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'minimal', null, WAIT);
     assert.equal(await both.first().inputValue(), 'minimal', 'the two menus agree');
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'minimal');

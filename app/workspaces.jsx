@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Header, postJson } from './shell.jsx';
+import { useOverlays } from './overlay.jsx';
 
 /** A workspace's offer to this person: they are not a member until they accept. */
 export function Invitations({ invitations, setErr }) {
@@ -21,6 +22,7 @@ export function Invitations({ invitations, setErr }) {
 }
 
 export function Workspaces({ who, theme, list = [], current = null, mode = 'single', invitations = [] }) {
+  const { confirm } = useOverlays();
   const [err, setErr] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('member');
@@ -34,7 +36,7 @@ export function Workspaces({ who, theme, list = [], current = null, mode = 'sing
     const r = await postJson(p, b);
     if (r.ok) location.reload(); else setErr(r.b.message || r.b.error || 'That did not work.');
   }
-  const leave = (m) => { if (confirm('Remove this person from the workspace? Documents shared with them by name stay shared.')) done(`/api/workspaces/${W}/members/remove`, { user: m.id }); };
+  const leave = async (m) => { if (await confirm('Remove this person from the workspace? Documents shared with them by name stay shared.', { ok: m.id === who.id ? 'Leave' : 'Remove', danger: true })) done(`/api/workspaces/${W}/members/remove`, { user: m.id }); };
   const person = (m) => (
     <li key={m.id}><b>{m.name}</b>{m.id === who.id ? <>{' '}<small>(you)</small></> : null}{' '}<span className="badge">{m.role}</span>
       {admin || m.id === who.id ? <>{' '}<button onClick={() => leave(m)}>{m.id === who.id ? 'Leave' : 'Remove'}</button></> : null}

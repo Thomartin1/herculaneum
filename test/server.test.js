@@ -50,7 +50,7 @@ test('server: bad input is a 4xx, never a crash; pages render; docs render sandb
     assert.match(idx, /&lt;script&gt;alert\(1\)/);
     assert.doesNotMatch(idx, /<script>alert\(1\)<\/script>/);
     const page = (await call('GET', '/d/d1')).body;
-    assert.match(page, /<iframe id="frame" sandbox="allow-scripts"/);
+    assert.match(page, /<iframe id="frame"[^>]* sandbox="allow-scripts" referrerpolicy="no-referrer"/i, 'the page holds a sealed frame before it has its script');
     assert.doesNotMatch(page, /<script>evil\(\)/, 'the page holds no document html; the frame loads it from its own address');
     const bad = await call('POST', '/api/docs/d1/proposals', { intent: 'x', ops: [] });
     assert.equal(bad.status, 400);

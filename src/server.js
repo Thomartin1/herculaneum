@@ -11,7 +11,8 @@ import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
 import { ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
-import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY } from './ui.js';
+import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY, hasScripts } from './ui.js';
+import { headBackground } from './docbg.js';
 import { Workspaces } from './workspaces.js';
 import { eraseAccount } from './erase.js';
 import { serverSettings, TERMS_VERSION } from './settings.js';
@@ -395,7 +396,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent, token: who.token ? { kind: who.token.kind, name: who.token.name, ends: new Date(who.token.ends).toISOString() } : null });
     if (req.method === 'GET' && url.pathname === '/') {
       const q = url.searchParams.get('q') ?? '';
-      return sendPage(res, (o) => renderIndex({ docs: find(q), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }));
+      return sendPage(res, (o) => renderIndex({ docs: find(q).map((x) => ({ ...x, bg: headBackground(engine.doc(x.id)) })), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }), { frames: true }); // Home may frame our own sealed frame address: a tile opens the viewer in this page
     }
     if (req.method === 'GET' && (r = m(/^\/d\/(\w+)$/))) {
       const d = readable(r[1]);
@@ -467,6 +468,8 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       // An agent's push to a page that others can see is a suggestion: 202, with the proposal to review.
       const proposed = (out) => send(res, out.ok ? 202 : code(out), out.ok ? { ok: true, proposed: true, proposal: proposalView(out.proposal) } : out);
       if (req.method === 'GET' && !sub) return send(res, 200, { ...docSummary(d, user), html: d.html, meta: d.meta, policy: d.policy });
+      // What the viewer needs to open this document in place from Home: its title, its page background (the server's reading) and whether it carries scripts.
+      if (req.method === 'GET' && sub === 'look' && !a3) return send(res, 200, { title: d.title, rev: d.rev, bg: headBackground(d), scripts: hasScripts(d.html) });
       if (req.method === 'GET' && sub === 'history') return send(res, 200, engine.history(d.id));
       if (req.method === 'GET' && sub === 'rev' && a3) { const h = engine.at(d.id, Number(a3)); return h ? send(res, 200, h, 'text/plain') : send(res, 404, { error: 'no such revision' }); }
       if (req.method === 'GET' && sub === 'revision' && a3) { const v = engine.revision(d.id, Number(a3)); return v ? send(res, 200, v) : send(res, 404, { error: 'no such revision' }); }

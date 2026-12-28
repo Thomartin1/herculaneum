@@ -1,6 +1,9 @@
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, ViewTransition, useRef, useState } from 'react';
 import { Header, post } from './shell.jsx';
 import { Invitations } from './workspaces.jsx';
+import { useNav } from './nav.js';
+import { prepare } from './prefetch.js';
+import { tileKey } from './colour.js';
 
 const commentLink = (n) => `/d/${encodeURIComponent(n.docId)}${n.ref && ['mention', 'reply', 'comment'].includes(n.kind) ? `?c=${encodeURIComponent(n.ref)}` : ''}`;
 const NOTE = {
@@ -11,16 +14,21 @@ const day = (at) => (at ? new Date(at).toISOString().slice(0, 10) : '');
 const MAXB = 5 * 1024 * 1024, MAXN = 20;
 const KIND = { script: 'script', style: 'stylesheet', image: 'image', other: 'other resource' };
 
-function Row({ d, wsName }) {
+/** A document as a tile in its own colour. Hovering or focusing it prepares the viewer; pressing it grows the tile into the viewer (React's ViewTransition), and a modified click or a failure falls back to the plain link. */
+function Tile({ d, wsName }) {
+  const { openDoc } = useNav();
+  const go = (ev) => { if (!openDoc || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return; ev.preventDefault(); openDoc(d.id); };
   return (
-    <li><a href={`/d/${d.id}`}>{d.title}</a>{d.via === 'company' ? <>{' '}<span className="badge">shared with everyone</span></> : null}{' '}
-      <small>{`${wsName.size > 1 && wsName.has(d.workspace) ? `${wsName.get(d.workspace)} · ` : ''}${d.role} · rev ${d.rev}${d.updatedAt ? ` · updated ${day(d.updatedAt)}` : ''}`}</small>
-      {d.snippet ? <><br /><small>{d.snippet}</small></> : null}</li>
+    <li><ViewTransition name={`doc-${d.id}`} default="none" share="herc-morph">
+      <a className="tile" href={`/d/${d.id}`} data-tile={tileKey(d.bg) || undefined} onClick={go} onPointerEnter={() => prepare(d.id)} onFocus={() => prepare(d.id)}>
+        <b>{d.title}</b>{d.via === 'company' ? <span className="badge">shared with everyone</span> : null}
+        <small>{`${wsName.size > 1 && wsName.has(d.workspace) ? `${wsName.get(d.workspace)} · ` : ''}${d.role} · rev ${d.rev}${d.updatedAt ? ` · updated ${day(d.updatedAt)}` : ''}`}</small>
+        {d.snippet ? <small className="snip">{d.snippet}</small> : null}</a></ViewTransition></li>
   );
 }
 
 function Documents({ docs, q, wsName }) {
-  const list = (ds) => <ul className="list">{ds.map((d) => <Row key={d.id} d={d} wsName={wsName} />)}</ul>;
+  const list = (ds) => <ul className="tiles">{ds.map((d) => <Tile key={d.id} d={d} wsName={wsName} />)}</ul>;
   if (q) {
     return <><h2>{`${docs.length} ${docs.length === 1 ? 'result' : 'results'} for “${q}”`}</h2><p><a href="/">Show all documents</a></p>{docs.length ? list(docs) : <p>Nothing matches. Search looks at titles and at the text of documents you can open.</p>}</>;
   }

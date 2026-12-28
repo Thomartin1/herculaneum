@@ -22,23 +22,23 @@ Planned week by week from the week of 4 Jan 2027. The dates are targets. The liv
 **January: make the live alpha safe, then invite people**
 
 - **Week of 4 Jan:** the React pages, the release route and the frame change are already on main. Merge the email-account password change, which makes sign-in by link a POST and meets F77. The workspace fix and personal tokens can now build on the React pages.
-- **Week of 11 Jan:** the first signed release (F78), carrying the React pages, the release route, the frame change and the password change. It also runs the deferred live update, rollback and backup-lock checks. If the release route slips past 11 Jan, one manual upgrade to main is worth it.
+- **Week of 11 Jan:** the first signed release (F78), carrying the React pages, the release route, the frame change, the password change, real IPv6 visitor addresses with limits counted per /64, and session lists that show no token. It also runs the deferred live update, rollback and backup-lock checks. If the first release slips past 11 Jan, one manual upgrade to main is worth it, since the high IPv6 finding stays live until a release carries that fix.
 - **Week of 18 Jan:** the three fixes close F70 to F76. Workspace consent, the sharing answer and the first-sign-in domain claim (F70, F71, F72). Auth headers and the upload limit (F75, F76). The www certificate and DMARC quarantine (F73, F74). Then the live re-check: go or no-go.
 - **Week of 25 Jan:** invitations, if the re-check says go.
 - **Beside the gate:** personal tokens (F49).
 
 **February: connect agents and add passkeys**
 
-- **Week of 1 Feb:** agent kit starts: the skill file (F29), local templates (F42) and `pherc setup` (F30). The passkeys plan is written. A lawyer reads the legal texts (F58) by 15 Feb.
+- **Week of 1 Feb:** agent kit starts: the skill file (F29), local templates (F42) and `pherc setup` (F30). The passkeys plan is written. A lawyer reads the legal texts, which the legal review (F19, F58) leaves open, by 15 Feb.
 - **Week of 8 Feb:** passkeys are built as a second factor (F84), the local MCP server (F32) and the connect panel (F31). Mail notifications (F24).
 - **Week of 15 Feb:** proposal checks from benchmark findings 2 and 5 (F86). DMARC reject and the first monthly patch release (F85), both mid-February.
-- **Week of 22 Feb:** the first 14 animated motions on the React pages, in the approved order (decision 0020). Testing of the 37 items marked to test on main.
+- **Week of 22 Feb:** the first 14 animated motions on the React pages (part 2 of F64), in the approved order (decision 0020). Testing of the 37 items marked to test on main.
 
 **March: Varro, then a wider alpha**
 
 - **Week of 1 Mar:** the Varro name check before the handle ships (F87). The local agent (F01) and pulling the full document (F34).
 - **Week of 8 Mar:** the `@varro` tag (F25), the "Ask the agent" button (F35) and the working indicator (F36). Remote MCP address (F33), which needs the hosted server.
-- **Week of 15 Mar:** review polish (F39, F41, F44, F47, F48). A restore drill in mid-March, and the 8 extra animated motions on the React pages.
+- **Week of 15 Mar:** review polish (F39, F41, F44, F47, F48). A restore drill in mid-March, and the 8 extra animated motions on the React pages (part 2 of F64).
 - **Week of 22 Mar:** the second live security review (F88), before widening.
 - **Week of 29 Mar:** raise the account cap by 31 Mar, only after that review.
 

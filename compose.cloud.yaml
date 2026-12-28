@@ -12,6 +12,9 @@ x-hardened: &hardened
 services:
   app:
     <<: *hardened
+    # Built here by `up --build` (self-hosting), or the signed release image the server's update timer pins in
+    # .env as HERC_IMAGE (deploy/herc-update.sh). With the pin unset, `--build` tags the local build.
+    image: ${HERC_IMAGE:-herculaneum:local}
     build: .
     init: true
     env_file: .env

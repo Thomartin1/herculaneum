@@ -100,7 +100,35 @@ Use the `<stamp>` of the copy you want from `rclone lsf "$REMOTE/daily/"`. Remov
 
 ## Upgrades
 
-Changes reach `main` of the public repository by pull request (see the README, "Changes and their merge"). Until the release route is built, the server is still upgraded by hand, from a checkout of that `main`, as below.
+Changes reach `main` of the public repository by pull request (see the README, "Changes and their merge"). A merge does not deploy. A server follows releases: tags `vX.Y.Z` that the repository owner approves (see the README, "Releases"), built into an image by `.github/workflows/release.yml`. Anyone who hosts it themselves can ignore this and build from a checkout, as under "Upgrading by hand" below.
+
+### Automatic updates from signed releases
+
+`deploy/herc-update.sh` runs every 5 minutes (`herc-update.timer`). It holds no GitHub credential: it reads the release list and the image from the public registry. If a tag newer than the running version exists, it:
+
+1. verifies the image's build attestation with cosign (3.x) against GitHub's token issuer: the signer must be this repository's `release.yml` at the ref of that very tag, so an image from another tag, workflow or repository is refused;
+2. runs the nightly backup (`herc-backup.sh`);
+3. pulls the image by digest, writes it as `HERC_IMAGE` in `.env` and restarts the app with `compose.cloud.yaml`;
+4. checks that the container runs that image and waits up to 90 seconds for `/health`; if the restart fails, the container runs another image or `/health` fails, it puts the previous image back and mails `HERC_NOTIFY`. A release that could not be verified, backed up or pulled is tried again every hour and mailed once; one that did not start healthy is not tried again until a newer one appears (remove `skip` in the update's state folder to retry);
+5. removes the images that are neither the running nor the previous one.
+
+The update and the nightly backup share one lock, so they never overlap. The 80 % disk check stays in the backup, which every update runs first.
+
+Setting it up on a server (needs `cosign` 3.x, `curl`, `python3` and the backup's set-up already in place). A release replaces only the app image, never the server's checkout: `compose.cloud.yaml`, the Caddy service and the `deploy/` scripts and units are those of the checkout, so first update the checkout to a version whose `compose.cloud.yaml` has the `HERC_IMAGE` line (otherwise the update restarts the old image, sees it is not the new one and rolls back), and repeat that by hand when a release changes those files. `herc-backup.sh` now sends its alerts through `herc-mail.py`, so install both together:
+```
+sudo install -m 755 deploy/herc-update.sh deploy/herc-backup.sh /usr/local/sbin/
+sudo install -m 644 deploy/herc-mail.py /usr/local/sbin/
+sudo install -m 644 deploy/herc-update.service deploy/herc-update.timer /etc/systemd/system/
+sudo install -d -m 755 /etc/herc-update && echo 'APP=<the folder holding compose.cloud.yaml and .env>' | sudo tee /etc/herc-update/conf
+sudo systemctl daemon-reload && sudo systemctl enable --now herc-update.timer
+```
+`conf` may also set `REPO` and `IMAGE` (a fork's releases), `HEALTH_PATH` and `HEALTH_SECONDS`. The image package on the registry must be public so the server needs no login: after the first release, set its visibility to public once in the package's settings on GitHub. Run it by hand with `sudo systemctl start herc-update.service`; it prints nothing when there is nothing to do.
+
+A release that changes the database is installed like any other; the database upgrades itself at start and keeps `herculaneum.db.before-v<N>`. An older version refuses a newer database, so if a rollback finds the previous version unhealthy too, the mail says so: restore the backup taken just before the update (Backups and restore).
+
+### Upgrading by hand
+
+On a server that follows releases, stop the timer first (`sudo systemctl disable --now herc-update.timer`): `HERC_IMAGE` in `.env` pins the image and `--build` would not replace it, and a local build carries no version, so within 5 minutes the timer would replace it with the newest release. Remove the `HERC_IMAGE` line, upgrade, and enable the timer again afterwards.
 
 The cloud setup (`compose.cloud.yaml`) runs the app on a read-only root filesystem with no capabilities and a memory limit
 (`HERC_APP_MEM`, `HERC_CADDY_MEM`, see `.env.example`). Only `/data` and `/tmp` (in memory) are writable; `SQLITE_TMPDIR`

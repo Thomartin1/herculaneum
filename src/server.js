@@ -178,6 +178,10 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
 
   async function route(req, res) {
     const url = new URL(req.url, 'http://x');
+    // HEAD asks for the headers GET would answer (RFC 9110, 9.3.2), and the routes below are written for GET, so a HEAD request is routed as GET.
+    // No page is sent: Node marks a response bodiless when it creates it for a HEAD request, before this runs. The access log keeps the method sent.
+    // The sign-in system keeps the method it was sent, so a HEAD request, such as a mail scanner's, never uses up a sign-in link.
+    if (req.method === 'HEAD' && !url.pathname.startsWith('/api/auth/')) req.method = 'GET';
     // Local mode checks no password, so it only answers to loopback names (stops DNS rebinding from a web page).
     if (auth.local) {
       let h = null; try { h = new URL(`http://${req.headers.host}`).hostname; } catch { /* malformed */ }
@@ -524,6 +528,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
 
   return (req, res) => {
     const start = performance.now();
+    const method = req.method;
     // The caller's address: what the proxy in front of us added last, or the connection itself. Never what a client claims.
     const forwarded = settings.trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim() : '';
     req.headers['x-forwarded-for'] = forwarded || req.socket.remoteAddress || 'unknown';
@@ -533,7 +538,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const k = `${Math.floor(res.statusCode / 100)}xx`;
       stats.requests[k] = (stats.requests[k] ?? 0) + 1; stats.seconds += seconds;
       // Share links and sign-in tokens are secrets: they stay out of the log.
-      if (settings.accessLog && req.url !== '/health') console.log(JSON.stringify({ at: new Date().toISOString(), method: req.method, path: req.url.split('?')[0].replace(/^\/s\/[^/]+/, '/s/…'), status: res.statusCode, ms: Math.round(seconds * 1000) }));
+      if (settings.accessLog && req.url !== '/health') console.log(JSON.stringify({ at: new Date().toISOString(), method, path: req.url.split('?')[0].replace(/^\/s\/[^/]+/, '/s/…'), status: res.statusCode, ms: Math.round(seconds * 1000) }));
     });
     route(req, res).catch((e) => {
       if (res.headersSent) return res.end();

@@ -28,11 +28,11 @@ If the domain's `www` name has a DNS record pointing at the server, set `HERC_WW
 
 Sign-in links and backup alerts are sent from the domain, so the domain's DNS must say which senders are allowed to use it:
 
-- **SPF:** a TXT record at the domain naming the mail host, and ending in `-all`. It is the only record that lets the mail host send as the domain.
+- **SPF:** a TXT record at the domain naming the mail host, and ending in `-all`. It lets the mail host send as the domain; a message passes SPF only when the sending address is the domain's own, so DKIM is needed as well.
 - **DKIM:** the mail host signs each message with a key whose public half is a TXT record under the selector the host names. Check that the host publishes it and that its mail passes DKIM.
 - **DMARC:** a TXT record at `_dmarc.<domain>`. Its policy (`p=`) says what receivers do with mail that fails alignment; `rua=` names the address that receives the daily aggregate reports.
 
-The alpha's policy is `p=none` (report only) until the step below is done. The step to `p=quarantine` is taken only after reports have been read for at least a week at the address in `rua`, and only when sign-in mail and backup alerts pass SPF or DKIM aligned with the domain. Then the record is changed and read back from outside. `p=reject` is planned for mid-February 2027, on the same condition. Reports are XML from the receivers; read them for the sending sources with a failing `dkim` or `spf` result that are not the server's own mail, before changing the policy.
+The alpha's policy is `p=none` (report only: receivers report on mail that fails but do not act on it), and its record has no `rua`, so no reports are requested yet. The first step adds `rua=mailto:<address>` to the record; that is a DNS change, and the week of reports starts when it is live. Use an address at the domain: most receivers ignore a `rua` address at another domain unless that domain publishes a record `<domain>._report._dmarc.<other domain>` that accepts the reports. After at least a week of reports at that address, read them: sign-in mail and backup alerts must pass SPF and DKIM, both aligned with the domain. Only then is the record changed to `p=quarantine` and read back from outside. `p=reject` is planned for mid-February 2027, on the same condition. Reports are XML from the receivers; read them for the sending sources with a failing `dkim` or `spf` result that are not the server's own mail, before changing the policy.
 
 Read the record from outside with `dig +short TXT _dmarc.<domain>`, and check SPF and DKIM the same way. A change to any of them is a DNS change, made by the person who runs the domain, and the record is read back after it.
 
@@ -172,6 +172,7 @@ git pull
 docker compose up -d --build
 docker compose exec app node src/admin.js check       # every document replays to what is stored
 ```
+After a change to `deploy/caddy-config.sh` (the proxy's configuration), run `docker compose -f compose.cloud.yaml up -d --force-recreate caddy`: Compose recreates Caddy only when `compose.cloud.yaml` changes, so the script's edit does not reach the running proxy otherwise.
 The database upgrades itself at start and keeps a copy (`herculaneum.db.before-v<N>`, delete it once satisfied: it
 takes as much space as the database). An older version refuses a newer database, so going back means restoring.
 

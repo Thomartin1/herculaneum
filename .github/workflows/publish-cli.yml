@@ -1,5 +1,9 @@
 # Publishes cli/ to npm as `pherc` with provenance, from a tag named pherc-v<version> that matches cli/package.json.
 # After the first version, npm trusted publishing names this repository, this workflow file and the `npm` environment (limit that environment to pherc-v* tags); no npm token is stored here. The first version needs the path in README.md.
+# npm ci and the tests run in the test job, which cannot mint an OIDC token. The publish job starts on a fresh runner
+# from a fresh checkout, installs none of the project's dependencies and runs no package script, so nothing a
+# dependency's install script or a test ran can change cli/ or reach the token that signs the provenance. Nothing may
+# pass from the test job to the publish job: no cache, no artifact, no output.
 name: publish-cli
 on:
   push:
@@ -7,7 +11,24 @@ on:
 permissions:
   contents: read
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Before npm ci, so no install script can change its answer; the publish job checks out the same commit.
+      - name: Tag matches the package version
+        run: test "pherc-v$(node -p "require('./cli/package.json').version")" = "$GITHUB_REF_NAME"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
   publish:
+    needs: test
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -21,9 +42,6 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
       - run: npm install -g npm@^11.5.1
-      - run: npm ci
-      - run: npm test
-      - name: Tag matches the package version
-        run: test "pherc-v$(node -p "require('./cli/package.json').version")" = "$GITHUB_REF_NAME"
-      - run: npm publish ./cli --provenance --access public
+      - run: npm publish ./cli --ignore-scripts --provenance --access public

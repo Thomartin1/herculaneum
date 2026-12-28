@@ -448,6 +448,11 @@ test('taking a document down emails its owner the reason and how to contest it, 
     assert.match(said.at(-1), /1 of 1 owners emailed/);
     assert.equal((await fetch(link)).status, 404);
     await run(['allow-link', doc], { env, out: () => {} });
+    // Without HERC_CONTACT the owner is told to write to MAIL_REPLY_TO, not to the unread sending address.
+    const bare = { ...env, HERC_CONTACT: '', MAIL_REPLY_TO: 'support@example.org' }; const sentBare = [];
+    await run(['takedown', doc, 'no contact'], { env: bare, out: () => {}, mailer: async (m) => { sentBare.push(m); } });
+    assert.match(sentBare[0].text, /contest it: write to support@example\.org/); assert.equal(sentBare[0].replyTo, 'support@example.org');
+    await run(['allow-link', doc], { env, out: () => {} });
     await run(['takedown', doc, 'again'], { env, out: (x) => said.push(x), mailer: async () => { throw new Error('smtp down'); } });
     assert.match(said.at(-1), /0 of 1 owners emailed, 1 failed/);
     assert.equal((await fetch(link)).status, 404, 'still down');

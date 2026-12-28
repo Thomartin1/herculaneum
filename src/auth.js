@@ -61,7 +61,7 @@ export function authConfig(env = process.env) {
     : null;
   const claude = pair('CLAUDE_CLIENT_ID', 'CLAUDE_CLIENT_SECRET') ? { clientId: s('CLAUDE_CLIENT_ID'), clientSecret: s('CLAUDE_CLIENT_SECRET') } : null;
   const smtp = pair('SMTP_URL', 'MAIL_FROM') ? { url: s('SMTP_URL'), from: s('MAIL_FROM'), replyTo: s('MAIL_REPLY_TO') || undefined } : null;
-  if (smtp?.replyTo && !/^[^@\s<>,;]+@[^@\s<>,;]+$/.test(smtp.replyTo)) throw new Error('MAIL_REPLY_TO must be one email address');
+  if (smtp?.replyTo && !isEmail(smtp.replyTo)) throw new Error('MAIL_REPLY_TO must be one email address');
   const password = s('HERC_PASSWORD') === '1';
   const turnstile = pair('HERC_TURNSTILE_SITE_KEY', 'HERC_TURNSTILE_SECRET')
     ? { siteKey: s('HERC_TURNSTILE_SITE_KEY'), secret: s('HERC_TURNSTILE_SECRET'), verifyUrl: s('HERC_TURNSTILE_VERIFY_URL') || undefined }

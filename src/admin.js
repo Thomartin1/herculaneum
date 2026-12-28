@@ -122,7 +122,7 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
       const send = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null;
       const doc = store.loadDoc(a);
       const owners = (await Promise.all(Object.entries(doc.members).filter(([, m]) => m.role === 'owner').map(([id]) => auth.findById(id)))).filter(Boolean);
-      const contact = env.HERC_CONTACT?.trim() || config.smtp?.from;
+      const contact = env.HERC_CONTACT?.trim() || config.smtp?.replyTo || config.smtp?.from;
       let told = 0, failed = 0;
       for (const o of owners) {
         if (!send) break;

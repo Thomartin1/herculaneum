@@ -49,7 +49,6 @@ test('the emailed link is delivered by SMTP and opens the page where the person 
   } finally { app.server.close(); smtp.close(); }
 });
 
-// MAIL_REPLY_TO (HERC-162 part reply-to): the mail sent from MAIL_FROM names a person-read address; unset adds nothing.
 async function linkMail(env) {
   const smtp = await sink();
   const app = await startServer({ port: 0, config: authConfig({ SMTP_URL: `smtp://127.0.0.1:${smtp.port}`, MAIL_FROM: 'herculaneum@example.org', ...env }) });

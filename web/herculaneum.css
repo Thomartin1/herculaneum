@@ -28,7 +28,11 @@ a{color:var(--link)}
 small{color:var(--muted);font-size:smaller}
 .split{display:grid;grid-template-columns:minmax(0,1fr) var(--aside-w);gap:12px;padding:12px;box-sizing:border-box;height:calc(100vh - var(--head-h))}
 .split .stage{border:1px solid var(--line);border-radius:var(--r-card);overflow:hidden}
-.stage{display:flex;flex-direction:column;min-width:0}.stage.full{height:calc(100vh - var(--head-h))}.stage.shared{height:calc(100vh - var(--head-h) - 31px)}.sharedfoot{padding:6px 16px;font-size:12px}
+.stage{display:flex;flex-direction:column;min-width:0}.stage.full{height:calc(100vh - var(--head-h))}
+/* The read-only link page is a column exactly as tall as the screen, and its stage takes what the header and footer leave. Both wrap on a phone
+   (a long title, the report's answer beside the legal links), so a stage sized from a fixed header height would push the footer below the screen.
+   dvh after vh: on a phone, vh is the height with the browser's bars hidden, which would put the footer under them; vh stays for browsers without dvh. */
+.sharedpage{display:flex;flex-direction:column;height:100vh;height:100dvh}.stage.shared{flex:1;min-height:0}.sharedfoot{padding:6px 16px;font-size:12px}
 iframe{width:100%;flex:1;border:0;background:#fff;display:block}
 .scriptnote{margin:0;padding:6px 16px;font-size:13px;border-bottom:1px solid var(--line);background:#8881}
 .banner{padding:6px 12px;background:color-mix(in srgb,var(--acc) 14%,transparent);border-bottom:1px solid var(--line);display:none;gap:10px;align-items:center}.banner.on{display:flex}

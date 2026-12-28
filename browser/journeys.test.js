@@ -14,9 +14,10 @@ import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox, webkit } from 'playwright-core';
-import { startScratch } from '../scripts/try.js';
+import { startScratch, signIn } from '../scripts/try.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
+import { serverSettings } from '../src/settings.js';
 import { run as adminRun } from '../src/admin.js';
 import { browser as cookieClient } from '../test/helpers.js';
 import { ORBIT, orbitIds, orbitItems, COMMENT_COLOURS, COMMENT_OPTIONS } from '../test/helpers-orbit.js';
@@ -798,6 +799,31 @@ test('on a phone the viewer\'s document frame is 60% of the screen tall with the
   const height = await shared.evaluate(() => document.querySelector('#frame').getBoundingClientRect().height);
   assert.ok(height >= tall - 1, `the read-only link's frame is ${height}px tall, less than ${tall}px`);
   await reader.close();
+});
+
+// F89, a bug: on a phone a title that wraps the read-only link page's header pushed its footer, with the Report link and the legal links, below the screen,
+// because the stage's height assumed a one-line header.
+test('on a phone a read-only link page whose title wraps its header shows its footer, with the Report and legal links, without scrolling the page', async () => {
+  const PHONE = { width: 390, height: 844 };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-legal-'));
+  // An operator's details turn on the legal pages, and with them the footer's Terms, Privacy and Legal notice links.
+  const app = await startServer({ port: 0, dataDir: dir, dbFile: path.join(dir, 'herculaneum.db'), config: authConfig({}), settings: serverSettings({ HERC_OPERATOR: 'Maison Lumière SAS', HERC_CONTACT: 'contact@example.org' }) });
+  const base = `http://127.0.0.1:${app.port}`;
+  const reader = await browser.newContext({ viewport: PHONE });
+  try {
+    const ann = await signIn(base, 'ann@example.org', 'Ann');
+    const id = (await ann.post('/api/docs', { title: 'Quarterly review of the north gate restoration works and the plaster samples', html: REVIEW })).body.id;
+    const page = await reader.newPage();
+    await page.goto((await ann.post(`/api/docs/${id}/access`, { link: true })).body.link);
+    await firstBlock(page.frameLocator('#frame')).waitFor(WAIT);
+    const m = await page.evaluate(() => ({ screen: innerHeight, page: document.documentElement.scrollHeight, header: document.querySelector('header').getBoundingClientRect().height,
+      oneLine: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--head-h')),
+      links: [...document.querySelectorAll('footer a')].map((a) => ({ text: a.textContent, bottom: a.getBoundingClientRect().bottom })) }));
+    assert.ok(m.header > m.oneLine + 1, `the header is ${m.header}px tall, one line, so the title did not wrap it`);
+    assert.deepEqual(m.links.map((l) => l.text), ['Report this page', 'Terms', 'Privacy', 'Legal notice']);
+    for (const l of m.links) assert.ok(l.bottom <= m.screen, `${l.text} ends at ${l.bottom}px, below the ${m.screen}px screen`);
+    assert.ok(m.page <= m.screen, `the page is ${m.page}px tall, taller than the ${m.screen}px screen`);
+  } finally { await reader.close(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // F59: the owner's words ask for a delete that needs the title typed, and an account page that erases the person.

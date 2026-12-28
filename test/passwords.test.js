@@ -9,7 +9,7 @@ import { startServer } from '../src/server.js';
 import { authConfig, LOCKOUT } from '../src/auth.js';
 import { serverSettings } from '../src/settings.js';
 import { ARGON2_FLOOR } from '../src/passwords.js';
-import { browser } from './helpers.js';
+import { browser, passwordServer } from './helpers.js';
 import { world as bare, GOOD, PASSWORD } from './helpers-signup.js';
 
 const OTHER = 'une-autre-phrase-rare-71';
@@ -241,4 +241,23 @@ test('a used link row is deleted at once, and rows past their time (a link once 
       db.close();
     } finally { again.server.close(); }
   } finally { w.close(); }
+});
+
+test('the Account page of a person with a password asks for 15 characters and offers the link for a forgotten one; a server without mail offers no link', async () => {
+  const w = await world();
+  try {
+    const ann = await w.join('ann@example.org');
+    const page = (await ann.b.get('/account')).body;
+    assert.match(page, /New password \(15 to 128 characters\)/);
+    assert.match(page, /minLength="15"/i, 'the field refuses fewer than 15 characters');
+    assert.doesNotMatch(page, /12 characters/);
+    assert.match(page, /Forgot it\?/);
+    assert.match(page, /Email me a link/);
+  } finally { w.close(); }
+  const bare = await passwordServer(['dee']);
+  try {
+    const page = (await bare.people.dee.get('/account')).body;
+    assert.match(page, /New password \(15 to 128 characters\)/, 'the same rule without mail');
+    assert.doesNotMatch(page, /Forgot it\?|Email me a link/, 'no mail, no link to ask for');
+  } finally { bare.close(); }
 });

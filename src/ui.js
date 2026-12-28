@@ -254,7 +254,7 @@ function reactPage(title, props, { nonce = '', theme = 'auto', bg = null } = {})
 }
 
 export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme });
-export const renderAccount = (who, { password = false, hasPassword = false, deletable = false, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, deletable }, { nonce, theme });
+export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable }, { nonce, theme });
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who }, { nonce, theme });
 export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto' } = {}) {

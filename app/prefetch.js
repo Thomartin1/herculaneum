@@ -4,7 +4,7 @@ const cache = new Map();
 const TTL = 20000;
 const PARTS = ['proposals', 'history', 'comments', 'members', 'names', 'people'];
 
-export async function get(path) {
+async function get(path) {
   const r = await fetch(path, { headers: { 'content-type': 'application/json' } });
   let body; try { body = await r.json(); } catch { body = {}; }
   return { status: r.status, body };

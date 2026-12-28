@@ -17,7 +17,6 @@ const WAIT = { timeout: 10000 };
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
 const LAUNCH = { chrome: () => chromium.launch({ channel: 'chrome', headless: true }), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
 const CHROME = ENGINE === 'chrome';
-const needsChrome = { skip: !CHROME && 'view transitions are Chrome-only here' };
 const RECORD = process.env.HERC_RECORD;
 let scratch, browser, owner;
 const PAGE_BG = '<!doctype html><title>Night sky</title><style>body{background:#102030;color:#eee}</style><h1>Night sky</h1><p>Stars over the bay.</p>';
@@ -54,10 +53,9 @@ async function openAs(email, url, { reducedMotion = 'no-preference', viewport = 
   await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
   const page = await context.newPage();
   await page.addInitScript(() => {
-    window.__violations = []; window.__vt = 0; window.__same = true;
+    window.__violations = []; window.__vt = 0;
     document.addEventListener('securitypolicyviolation', (e) => window.__violations.push(`${e.violatedDirective} ${e.blockedURI}`));
     if (document.startViewTransition) { const f = document.startViewTransition.bind(document); document.startViewTransition = (...a) => { window.__vt++; return f(...a); }; }
-    window.__dialogs = 0;
   });
   page.on('dialog', async (d) => { await d.dismiss(); throw new Error(`a browser ${d.type()} dialog opened: ${d.message()}`); });
   await page.goto(`${scratch.base}${url}`);
@@ -245,14 +243,13 @@ test('f: accepting a proposal folds its card away and rolls the revision number,
   await c.frame.getByText('A shorter opening.').waitFor(WAIT);
   await c.page.getByRole('button', { name: /^history/ }).click();
   await c.page.locator('#rv-2').waitFor(WAIT);
-  const drop = await proposal(doc, 'Say it longer', 'A rather longer opening paragraph.');
+  await proposal(doc, 'Say it longer', 'A rather longer opening paragraph.');
   await c.page.getByRole('button', { name: /^proposals/ }).click();
   await c.page.getByText('Say it longer').waitFor({ timeout: 15000 });
   const xs = await watch(c.page, 'transformX', '.pane .card', () => c.page.getByRole('button', { name: 'Reject' }).click(), 900);
   assert.ok(xs.some((x) => x > 0), `a rejected card slides to the side (${JSON.stringify([...new Set(xs)])})`);
   await c.page.getByText('Say it longer').waitFor({ state: 'detached', ...WAIT });
   assert.equal(await c.page.locator('#rev').textContent(), 'rev 2', 'rejecting changes no revision');
-  void drop;
   await noPolicyErrors(c.page);
   await finish(c, 'f-accept-folds');
 });

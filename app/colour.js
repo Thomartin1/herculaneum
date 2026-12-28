@@ -55,5 +55,5 @@ export const tileKey = (v) => { const c = parseRgb(v); return c ? c.join('-') : 
 export function tileRules(colours) {
   const seen = new Set();
   return [...colours].map(parseRgb).filter((c) => c && !seen.has(c.join('-')) && seen.add(c.join('-')))
-    .map((c) => { const s = surround(c); return `[data-tile="${c.join('-')}"]{--tile-bg:${s.bg};--tile-ink:${s.ink};--tile-muted:${s.muted};--tile-line:${s.line};--tile-acc:${s.accT}}`; }).join('');
+    .map((c) => { const s = surround(c); return `[data-tile="${c.join('-')}"]{--tile-bg:${s.bg};--tile-ink:${s.ink};--tile-muted:${s.muted};--tile-line:${s.line};}`; }).join('');
 }

@@ -123,7 +123,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const [pendR, setPendR] = useState({});
   const [scrub, setScrub] = useState(null);
   const frames = useRef(null);
-  const sugBox = useRef(null), sideRef = useRef(null), splitRef = useRef(null), asideW = useRef(360), touched = useRef(false);
+  const sugBox = useRef(null), sideRef = useRef(null), asideW = useRef(360), touched = useRef(false);
   const alias = useRef({}), scrubTimer = useRef(0), pidN = useRef(0);
   const S = useRef({ headRev: 0, mode: { kind: 'head' }, tab: 'proposals', sel: null, D: null, drawn: '', picks: {}, done: null, sug: null, after: null });
   const st = S.current;
@@ -535,7 +535,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
       <header><a href="/">←</a><b className="doctitle">{doc.title}</b><small>{doc.id}</small>
         <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{unread ? <a href="/">{`${unread} unread`}</a> : null}
         <button id="focusbtn" className="focusbtn" aria-pressed={focus} onClick={toggleFocus}>Focus</button><Account who={who} theme={theme} /></header>
-      <m.div className="split" ref={splitRef} data-focus={focus || undefined} animate={touched.current && !phone ? { '--aside-w': focus ? '0px' : `${asideW.current}px` } : undefined}>
+      <m.div className="split" animate={touched.current && !phone ? { '--aside-w': focus ? '0px' : `${asideW.current}px` } : undefined}>
         <ViewTransition name={`doc-${doc.id}`} default="none" share="herc-morph">
           <div className="stage"><div className={banner ? 'banner on' : 'banner'} id="banner">{banner ? <><span>{banner.kind === 'preview' ? <>Previewing <b>{banner.id}</b> (not applied). Changed blocks are outlined.</> : banner.kind === 'rev' ? <>Viewing <b>{`rev ${banner.n}`}</b> (read-only). Changed parts are outlined.</> : 'Herculaneum stopped this document from opening another page.'}</span><button onClick={backToHead}>Back to current</button></> : null}</div>
             {scriptNote ? <p className="scriptnote" id="scriptnote">This document has scripts. They run here only in Chrome-family browsers.</p> : null}

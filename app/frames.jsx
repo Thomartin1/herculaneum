@@ -48,7 +48,6 @@ export const Frames = forwardRef(function Frames(_, ref) {
     owns(win) { return [...els.current.values()].some((e) => e.contentWindow === win); },
     /** The newest frame shows `html` in place of the page it tried to open: a document can leave while it is still loading, before it is the one in front. */
     replace(html) { const k = live.current.at(-1)?.key; const e = els.current.get(k); if (e) e.srcdoc = html; },
-    get count() { return els.current.size; },
   }), []);
 
   const attach = (key, url) => (el) => {

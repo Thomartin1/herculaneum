@@ -63,7 +63,8 @@ async function world({ env = {}, rates = {}, docRates = {} } = {}) {
     const m = mail.slice(before).find((x) => x.to === email.toLowerCase());
     return { r, token: m ? new URL(m.text.match(/https?:\S+/)[0]).searchParams.get('token') : null };
   };
-  const confirm = (b, token) => b.get(`/api/auth/magic-link/verify?token=${token}&callbackURL=%2F&errorCallbackURL=%2Flogin`);
+  const link = (token) => `/api/auth/magic-link/verify?token=${token}&callbackURL=%2F&errorCallbackURL=%2Flogin`;
+  const confirm = (b, token) => b.get(link(token));
   /** A person with an account and a signed-in browser. */
   const join = async (email) => {
     const b = browser(base); const { token } = await ask(b, email);
@@ -81,7 +82,7 @@ async function world({ env = {}, rates = {}, docRates = {} } = {}) {
   };
   const authDb = () => new DatabaseSync(path.join(dir, 'auth.db'));
   const close = () => { app.server.close(); ts.close(); hibp.restore(); fs.rmSync(dir, { recursive: true, force: true }); };
-  return { ...app, base, mail, ask, confirm, join, device, admin, authDb, ts, hibp, close, dir };
+  return { ...app, base, mail, ask, link, confirm, join, device, admin, authDb, ts, hibp, close, dir };
 }
 
 test('front page: a stranger reads what it is and can sign up; only this page may be indexed', async () => {
@@ -110,6 +111,44 @@ test('front page: a stranger reads what it is and can sign up; only this page ma
     const mine = await ann.b.get('/');
     assert.match(mine.body, /Plan du trimestre/); assert.doesNotMatch(mine.body, /Get an account/);
     assert.match((await fetch(`${w.base}/d/d1`, { redirect: 'manual' })).headers.get('location') ?? '', /^\/login/, 'documents stay behind sign-in');
+  } finally { w.close(); }
+});
+
+// The alpha answered HEAD / with 401 while GET / answered 200: only GET was routed, so HEAD fell through to the sign-in check.
+test('HEAD on the home page answers like GET, without the page, signed out and signed in; it never uses up a sign-in link', async () => {
+  const w = await world();
+  try {
+    // Date and framing differ between any two answers, and each page has its own script nonce.
+    const comparable = (r) => Object.fromEntries([...r.headers].filter(([k]) => !['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length'].includes(k))
+      .map(([k, v]) => [k, k === 'content-security-policy' ? v.replace(/'nonce-[^']+'/g, "'nonce'") : v]));
+    const both = async (p, cookie = '') => {
+      const headers = { cookie };
+      const get = await fetch(`${w.base}${p}`, { headers, redirect: 'manual' }); const page = await get.text();
+      const head = await fetch(`${w.base}${p}`, { method: 'HEAD', headers, redirect: 'manual' });
+      return { get, page, head, body: await head.text() };
+    };
+
+    const out = await both('/');
+    assert.equal(out.head.status, 200);
+    assert.equal(out.head.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(out.head.headers.get('x-robots-tag'), 'index, follow', 'the front page stays the one indexable page');
+    assert.deepEqual(comparable(out.head), comparable(out.get));
+    assert.equal(out.body, '');
+    assert.match(out.page, /Get an account/, 'GET still sends the front page');
+
+    const ann = await w.join('ann.lefevre@example.org');
+    const cookie = ann.b.cookies().map(({ name, value }) => `${name}=${value}`).join('; ');
+    const mine = await both('/', cookie);
+    assert.equal(mine.head.status, 200);
+    assert.deepEqual(comparable(mine.head), comparable(mine.get));
+    assert.equal(mine.body, '');
+    assert.doesNotMatch(mine.page, /Get an account/, 'signed in, the home page is the document list');
+
+    const b = browser(w.base); const { token } = await w.ask(b, 'bruno.marchand@example.org');
+    await fetch(`${w.base}${w.link(token)}`, { method: 'HEAD', redirect: 'manual' });
+    const v = await w.confirm(b, token);
+    assert.equal(new URL(v.location, w.base).href, `${w.base}/`, 'the link still signs in after a HEAD request to it');
+    assert.equal((await b.get('/api/me')).status, 200);
   } finally { w.close(); }
 });
 

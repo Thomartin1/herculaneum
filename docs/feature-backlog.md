@@ -158,6 +158,7 @@ Goal: someone pastes one sentence into their agent and it can use Herculaneum. B
 | F77 | Sign-in: the link is verified by GET, which allows login cross-site request forgery | open | Approved | Found in the alpha review. The sign-in link is verified by a GET, so another site can sign a visitor into that site's own account. Read in the code; not run live. Fix: verify the link on a POST, not a GET. |
 | F85 | Monthly patch release refreshing the pinned base image and dependencies | open | Approved | The first in mid-February, then monthly. Refreshes the image pinned by digest (F18) and the dependencies. |
 | F88 | Second launch review before widening | open | Approved | A second live security review before the account cap is raised, planned for the week of 22 March. |
+| F83 | HEAD requests answer like GET | to test | Suggested | A defect found on 27 Dec 2026 while checking the alpha's headers: `HEAD /` answered 401 with a JSON body while `GET /` answered 200, because the server routed only GET, so HEAD fell through to the sign-in check (`/health`, `/login` and the legal pages did the same). `src/server.js` now routes HEAD as GET: same status and headers, no body. Under `/api/auth/` the sign-in system keeps the method it was sent, so a HEAD request never uses up a sign-in link. Test in `test/signup.test.js`. Unfinished: not yet deployed to the alpha. |
 
 ## Quality
 

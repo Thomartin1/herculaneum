@@ -1,0 +1,18 @@
+// Intent (backlog F74): with HERC_WWW_HOST set, the www host gets its own Caddy site that redirects permanently to the
+// main address; without it there is no www site, and Caddy would reject an empty site address.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+
+const render = (env) => execFileSync('sh', ['deploy/caddy-config.sh'], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+
+test('the www host gets its own site that redirects to the main address', () => {
+  assert.equal(
+    render({ HERC_DOMAIN: 'main.example.test', HERC_WWW_HOST: 'www.example.test' }),
+    'main.example.test {\n\treverse_proxy 127.0.0.1:4180\n}\nwww.example.test {\n\tredir https://main.example.test{uri} permanent\n}\n',
+  );
+});
+
+test('without HERC_WWW_HOST only the main address is served', () => {
+  assert.equal(render({ HERC_DOMAIN: 'main.example.test' }), 'main.example.test {\n\treverse_proxy 127.0.0.1:4180\n}\n');
+});

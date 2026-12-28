@@ -321,13 +321,12 @@ test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, al
 const asks = (page) => page.evaluate(() => { window.__asks = 0; addEventListener('message', (e) => { if (e.data && e.data.herc === 1 && e.data.palette === true) window.__asks++; }); });
 
 // Review findings frame-palette-unrestricted and palette-gate-open-while-typing: the frame's palette message opens the app's palette only with focus in the frame and a fresh user activation.
-test('h: a document\'s own script cannot open the command palette: no key press, no palette', { skip: !CHROME && 'documents\' scripts run only in Chrome-family browsers' }, async () => {
-  const doc = await newDoc('motion h: hostile palette', '<!doctype html><p id="t">hostile</p><script>function ask(){parent.postMessage({herc:1,palette:true},"*")} setTimeout(function(){ setInterval(ask, 250); }, 6500);</script>');
+test('h: a document\'s own script cannot open the command palette while focus is not in its frame', { skip: !CHROME && 'documents\' scripts run only in Chrome-family browsers' }, async () => {
+  const doc = await newDoc('motion h: hostile palette', '<!doctype html><p id="t">hostile</p><script>function ask(){parent.postMessage({herc:1,palette:true},"*")} setInterval(ask, 250);</script>');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await c.frame.locator('#t').waitFor(WAIT);
-  // Opening a page counts as a user gesture for a few seconds, so the document starts asking once that has run out.
+  // Playwright sends its own calls to the page as user gestures, so the page's activation stays fresh here: what keeps the palette shut is that focus is not in the frame.
   await asks(c.page);
-  await c.page.waitForFunction(() => !navigator.userActivation.isActive, null, { timeout: 8000 });
   await c.page.waitForFunction(() => window.__asks >= 8, null, { timeout: 8000 });
   assert.equal(await c.page.getByRole('dialog', { name: 'Command palette' }).count(), 0, 'the document asked for the palette at least eight times and none opened');
   await finish(c, 'h-palette-hostile');

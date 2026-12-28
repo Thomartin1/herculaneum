@@ -431,8 +431,8 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         const agent = agentName(out.scope);
         const { secret, token } = tokens.mint(fresh.user.id, { name: agent ?? `pherc ${new Date(now()).toISOString().slice(0, 10)}`, kind: agent ? 'agent' : 'full', madeBy: 'pherc login' });
         if (send) {
-          const kind = agent ? `agent token for ${agent}` : 'full token';
-          send({ to: fresh.user.email, subject: 'A Herculaneum token was made', text: `A ${kind} named "${token.name}" was made for your account by pherc login. It ends on ${new Date(token.ends).toISOString().slice(0, 10)}.\n\nIf this was not you, open ${url}/account, revoke it, and change your password.` })
+          const what = agent ? `An agent token for ${agent}` : 'A full token';
+          send({ to: fresh.user.email, subject: 'A Herculaneum token was made', text: `${what} named "${token.name}" was made for your account by pherc login. It ends on ${new Date(token.ends).toISOString().slice(0, 10)}.\n\nIf this was not you, open ${url}/account, revoke it, and change your password.` })
             .catch((e) => console.error(`token notice: ${e.message}`));
         }
         return c.json({ access_token: secret, token_type: 'Bearer', expires_in: Math.floor((token.ends - now()) / 1000), scope: out.scope ?? '', herc_kind: token.kind, herc_ends: token.ends });

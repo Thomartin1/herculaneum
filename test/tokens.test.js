@@ -204,8 +204,8 @@ test('pherc login hands the terminal a full token, pherc login --agent an agent 
     const full = await login(w, ann.b); const agent = await login(w, ann.b, 'agent:Varro');
     const notes = w.mail.slice(mailed).filter((m) => m.to === 'ann@example.org' && /token was made/i.test(m.subject));
     assert.equal(notes.length, 2, 'each pherc login mails the person');
-    assert.match(notes[0].text, /full token named "pherc \d{4}-\d\d-\d\d" was made .* by pherc login/);
-    assert.match(notes[1].text, /agent token for Varro named "Varro"/);
+    assert.match(notes[0].text, /^A full token named "pherc \d{4}-\d\d-\d\d" was made .* by pherc login/);
+    assert.match(notes[1].text, /^An agent token for Varro named "Varro"/);
     assert.ok(!notes.some((m) => m.text.includes(full.access_token) || m.text.includes(agent.access_token)), 'the mail never carries the secret');
     assert.equal(sessions(), n, 'approving a terminal makes no session');
     assert.match(full.access_token, /^herc_/);

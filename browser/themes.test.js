@@ -17,7 +17,8 @@ const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, heig
 const THEMES = ['auto', 'fresco-light', 'fresco-dark', 'minimal'];
 // What the page's background must read in each case (the "auto" and "minimal" ones also follow the system setting).
 const BG = { 'fresco-light': 'rgb(236, 230, 220)', 'fresco-dark': 'rgb(23, 17, 15)', 'minimal-light': 'rgb(255, 255, 255)', 'minimal-dark': 'rgb(18, 18, 18)' };
-const BAND = { light: 'rgb(163, 34, 27)', dark: 'rgb(168, 39, 30)' };
+// The cinnabar line under the header in Fresco (a 3 px line, not a red band).
+const LINE = { light: 'rgb(163, 34, 27)', dark: 'rgb(168, 39, 30)' };
 let scratch, hosted, accounts, browser, owner, doc;
 const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
@@ -106,9 +107,10 @@ for (const [name, url, who, prep, where] of pages) {
         const expected = theme === 'minimal' ? BG[`minimal-${scheme}`] : BG[theme === 'auto' ? `fresco-${scheme}` : theme];
         assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), expected, `${label}: background`);
         const fresco = theme !== 'minimal', dark = theme === 'fresco-dark' || (theme !== 'fresco-light' && scheme === 'dark');
-        const header = await page.evaluate(() => { const h = document.querySelector('header'); return h && getComputedStyle(h).backgroundColor; });
-        if (header !== null && fresco) assert.equal(header, BAND[dark ? 'dark' : 'light'], `${label}: red band`);
-        if (header !== null && !fresco) assert.equal(header, 'rgba(0, 0, 0, 0)', `${label}: Minimal has no band`);
+        const header = await page.evaluate(() => { const h = document.querySelector('header'); if (!h) return null; const c = getComputedStyle(h); return { bg: c.backgroundColor, line: c.borderBottomWidth, lineColour: c.borderBottomColor, height: h.getBoundingClientRect().height }; });
+        if (header && fresco) { assert.notEqual(header.bg, LINE[dark ? 'dark' : 'light'], `${label}: no red band`); assert.equal(header.line, '3px', `${label}: cinnabar line`); assert.equal(header.lineColour, LINE[dark ? 'dark' : 'light'], `${label}: cinnabar line colour`); }
+        if (header && !fresco) assert.equal(header.bg, 'rgba(0, 0, 0, 0)', `${label}: Minimal has no band`);
+        if (header && size === 'desktop' && !name.startsWith('terms') && name !== 'privacy' && name !== 'legal-notice') assert.ok(header.height >= 48 && header.height <= 49, `${label}: a 48 px header, not ${header.height}`);
         // The name reads Herculaneum to everyone; Fresco draws it in Cinzel capitals with the scroll H as the H.
         const mark = await page.evaluate(() => { const w = document.querySelector('.wordmark'); if (!w) return null; const lk = w.querySelector('.lk'); return { text: w.textContent, font: getComputedStyle(w).fontFamily, lk: getComputedStyle(lk).display, svg: !!w.querySelector('svg') }; });
         if (mark && name !== 'terms') {
@@ -116,7 +118,9 @@ for (const [name, url, who, prep, where] of pages) {
           if (fresco) { assert.match(mark.font, /Cinzel/); assert.equal(mark.lk, 'inline'); assert.ok(await page.evaluate(() => document.fonts.check('600 19px Cinzel')), `${label}: Cinzel loaded`); } else assert.equal(mark.lk, 'none');
         }
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${label}: no sideways scrolling`);
-        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[style]')].map((e) => e.tagName)), [], `${label}: style attribute`);
+        // The markup the server sends holds no style attribute (the live page carries Motion's own inline styles while it animates).
+        const sent = await (await page.request.get(page.url())).text();
+        assert.deepEqual(await page.evaluate((h) => [...new DOMParser().parseFromString(h, 'text/html').querySelectorAll('[style]')].map((e) => e.tagName), sent), [], `${label}: style attribute`);
         // Delete buttons read at 4.5:1 on the colour behind them; the plaster grain on top of it is counted in test/theme.test.js.
         const deletes = await page.evaluate(() => [...document.querySelectorAll('button.danger')].map((e) => { let behind = null; for (let n = e; n && !behind; n = n.parentElement) { const bg = getComputedStyle(n).backgroundColor; if (bg !== 'rgba(0, 0, 0, 0)') behind = bg; } return { ink: getComputedStyle(e).color, behind }; }));
         if (name === 'viewer-delete' || name === 'account-delete') assert.ok(deletes.length > 0, `${label}: a delete button`);
@@ -132,15 +136,15 @@ for (const [name, url, who, prep, where] of pages) {
   });
 }
 
-test('the document frame fills its area edge to edge, white, in every theme', async () => {
+test('the document frame fills its rounded stage edge to edge, white, in every theme, beside a floating side panel', async () => {
   for (const theme of THEMES) {
     const { page, context } = await open(scratch.base, theme, 'desktop', 'light', 'owner@bench.test');
     try {
       await page.goto(`${scratch.base}/d/${doc}`);
       await page.frameLocator('#frame').locator('p[data-b]').first().waitFor(WAIT);
       const m = await page.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), f = r('#frame'), st = r('.stage'), a = r('#side'); return { l: f.left - st.left, r: st.right - f.right, b: st.bottom - f.bottom, t: f.top - st.top, w: f.width, ar: a.left - st.right, bg: getComputedStyle(document.querySelector('#frame')).backgroundColor, bw: getComputedStyle(document.querySelector('#frame')).borderTopWidth }; });
-      assert.deepEqual([m.l, m.r, m.b, m.t], [0, 0, 0, 0], `${theme}: frame against its stage`);
-      assert.ok(Math.abs(m.ar) <= 1, `${theme}: the frame's area meets the side panel`);
+      assert.deepEqual([m.l, m.r, m.b, m.t], [1, 1, 1, 1], `${theme}: frame against its stage's 1px edge`);
+      assert.ok(Math.abs(m.ar - 12) <= 1, `${theme}: the stage floats 12px from the side panel, not ${m.ar}`);
       assert.equal(m.bg, 'rgb(255, 255, 255)'); assert.equal(m.bw, '0px');
     } finally { await context.close(); }
   }
@@ -173,7 +177,7 @@ test('the menu in the header and on Account saves the theme in a cookie, the pag
   } finally { await context.close(); }
 });
 
-test('keyboard focus shows a ring in every theme, on the red band too', async () => {
+test('keyboard focus shows a ring in every theme, on the header too', async () => {
   for (const theme of THEMES) for (const scheme of ['light', 'dark']) {
     const { page, context } = await open(scratch.base, theme, 'desktop', scheme, 'owner@bench.test');
     try {

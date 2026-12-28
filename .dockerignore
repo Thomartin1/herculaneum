@@ -7,3 +7,5 @@
 !legal
 !cli
 !web
+!app
+!scripts/build.js

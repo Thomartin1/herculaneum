@@ -46,6 +46,8 @@ Review accounts with `admin users`; `admin suspend <email>` and `admin unsuspend
 
 ## Managed platforms
 
+The Dockerfile has a build stage that compiles the React pages (`npm run build`, which needs the development dependencies); the running image keeps only `dist/` and the production dependencies.
+
 Anything that runs this Dockerfile as **one always-on instance with a persistent volume on `/data`** should work
 (for example Fly.io, Render or Railway). None has been tried. Set `HERC_PUBLIC_URL`, and `HERC_TRUST_PROXY=1` when the
 platform's proxy is the only way in. Platforms that scale to several instances or have no disk (Cloud Run, Lambda) do
@@ -106,7 +108,7 @@ keeps SQLite's temporary files on `/data`, so a purge or erase on a large databa
 
 The Node base image is pinned by digest in the Dockerfile. `git pull` and `--build` do not move that pin, so Node and
 Debian security fixes reach the server only when the digest is changed on purpose: look up the new digest of
-`node:26-slim` on Docker Hub, put it in the `FROM` line, and pull `caddy:2` again (`docker compose pull caddy`).
+`node:26-slim` on Docker Hub, put it in both `FROM` lines (the build stage and the running image), and pull `caddy:2` again (`docker compose pull caddy`).
 
 ```
 docker compose exec app node src/admin.js backup /data/backups

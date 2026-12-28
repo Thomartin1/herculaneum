@@ -137,7 +137,7 @@ test('the home page offers the upload', async () => {
     const a = await s.signIn('a@acme.com');
     const home = await a.get('/');
     assert.match(home.body, /<h2>Upload a page<\/h2>/);
-    assert.match(home.body, /<input id="files" type="file" multiple accept="\.html,\.htm,text\/html"/);
+    assert.match(home.body, /<input id="files" type="file" multiple(?:="")? accept="\.html,\.htm,text\/html"/);
     assert.doesNotMatch((await a.get('/?q=x')).body, /Upload a page/);
   } finally { s.close(); }
 });

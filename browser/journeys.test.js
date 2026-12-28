@@ -863,3 +863,87 @@ test('Account > Delete my account asks for the address, then signs the person ou
     await context.close();
   } finally { app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// The viewer takes the open document's own background, from the server's reading on the first paint, then from the frame's report.
+const PAPER = (extra = '') => `<!doctype html><title>paper</title><style>body{background:#102030;color:#eee}</style><p>first paragraph</p>${extra}`;
+const paint = (page) => page.evaluate(() => {
+  const bg = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
+  return { docbg: document.documentElement.classList.contains('docbg'), page: bg('html'), header: bg('header'), side: document.querySelector('#side') ? bg('#side') : null, ink: getComputedStyle(document.querySelector('header')).color };
+});
+const lum = (c) => { const [r, g, b] = c.match(/\d+/g).slice(0, 3).map((n) => { n /= 255; return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+test('a document that sets its own background gives it to the viewer\'s header, side panel and edges at once, with ink that stays readable, and to its read-only link', async () => {
+  const doc = await newDoc('journey: paper', PAPER());
+  const { page, frame, context } = await openAs('owner@bench.test', doc);
+  await frame.locator('p').first().waitFor(WAIT);
+  const v = await paint(page);
+  assert.equal(v.docbg, true); assert.equal(v.page, 'rgb(16, 32, 48)'); assert.equal(v.header, 'rgb(16, 32, 48)');
+  assert.notEqual(v.side, 'rgb(16, 32, 48)', 'the panel stands a little apart from the page'); assert.match(v.side, /^rgb\(/);
+  assert.ok(ratio(v.ink, v.header) >= 4.5, `ink ${v.ink} on ${v.header}`);
+  await context.close();
+  const reader = await browser.newContext();
+  const shared = await reader.newPage();
+  await shared.goto((await owner.post(`/api/docs/${doc}/access`, { link: true })).body.link);
+  const s = await paint(shared);
+  assert.equal(s.docbg, true); assert.equal(s.header, 'rgb(16, 32, 48)');
+  assert.ok(ratio(s.ink, s.header) >= 4.5);
+  await reader.close();
+  const plain = await newDoc('journey: no background', '<!doctype html><title>plain</title><p>text</p>');
+  const o = await openAs('owner@bench.test', plain);
+  await o.frame.locator('p').first().waitFor(WAIT);
+  assert.equal((await paint(o.page)).docbg, false, 'a document without a background leaves the viewer in its theme');
+  await o.context.close();
+});
+
+test('the viewer follows a background the document changes while it runs, and refuses a colour that is not rgb(n, n, n) or does not come from its frame', needsScripts, async () => {
+  const doc = await newDoc('journey: repaint', PAPER(`<script>
+    setTimeout(function () { document.body.style.background = 'rgb(200, 220, 190)'; }, 500);
+    setTimeout(function () { parent.postMessage({ herc: 1, bg: 'url(https://evil.invalid/x)' }, '*'); parent.postMessage({ herc: 1, bg: 'rgb(1, 2, 3); position: fixed' }, '*'); }, 2000);
+  </script>`));
+  const { page, frame, context } = await openAs('owner@bench.test', doc);
+  await frame.locator('p').first().waitFor(WAIT);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('header')).backgroundColor === 'rgb(200, 220, 190)', null, WAIT);
+  // The page itself is not the frame: the same message from its own window changes nothing.
+  await page.evaluate(() => window.postMessage({ herc: 1, bg: 'rgb(9, 9, 9)' }, '*'));
+  await page.waitForTimeout(3000);
+  assert.equal((await paint(page)).header, 'rgb(200, 220, 190)');
+  await context.close();
+});
+
+// With reduced motion every move is a cut. The viewer has two moves: the side panel's tab fade and the surround's colour change.
+test('with reduced motion the side panel shows at full opacity the moment a tab opens and the surround changes colour with no transition, and without it both move', async () => {
+  const doc = await newDoc('journey: calm', PAPER());
+  const tabOpacity = (page) => page.evaluate(() => {
+    const tab = [...document.querySelectorAll('.tabs button')].find((b) => /history/i.test(b.textContent));
+    tab.click(); // React flushes a click's update before click() returns, so this reads the panel as it first appears
+    return getComputedStyle(document.querySelector('.tabs').nextElementSibling).opacity;
+  });
+  const transition = (page) => page.evaluate(() => getComputedStyle(document.querySelector('header')).transitionDuration);
+  const calm = await openAs('owner@bench.test', doc, { reducedMotion: 'reduce' });
+  await calm.frame.locator('p').first().waitFor(WAIT);
+  assert.equal(await tabOpacity(calm.page), '1', 'the panel is not faded in');
+  assert.equal(await transition(calm.page), '0s', 'the colours change at once');
+  await calm.context.close();
+  const lively = await openAs('owner@bench.test', doc, { reducedMotion: 'no-preference' });
+  await lively.frame.locator('p').first().waitFor(WAIT);
+  assert.ok(Number(await tabOpacity(lively.page)) < 1, 'without the preference the panel fades in');
+  assert.notEqual(await transition(lively.page), '0s', 'without the preference the colours glide');
+  await lively.context.close();
+});
+
+test('in Minimal on a light document the selected tab and its count read at 4.5:1 or more', async () => {
+  const doc = await newDoc('journey: minimal count', '<!doctype html><title>light</title><style>body{background:#f4efe6}</style><p>text</p>');
+  const { page, frame, context } = await openAs('owner@bench.test', doc);
+  await context.addCookies([{ name: 'herc_theme', value: 'minimal', url: scratch.base }]);
+  await page.reload();
+  await frame.locator('p').first().waitFor(WAIT);
+  const v = await page.evaluate(() => {
+    const on = document.querySelector('.tabs button.on'), cnt = on.querySelector('.cnt');
+    return { tab: getComputedStyle(on).backgroundColor, label: getComputedStyle(on).color, count: getComputedStyle(cnt).color, theme: document.documentElement.dataset.theme };
+  });
+  assert.equal(v.theme, 'minimal');
+  assert.ok(ratio(v.label, v.tab) >= 4.5, `label ${v.label} on selected tab ${v.tab}`);
+  assert.ok(ratio(v.count, v.tab) >= 4.5, `count ${v.count} on selected tab ${v.tab}`);
+  await context.close();
+});

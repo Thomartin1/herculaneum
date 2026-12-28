@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { parse } from 'parse5';
 import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice } from '../src/ui.js';
+import { tagged } from '../app/comments.js';
 
 const EVIL = `"><img src=x onerror=alert(1)></script></title></option><script>evil()</script>'`;
 const who = { name: EVIL, email: 'a@b.co' };
 const all = (n, out = []) => { if (n.tagName) out.push(n); for (const c of n.childNodes ?? []) all(c, out); return out; };
 const attr = (n, k) => n.attrs.find((a) => a.name === k)?.value;
-const scripts = (html) => all(parse(html)).filter((n) => n.tagName === 'script').map((n) => n.childNodes[0]?.value ?? '');
+const scripts = (html) => all(parse(html)).filter((n) => n.tagName === 'script' && attr(n, 'type') !== 'application/json').map((n) => n.childNodes[0]?.value ?? '');
+const props = (html) => JSON.parse(all(parse(html)).find((n) => n.tagName === 'script' && attr(n, 'id') === 'herc-props').childNodes[0].value);
 function clean(html) {
   const els = all(parse(html));
   assert.equal(els.filter((n) => n.tagName === 'img').length, 0);
@@ -27,6 +29,8 @@ test('home: hostile text stays text, results, groups, links and scripts', () => 
   }, who);
   const hrefs = clean(html).filter((n) => n.tagName === 'a').map((n) => attr(n, 'href'));
   assert.deepEqual(hrefs, ['/workspaces', '/account', '/d/d1?c=c1', '/d/d1', '/d/d1', '/d/d1', '/d/d2']);
+  assert.equal(props(html).who.name, EVIL, 'the browser gets hostile text back unchanged from the inert JSON');
+  assert.equal(props(html).docs[0].title, EVIL);
   assert.match(html, /shared with everyone/); assert.match(html, /Not in a collection/); assert.match(html, /Mark all read/);
   const found = renderIndex({ docs: [], q: EVIL, templates: [], notifications: [] }, who);
   assert.equal(attr(clean(found).find((n) => attr(n, 'name') === 'q'), 'value'), EVIL);
@@ -54,14 +58,11 @@ test('shared page: only the sandboxed frame, which loads the document from its o
   assert.doesNotMatch(html, /user-id|\/api\/|Sign out/);
 });
 
-test('comments: tagged names are marked, everything is escaped', () => {
-  const src = scripts(renderDoc({ id: 'd1', title: 'T' }, who)).join('\n');
-  const a = src.indexOf('const WORD='); const b = src.indexOf('function commentHtml(');
-  const esc = src.match(/^const e=.*$/m)[0];
-  const run = (c, pp, nm = {}) => vm.runInNewContext(`${esc}\nlet D=${JSON.stringify({ pp, nm })};\n${src.slice(a, b)}\ncommentBody(${JSON.stringify(c)})`);
+test('comments: tagged names are marked, and every piece stays text for the page to escape', () => {
   const people = [{ id: 'u1', name: 'Zoé <b>', agent: false }, { id: 'u2', name: 'Ann Lee', agent: false }, { id: 'claude', name: 'claude', agent: true }];
-  assert.equal(run({ body: 'Hi @Zoé <b> and @ann lee, @Annie x@Ann', people: ['u1', 'u2'] }, people),
-    'Hi <span class="at">@Zoé &lt;b&gt;</span> and <span class="at">@ann lee</span>, @Annie x@Ann');
-  assert.equal(run({ body: '@claude <i>', mentions: ['claude'] }, people), '<span class="at">@claude</span> &lt;i&gt;');
-  assert.equal(run({ body: '@Ann Lee' }, people), '@Ann Lee');
+  const run = (c) => tagged(c, { pp: people, nm: {} });
+  assert.deepEqual(run({ body: 'Hi @Zoé <b> and @ann lee, @Annie x@Ann', people: ['u1', 'u2'] }), [
+    { text: 'Hi ', at: false }, { text: '@Zoé <b>', at: true }, { text: ' and ', at: false }, { text: '@ann lee', at: true }, { text: ', @Annie x@Ann', at: false }]);
+  assert.deepEqual(run({ body: '@claude <i>', mentions: ['claude'] }), [{ text: '@claude', at: true }, { text: ' <i>', at: false }]);
+  assert.deepEqual(run({ body: '@Ann Lee' }), [{ text: '@Ann Lee', at: false }]);
 });

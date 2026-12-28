@@ -9,14 +9,15 @@
     "pherc": "bin/pherc.js"
   },
   "scripts": {
-    "start": "node src/server.js",
+    "start": "node scripts/build.js && node src/server.js",
     "admin": "node src/admin.js",
     "test": "node scripts/test.js",
-    "bench": "node scripts/guard.js && node bench/run.js",
+    "bench": "node scripts/guard.js && node scripts/build.js && node bench/run.js",
     "check": "node scripts/check.js",
-    "try": "node scripts/try.js",
+    "try": "node scripts/build.js && node scripts/try.js",
     "test:browser": "node scripts/browser.js",
-    "test:live": "node scripts/test.js test/live/pwned.test.js"
+    "test:live": "node scripts/test.js test/live/pwned.test.js",
+    "build": "node scripts/build.js"
   },
   "engines": {
     "node": ">=22.13"
@@ -28,8 +29,12 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "jose": "^6.3.1",
-    "playwright-core": "1.66.1"
+    "motion": "15.0.3",
+    "playwright-core": "1.66.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "license": "ISC"
 }

@@ -1,6 +1,8 @@
 // Pieces every signed-in page shares: the wordmark, the theme menu and the account strip. The server pages that stay
 // templates (sign-in, front, link confirmation, legal, read-only link) spell the same markup in src/ui.js, so one stylesheet serves both.
 import { THEMES, THEME_NAMES } from '../src/shared.js';
+import { setTheme } from './reveal.js';
+import { usePalette } from './palette.jsx';
 
 export const post = (p, b) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
 /** Like post, but with the status and the JSON body read. */
@@ -15,15 +17,20 @@ export const Wordmark = ({ as: Tag = 'b', className = 'wordmark' }) => (
 );
 export const Brand = () => <b className="brand"><Wordmark as="span" /></b>;
 
-/** theme.js saves the choice and sets it on <html> at once; the menu is uncontrolled so React never fights it. */
+/** The menu is uncontrolled so React never fights it. Its change stops here: reveal.js saves the choice and spreads it as a circle, and web/theme.js, which the other pages use, never sees it. */
 export const ThemeMenu = ({ theme }) => (
-  <select className="thm" data-theme-menu aria-label="Theme" defaultValue={theme}>{THEMES.map((t) => <option key={t} value={t}>{THEME_NAMES[t]}</option>)}</select>
+  <select className="thm" data-theme-menu aria-label="Theme" defaultValue={theme} onChange={(ev) => { ev.stopPropagation(); setTheme(ev.target.value, ev.target); }}>{THEMES.map((t) => <option key={t} value={t}>{THEME_NAMES[t]}</option>)}</select>
 );
 
 const signOut = () => fetch('/api/auth/sign-out', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(() => { location.href = '/login'; });
 
+function PaletteButton() {
+  const { open } = usePalette();
+  return <button className="kbtn" aria-label="Command palette" title="Command palette (Ctrl or Cmd + K)" onClick={open}>⌘K</button>;
+}
+
 export const Account = ({ who, theme }) => (
-  <span className="acct"><ThemeMenu theme={theme} /><a href="/workspaces"><small>Workspaces</small></a>{' '}<a href="/account"><small>Account</small></a>{' '}
+  <span className="acct"><PaletteButton /><ThemeMenu theme={theme} /><a href="/workspaces"><small>Workspaces</small></a>{' '}<a href="/account"><small>Account</small></a>{' '}
     <small>{`${who.name}${who.email && who.email !== who.name ? ` · ${who.email}` : ''}`}</small>{' '}<button onClick={signOut}>Sign out</button></span>
 );
 

@@ -48,3 +48,12 @@ export function acceptBackground(v, root = document.documentElement) {
   root.classList.add('docbg');
   return true;
 }
+
+/** The key a tile carries for its colour ("12-34-56"), or null when the colour is not three integers. */
+export const tileKey = (v) => { const c = parseRgb(v); return c ? c.join('-') : null; };
+/** One rule per distinct document colour on Home, so a tile takes its document's colour without a style attribute. Only integers go into it. */
+export function tileRules(colours) {
+  const seen = new Set();
+  return [...colours].map(parseRgb).filter((c) => c && !seen.has(c.join('-')) && seen.add(c.join('-')))
+    .map((c) => { const s = surround(c); return `[data-tile="${c.join('-')}"]{--tile-bg:${s.bg};--tile-ink:${s.ink};--tile-muted:${s.muted};--tile-line:${s.line};--tile-acc:${s.accT}}`; }).join('');
+}

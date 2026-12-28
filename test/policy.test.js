@@ -35,7 +35,7 @@ test('every HTML page carries the page policy and a nonce its scripts use, with 
       const res = await fetch(s.base + p, { headers: ck ? { cookie: ck } : {} });
       assert.equal(res.status, 200, name);
       const d = directives(res.headers.get('content-security-policy'));
-      const frames = name === 'viewer' || name === 'share' ? "'self'" : "'none'"; // only a page that shows a document may frame our own address
+      const frames = name === 'viewer' || name === 'share' || name === 'home' ? "'self'" : "'none'"; // a page that shows a document may frame our own address, and Home opens a document in place
       for (const k of ['frame-src', 'child-src']) assert.equal(d[k], frames, `${name} ${k}`);
       for (const k of ['object-src', 'base-uri']) assert.equal(d[k], "'none'", `${name} ${k}`);
       assert.equal(d['default-src'], "'self'", name); assert.equal(d['form-action'], "'self'", name); assert.equal(d['frame-ancestors'], "'none'", name);

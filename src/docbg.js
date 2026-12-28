@@ -153,14 +153,14 @@ export function docBackground(html) {
   return null;
 }
 
-// A revision's text never changes, so its reading is made once and kept (the newest 500). Without this, each request for a page would read the whole document again.
+// A revision's text never changes, so its reading is made once and kept (the newest 2000: Home reads every document it lists). The text's length is in the key so two servers in one process, whose first documents share an id, do not share readings. Without this, each request for a page would read the whole document again.
 const READ = new Map();
 /** docBackground for a document at its head revision; `d` has id, rev and html. */
 export function headBackground(d) {
   if (d?.id == null || d.rev == null) return docBackground(d?.html);
-  const key = `${d.id}@${d.rev}`;
+  const key = `${d.id}@${d.rev}:${d.html.length}`;
   if (READ.has(key)) return READ.get(key);
   const v = docBackground(d.html);
-  READ.set(key, v); if (READ.size > 500) READ.delete(READ.keys().next().value);
+  READ.set(key, v); if (READ.size > 2000) READ.delete(READ.keys().next().value);
   return v;
 }

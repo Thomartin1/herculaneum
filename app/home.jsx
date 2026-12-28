@@ -1,5 +1,6 @@
 import { Fragment, useRef, useState } from 'react';
 import { Header, post } from './shell.jsx';
+import { Invitations } from './workspaces.jsx';
 
 const commentLink = (n) => `/d/${encodeURIComponent(n.docId)}${n.ref && ['mention', 'reply', 'comment'].includes(n.kind) ? `?c=${encodeURIComponent(n.ref)}` : ''}`;
 const NOTE = {
@@ -105,7 +106,7 @@ function Create({ templates, workspaces, setErr }) {
 
 const LegalLinks = () => <p><small><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a></small></p>;
 
-export function Home({ docs = [], q = '', templates = [], notifications = [], workspaces = [], who, theme, legal = false }) {
+export function Home({ docs = [], q = '', templates = [], notifications = [], workspaces = [], invitations = [], who, theme, legal = false }) {
   const [err, setErr] = useState('');
   const wsName = new Map(workspaces.map((w) => [w.id, w.name]));
   return (
@@ -114,6 +115,7 @@ export function Home({ docs = [], q = '', templates = [], notifications = [], wo
       <main>
         <form action="/" method="get" role="search" className="row"><input type="search" name="q" defaultValue={q} placeholder="Search documents" aria-label="Search documents" /><button>Search</button></form>
         <p id="err" className="bad" role="alert">{err}</p>
+        {!q ? <Invitations invitations={invitations} setErr={setErr} /> : null}
         {!q && notifications.length ? <Inbox notifications={notifications} setErr={setErr} /> : null}
         <Documents docs={docs} q={q} wsName={wsName} />
         {!q ? <Upload workspaces={workspaces} /> : null}

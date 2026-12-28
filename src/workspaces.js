@@ -1,6 +1,6 @@
 // Workspaces (organisations). "Everyone" on a document means everyone in its workspace.
 //   single  one workspace; everyone who may sign in joins it. The default, for a company hosting its own server.
-//   multi   each person starts with their own; they create others, invite by email, and may let a domain join by itself.
+//   multi   each person starts with their own; they create others, invite by email, and may open one to their own domain. Invitations and domain offers join only once accepted.
 // People removed from a workspace stay recorded as removed, so that automatic joining does not bring them back.
 import { isEmail } from './emails.js';
 
@@ -21,28 +21,17 @@ export class Workspaces {
   _log(ws, actor, type, data = {}) { this.store.appendAudit(`ws:${ws}`, { at: this.now(), actor, type, data }); }
   _isAdmin(ws, user) { return this.store.workspaceRole(ws, user) === 'admin'; }
 
-  /** Every time a person shows up: take their invitations, apply domain joining, and make sure they have somewhere to work. */
+  /** Every time a person shows up: make sure they have somewhere to work. Invitations and domain offers wait for an explicit accept (see `pending`). */
   arrive({ id, email = null, name = 'me' }) {
     const s = this.store;
-    const invites = email ? s.workspaceInvitesFor(email) : [];
-    const domain = domainOf(email);
-    const joins = domain && this.mode === 'multi' ? s.workspacesJoinableBy(domain, id) : [];
     const serverAdmin = !!email && this.admins.has(email);
     const held = s.workspaceRole(DEFAULT_WORKSPACE, id, { removed: true });
     const needsDefault = !held && (this.mode === 'single' || !email);
-    const needsOwn = this.mode === 'multi' && !!email && !invites.length && !joins.length && !s.workspacesOf(id).length;
+    // Every newcomer gets a workspace of their own: an invitation or a domain never stands in for it, so nobody ends up in another's workspace by signing in first.
+    const needsOwn = this.mode === 'multi' && !!email && !s.workspacesOf(id).length;
     const promote = serverAdmin && held === 'member';
-    if (!invites.length && !joins.length && !needsDefault && !needsOwn && !promote) return;
+    if (!needsDefault && !needsOwn && !promote) return;
     s.tx(() => {
-      for (const i of invites) {
-        s.putWorkspaceMember(i.workspaceId, id, i.role, this.now());
-        this._log(i.workspaceId, i.by, 'workspace.join', { user: id, via: 'invite', invite: i.id });
-        s.deleteWorkspaceInvite(i.id);
-      }
-      for (const ws of joins) {
-        s.putWorkspaceMember(ws, id, 'member', this.now());
-        this._log(ws, id, 'workspace.join', { user: id, via: 'domain' });
-      }
       if (needsDefault) {
         // Whoever runs the server from its own machine ("me") administers it until someone signs in and takes over.
         const first = !this.admins.size && (!!email || id === 'me') && !s.workspaceMembers(DEFAULT_WORKSPACE).some((m) => m.role === 'admin');
@@ -52,6 +41,46 @@ export class Workspaces {
       if (needsOwn) this._create(`${clean(name).slice(0, 60) || 'My'}'s space`, id);
       if (promote) s.putWorkspaceMember(DEFAULT_WORKSPACE, id, 'admin', this.now());
     });
+  }
+
+  /** What this person may accept: invitations to their address, and workspaces open to their domain. Neither makes them a member. */
+  pending(user, email) {
+    if (!email) return [];
+    const s = this.store;
+    const out = [];
+    const seen = new Set();
+    for (const i of s.workspaceInvitesFor(String(email).toLowerCase())) {
+      if (s.workspaceRole(i.workspaceId, user) || !s.getWorkspace(i.workspaceId)) continue;
+      seen.add(i.workspaceId);
+      out.push({ workspace: i.workspaceId, name: s.getWorkspace(i.workspaceId).name, role: i.role, by: i.by, via: 'invite' });
+    }
+    const domain = domainOf(email);
+    if (domain && this.mode === 'multi') {
+      for (const ws of s.workspacesJoinableBy(domain, user)) {
+        if (!seen.has(ws)) out.push({ workspace: ws, name: s.getWorkspace(ws).name, role: 'member', by: null, via: 'domain' });
+      }
+    }
+    return out;
+  }
+  accept(user, email, ws) {
+    const o = this.pending(user, email).find((x) => x.workspace === ws);
+    if (!o) return no('invalid', 'no such invitation');
+    this.store.tx(() => {
+      this.store.putWorkspaceMember(ws, user, o.role, this.now());
+      this._log(ws, user, 'workspace.join', { user, via: o.via });
+      for (const i of this.store.workspaceInvitesFor(String(email).toLowerCase())) if (i.workspaceId === ws) this.store.deleteWorkspaceInvite(i.id);
+    });
+    return { ok: true, id: ws };
+  }
+  /** Recorded as removed, so that neither the invitation nor the domain offers it again. */
+  decline(user, email, ws) {
+    if (!this.pending(user, email).some((x) => x.workspace === ws)) return no('invalid', 'no such invitation');
+    this.store.tx(() => {
+      this.store.putWorkspaceMember(ws, user, 'removed', this.now());
+      this._log(ws, user, 'workspace.decline', { user });
+      for (const i of this.store.workspaceInvitesFor(String(email).toLowerCase())) if (i.workspaceId === ws) this.store.deleteWorkspaceInvite(i.id);
+    });
+    return { ok: true };
   }
 
   list(user) { return this.store.workspacesOf(user); }
@@ -105,12 +134,16 @@ export class Workspaces {
     return { ok: true, ...next };
   }
 
-  /** `user` is the account for this address when there is one; otherwise the invitation waits. */
+  /**
+   * Adding an address, with or without an account, only records an invitation the address accepts in the app: until then it is not a member.
+   * `user` is a current member whose role changes; the answer never depends on whether the address has an account.
+   */
   add(ws, { email, user = null, role = 'member' }, by) {
     if (!this._isAdmin(ws, by)) return no('forbidden');
     if (!ROLES.includes(role)) return no('invalid', 'a role is admin or member');
     const address = String(email ?? '').trim().toLowerCase();
     if (!user && !isEmail(address)) return no('invalid', 'a valid email address is required');
+    if (user && !this.store.workspaceRole(ws, user)) return no('invalid', 'not a member');
     if (user && role !== 'admin' && this._lastAdmin(ws, user)) return no('last-owner', 'a workspace needs at least one admin');
     return this.store.tx(() => {
       if (user) {
@@ -120,7 +153,7 @@ export class Workspaces {
       }
       const id = this.store.putWorkspaceInvite({ workspaceId: ws, email: address, role, by, at: this.now() });
       this._log(ws, by, 'workspace.invite', { invite: id, role });
-      return { ok: true, invited: true, invite: id };
+      return { ok: true };
     });
   }
   _lastAdmin(ws, user) {

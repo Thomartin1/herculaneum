@@ -98,7 +98,7 @@ test('sharing, people, collections, search, templates and inbox from the termina
   await no(/not a role/, ['push', file, '--share', 'marie@example.com:boss']);
   assert.equal(engine.store.countDocs(), 0, 'bad options are refused before anything is uploaded');
   const d = await ok(['push', file, '--share', 'marie@example.com:editor,new@example.com', '--company', '--link', '--collection', 'Research']);
-  assert.deepEqual(d.shared, [{ email: 'marie@example.com', role: 'editor' }, { email: 'new@example.com', role: 'commenter', invited: true }]);
+  assert.deepEqual(d.shared, [{ email: 'marie@example.com', role: 'editor' }, { email: 'new@example.com', role: 'commenter' }]);
   assert.equal(d.company, 'viewer'); assert.match(d.link, /^http/); assert.equal(d.collection, 'Research');
   const marie = { user: 'marie@example.com' };
   assert.ok((await ok(['people', file])).some((p) => p.name === 'Marie Curie'));
@@ -141,7 +141,7 @@ test('workspaces from the terminal', async (t) => {
   const { ok, no, write, file, engine } = await boot(t);
   assert.equal((await ok(['workspaces']))[0].id, 'w1');
   await no(/single workspace/, ['workspace', 'create', 'Team']);
-  assert.equal((await ok(['workspace', 'invite', 'w1', 'x@acme.com'])).invited, true);
+  assert.deepEqual(await ok(['workspace', 'invite', 'w1', 'x@acme.com']), { ok: true }); // F71: no hint whether the address has an account
   assert.equal((await ok(['workspace', 'w1'])).invites.length, 1);
   write(V1);
   await no(/no such workspace/, ['push', file, '--workspace', 'w9']);

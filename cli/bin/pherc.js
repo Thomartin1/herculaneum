@@ -122,8 +122,8 @@ function shareOptions(emails) {
 async function applyShare(id, { people, access }) {
   const done = {};
   for (const { email, role } of people) {
-    const r = sure(await call('POST', `/api/docs/${id}/members`, { user: email, role }), `could not share ${id} with ${email}`);
-    (done.shared ??= []).push({ email, role, ...(r.invited ? { invited: true } : {}) });
+    sure(await call('POST', `/api/docs/${id}/members`, { user: email, role }), `could not share ${id} with ${email}`);
+    (done.shared ??= []).push({ email, role });
   }
   if (Object.keys(access).length) { const r = sure(await call('POST', `/api/docs/${id}/access`, access), `could not change who can open ${id}`); done.company = r.company; done.link = r.link; }
   return done;

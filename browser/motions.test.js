@@ -317,16 +317,36 @@ test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, al
   await finish(c, 'h-palette');
 });
 
-// Review finding frame-palette-unrestricted: the frame's palette message opens the app's modal palette only after a real key press.
+/** Counts the palette messages that reach the page, so a journey cannot pass before the document has asked. */
+const asks = (page) => page.evaluate(() => { window.__asks = 0; addEventListener('message', (e) => { if (e.data && e.data.herc === 1 && e.data.palette === true) window.__asks++; }); });
+
+// Review findings frame-palette-unrestricted and palette-gate-open-while-typing: the frame's palette message opens the app's palette only with focus in the frame and a fresh user activation.
 test('h: a document\'s own script cannot open the command palette: no key press, no palette', { skip: !CHROME && 'documents\' scripts run only in Chrome-family browsers' }, async () => {
   const doc = await newDoc('motion h: hostile palette', '<!doctype html><p id="t">hostile</p><script>function ask(){parent.postMessage({herc:1,palette:true},"*")} setTimeout(function(){ setInterval(ask, 250); }, 6500);</script>');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await c.frame.locator('#t').waitFor(WAIT);
   // Opening a page counts as a user gesture for a few seconds, so the document starts asking once that has run out.
+  await asks(c.page);
   await c.page.waitForFunction(() => !navigator.userActivation.isActive, null, { timeout: 8000 });
-  await c.page.waitForTimeout(3000);
-  assert.equal(await c.page.getByRole('dialog', { name: 'Command palette' }).count(), 0, 'the document asked for the palette every quarter second and none opened');
+  await c.page.waitForFunction(() => window.__asks >= 8, null, { timeout: 8000 });
+  assert.equal(await c.page.getByRole('dialog', { name: 'Command palette' }).count(), 0, 'the document asked for the palette at least eight times and none opened');
   await finish(c, 'h-palette-hostile');
+});
+
+test('h: a document\'s own script cannot open the command palette while the person types in the New comment box', { skip: !CHROME && 'documents\' scripts run only in Chrome-family browsers' }, async () => {
+  const doc = await newDoc('motion h: hostile palette typing', '<!doctype html><p id="t">hostile</p><script>function ask(){parent.postMessage({herc:1,palette:true},"*")} setTimeout(function(){ setInterval(ask, 250); }, 2000);</script>');
+  const c = await openAs('owner@bench.test', `/d/${doc}`);
+  await c.frame.locator('#t').waitFor(WAIT);
+  await asks(c.page);
+  await c.page.getByRole('button', { name: /^comments/ }).click();
+  const box = c.page.getByLabel('New comment');
+  await box.click();
+  // Typing keeps the page's user activation fresh the whole time the document is asking.
+  for (let i = 0; i < 40 && (await c.page.evaluate(() => window.__asks)) < 8; i++) { await c.page.keyboard.type('x'); await c.page.waitForTimeout(200); }
+  assert.ok(await c.page.evaluate(() => window.__asks) >= 8, 'the document asked at least eight times while the person typed');
+  assert.equal(await c.page.getByRole('dialog', { name: 'Command palette' }).count(), 0, 'no palette opened over the person typing');
+  assert.match(await box.inputValue(), /^x{5,}/, 'the keystrokes stayed in the box');
+  await finish(c, 'h-palette-hostile-typing');
 });
 
 // ---- i. focus mode ----

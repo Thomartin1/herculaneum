@@ -178,8 +178,9 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
       const d = ev.data;
       if (!d || d.herc !== 1) return;
       if (typeof d.block === 'string') { setSel({ id: d.block, quote: d.quote || '' }); markBlocks([d.block]); setTab('comments'); lightBox(); return; }
-      // Only a real key press in the frame may open the palette: a document's own script can post the same message at any time.
-      if (d.palette === true) { if (!navigator.userActivation || navigator.userActivation.isActive) openPalette(); return; }
+      // The palette opens for the Cmd+K the person pressed inside the frame: focus is in the frame and the page holds a fresh user activation.
+      // Neither is proof against a document that posts the same message, but together they stop it while the person types elsewhere or is idle.
+      if (d.palette === true) { if (document.activeElement && document.activeElement.tagName === 'IFRAME' && (!navigator.userActivation || navigator.userActivation.isActive)) openPalette(); return; }
       if ('bg' in d) acceptBackground(d.bg);
     };
     window.addEventListener('message', onMsg);

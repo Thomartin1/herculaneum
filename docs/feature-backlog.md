@@ -185,5 +185,5 @@ Goal: someone pastes one sentence into their agent and it can use Herculaneum. B
 - Who pays for the agent's edits in the hosted version? Users connecting their own LLM source is one possible answer. (F02, F19, F26)
 - Who connects the LLM source: each user, the company's admin, or both? (F26)
 - Self-hosting before public sign-up, or the reverse? (F18, F19)
-- ~~Open source, source-available or closed?~~ Answered: Apache-2.0 (F18, F28).
+- ~~Open source, source-available or closed?~~ Answered: AGPL-3.0 for the server, with a commercial licence on sale; Apache-2.0 for the CLI (F18, F28).
 - Trademark check on "Herculaneum" and on "Varro" as the agent's name. The domain is bought and `pherc` is on npm already, so the check comes late. (F19, F25, F28)

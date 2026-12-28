@@ -383,7 +383,7 @@ for (const [name, v] of Object.entries(LEAVING)) {
     const doc = await newDoc(`journey: leave by ${name}`, v.html);
     const { page, frame, context, outside } = await openWatched(doc);
     await page.waitForTimeout(800);
-    if (v.click) await frame.locator(v.click).click({ timeout: 3000 }).catch(() => {});
+    if (v.click) { await frame.locator(v.click).waitFor(WAIT).catch(() => {}); await painted(page); await frame.locator(v.click).click({ timeout: 3000 }).catch(() => {}); }
     await page.waitForTimeout(1200);
     assert.deepEqual(outside, []);
     await context.close();
@@ -409,7 +409,7 @@ test('when a document tries to leave, the frame shows a Herculaneum notice, not 
   for (const [name, v] of Object.entries(NOTICE_CASES)) {
     const doc = await newDoc(`journey: notice ${name}`, v.html);
     const { page, frame, context } = await openWatched(doc);
-    if (v.click) await frame.locator(v.click).click(WAIT);
+    if (v.click) { await frame.locator(v.click).waitFor(WAIT); await painted(page); await frame.locator(v.click).click(WAIT); }
     await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
     await page.getByText('Herculaneum stopped this document from opening another page.', { exact: true }).first().waitFor(WAIT);
     await page.getByRole('button', { name: 'Back to current' }).click();

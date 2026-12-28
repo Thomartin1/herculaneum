@@ -488,6 +488,7 @@ document.getElementById('host').innerHTML = '<button id="late" onclick="document
 var s = document.createElement('script'); s.textContent = "document.getElementById('host').dataset.added = 'yes'"; document.body.appendChild(s);
 </script>`);
   const { page, frame, context, outside } = await openWatched(doc);
+  await frame.locator('#late').waitFor(WAIT);
   await painted(page);
   await frame.locator('#late').click(WAIT);
   await frame.getByText('late handler ran').waitFor(WAIT);

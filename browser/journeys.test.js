@@ -493,7 +493,7 @@ test('sign-in, home, viewer, share link, account and workspaces run with no poli
   await page.goto(`${scratch.base}/device`);
   await page.getByRole('button', { name: 'Deny' }).waitFor(WAIT);
   await page.goto(`${scratch.base}/login/link`);
-  await page.getByRole('button', { name: 'Sign in' }).waitFor(WAIT);
+  await page.getByText('already used or has expired').waitFor(WAIT);
   assert.deepEqual(policy, []);
   await context.close();
 });

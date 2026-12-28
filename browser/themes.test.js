@@ -33,9 +33,11 @@ before(async () => {
   hosted.base = `http://127.0.0.1:${hosted.port}`;
   // A share link on a server with legal pages: its footer also links the terms, privacy and legal notice.
   const ann = cookieClient(hosted.base);
-  await ann.post('/api/auth/sign-in/magic-link', { email: 'ann.lefevre@example.org', callbackURL: '/' });
+  await ann.post('/api/auth/herc/link', { email: 'ann.lefevre@example.org' });
   const token = new URL(mails.at(-1).text.match(/https?:\/\/\S+/)[0]).searchParams.get('token');
-  await ann.get(`/api/auth/magic-link/verify?token=${token}&callbackURL=%2F&errorCallbackURL=%2Flogin`);
+  await ann.post('/api/auth/herc/link/complete', { token, password: 'une-phrase-peu-probable-93' });
+  await cookieClient(hosted.base).post('/api/auth/herc/link', { email: 'bob.durand@example.org' });
+  doc2.linkToken = new URL(mails.at(-1).text.match(/https?:\/\/\S+/)[0]).searchParams.get('token'); // left unused: the page that asks for a password
   const visit = (await ann.post('/api/docs', { title: 'Site visit', html: '<h1>Site visit</h1><p>We meet at the north gate at nine.</p>' })).body.id;
   doc2.hostedLink = new URL((await ann.post(`/api/docs/${visit}/access`, { link: true })).body.link).pathname;
   accounts = await passwordServer(['dee']); // Account > Delete my account is offered only off local mode and outside the CLI
@@ -82,7 +84,8 @@ const pages = [
   ['workspaces', () => '/workspaces', 'owner@bench.test', async () => {}],
   ['device', () => '/device?user_code=ABCD-EFGH', 'owner@bench.test', async () => {}],
   ['sign-in-local', () => '/login', null, async () => {}],
-  ['link-confirm', () => '/login/link?token=x', null, async () => {}],
+  ['link-password', () => `/login/link?token=${doc2.linkToken}`, null, async (p) => { await p.getByLabel('Password').waitFor(WAIT); }, 'hosted'],
+  ['link-expired', () => '/login/link?token=x', null, async () => {}],
   ['share-link', () => doc2.link, null, async () => {}],
   ['sign-in-hosted', () => '/login', null, async () => {}, 'hosted'],
   ['front', () => '/', null, async () => {}, 'hosted'],

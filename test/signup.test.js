@@ -1,89 +1,13 @@
-// Open sign-up for the alpha: a public front page, sign-up by a confirmed email link behind Cloudflare Turnstile,
-// limits per address and per person, a cap on accounts, and the operator's review of each account.
-// Mail goes to a list, Turnstile's verification and Have I Been Pwned to local stand-ins; everything else is the real server over HTTP.
+// Open sign-up for the alpha: a public front page, sign-up by an emailed link that opens the page where the password is chosen,
+// behind Cloudflare Turnstile, limits per address and per person, a cap on accounts, and the operator's review of each account.
+// The world (mail in a list, stand-ins for Turnstile and Have I Been Pwned) is in helpers-signup.js; everything else is the real server over HTTP.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import { startServer } from '../src/server.js';
-import { authConfig } from '../src/auth.js';
-import { serverSettings, TERMS_VERSION } from '../src/settings.js';
+import { TERMS_VERSION } from '../src/settings.js';
 import { run } from '../src/admin.js';
 import { browser } from './helpers.js';
-
-const GOOD = 'valid-token';
-const HTML = '<h1>Plan du trimestre</h1><p>Budget, calendrier, risques.</p>';
-
-/** Cloudflare's verification endpoint, as a server that accepts one token. */
-async function turnstile() {
-  const asked = [];
-  const server = http.createServer((req, res) => {
-    let raw = ''; req.on('data', (c) => { raw += c; });
-    req.on('end', () => { const b = JSON.parse(raw); asked.push(b); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success: b.response === GOOD, 'error-codes': b.response === GOOD ? [] : ['invalid-input-response'] })); });
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}/siteverify`, asked, close: () => server.close() };
-}
-
-/** Have I Been Pwned's range API: this one password is in a breach. The requests it receives are kept to see what was sent. */
-const BREACHED = 'password1234567';
-function pwned() {
-  const real = globalThis.fetch; const urls = [];
-  const sha = createHash('sha1').update(BREACHED).digest('hex').toUpperCase();
-  globalThis.fetch = async (u, o) => {
-    if (!String(u).startsWith('https://api.pwnedpasswords.com/range/')) return real(u, o);
-    urls.push(String(u));
-    const prefix = String(u).split('/range/')[1];
-    return new Response(`0018A45C4D1DEF81644B54AB7F969B88D65:1\r\n${prefix === sha.slice(0, 5) ? `${sha.slice(5)}:3730471` : '00D4F6E8FA6EECAD2A3AA415EEC418D38EC:2'}\r\n`);
-  };
-  return { urls, restore: () => { globalThis.fetch = real; } };
-}
-
-async function world({ env = {}, rates = {}, docRates = {} } = {}) {
-  const ts = await turnstile(); const hibp = pwned(); const mail = [];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-'));
-  const full = {
-    SMTP_URL: 'smtp://unused', MAIL_FROM: 'herculaneum@example.org', HERC_PASSWORD: '1', HERC_NOTIFY: 'operator@example.org',
-    HERC_TURNSTILE_SITE_KEY: '1x00000000000000000000AA', HERC_TURNSTILE_SECRET: 'secret', HERC_TURNSTILE_VERIFY_URL: ts.url, HERC_DATA: dir, ...env,
-  };
-  const config = authConfig(full); Object.assign(config.rates, rates);
-  const settings = serverSettings({ HERC_WORKSPACES: 'multi', HERC_OPERATOR: 'Maison Lumière SAS', HERC_CONTACT: 'contact@example.org', ...env }); Object.assign(settings.rates, docRates);
-  const app = await startServer({ port: 0, dataDir: dir, dbFile: path.join(dir, 'herculaneum.db'), config, settings, mailer: async (m) => mail.push(m) });
-  const base = `http://127.0.0.1:${app.port}`;
-  const said = [];
-  const admin = (...args) => run(args, { env: { ...full, PORT: String(app.port) }, out: (x) => said.push(x) }).then(() => said.at(-1));
-  /** Ask for a link as `b`, with a good Turnstile token; the token of the mail that came, or null when none did. */
-  const ask = async (b, email, token = GOOD) => {
-    const before = mail.length;
-    const r = await b.post('/api/auth/sign-in/magic-link', { email, callbackURL: '/' }, token ? { 'x-captcha-response': token } : {});
-    const m = mail.slice(before).find((x) => x.to === email.toLowerCase());
-    return { r, token: m ? new URL(m.text.match(/https?:\S+/)[0]).searchParams.get('token') : null };
-  };
-  const link = (token) => `/api/auth/magic-link/verify?token=${token}&callbackURL=%2F&errorCallbackURL=%2Flogin`;
-  const confirm = (b, token) => b.get(link(token));
-  /** A person with an account and a signed-in browser. */
-  const join = async (email) => {
-    const b = browser(base); const { token } = await ask(b, email);
-    const v = await confirm(b, token);
-    return { b, verify: v, id: (await b.get('/api/me')).body.id };
-  };
-  /** The terminal's way in: a code, approved in the browser, exchanged for a bearer token. Resolves with the exchange's answer. */
-  const device = async (b) => {
-    const t = browser(base);
-    const code = (await t.post('/api/auth/device/code', { client_id: 'herc-cli' })).body;
-    await b.get(`/api/auth/device?user_code=${code.user_code}`);
-    const approved = await b.post('/api/auth/device/approve', { userCode: code.user_code });
-    const poll = () => t.post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: code.device_code, client_id: 'herc-cli' });
-    return { approved, poll, code };
-  };
-  const authDb = () => new DatabaseSync(path.join(dir, 'auth.db'));
-  const close = () => { app.server.close(); ts.close(); hibp.restore(); fs.rmSync(dir, { recursive: true, force: true }); };
-  return { ...app, base, mail, ask, link, confirm, join, device, admin, authDb, ts, hibp, close, dir };
-}
+import { world, HTML, PASSWORD, BREACHED } from './helpers-signup.js';
 
 test('front page: a stranger reads what it is and can sign up; only this page may be indexed', async () => {
   const w = await world();
@@ -115,7 +39,7 @@ test('front page: a stranger reads what it is and can sign up; only this page ma
 });
 
 // The alpha answered HEAD / with 401 while GET / answered 200: only GET was routed, so HEAD fell through to the sign-in check.
-test('HEAD on the home page answers like GET, without the page, signed out and signed in; it never uses up a sign-in link', async () => {
+test('HEAD on the home page answers like GET, without the page, signed out and signed in; it never uses up an emailed link', async () => {
   const w = await world();
   try {
     // Date and framing differ between any two answers, and each page has its own script nonce.
@@ -145,14 +69,13 @@ test('HEAD on the home page answers like GET, without the page, signed out and s
     assert.doesNotMatch(mine.page, /Get an account/, 'signed in, the home page is the document list');
 
     const b = browser(w.base); const { token } = await w.ask(b, 'bruno.marchand@example.org');
-    await fetch(`${w.base}${w.link(token)}`, { method: 'HEAD', redirect: 'manual' });
-    const v = await w.confirm(b, token);
-    assert.equal(new URL(v.location, w.base).href, `${w.base}/`, 'the link still signs in after a HEAD request to it');
+    await fetch(`${w.base}/login/link?token=${encodeURIComponent(token)}`, { method: 'HEAD', redirect: 'manual' });
+    assert.equal((await w.choose(b, token)).status, 200, 'the link still works after a HEAD request to it');
     assert.equal((await b.get('/api/me')).status, 200);
   } finally { w.close(); }
 });
 
-test('sign-up: Turnstile first, then the emailed link confirms the address; the operator hears of each account once', async () => {
+test('sign-up: Turnstile first, then the emailed link opens a page where the password is chosen; the operator hears of each account once', async () => {
   const w = await world({ env: { ALLOWED_DOMAINS: 'example.org' } });
   try {
     const b = browser(w.base);
@@ -162,36 +85,48 @@ test('sign-up: Turnstile first, then the emailed link confirms the address; the 
     assert.equal((await w.ask(b, 'eve@evil.org')).r.status, 403, 'the email domain rule still applies');
     assert.equal(w.mail.length, 0);
 
-    const { r, token } = await w.ask(b, 'Ann@example.org');
+    const { r, token, mail } = await w.ask(b, 'Ann@example.org');
     assert.equal(r.status, 200); assert.ok(token);
+    assert.match(mail.text, /30 minutes/); assert.match(mail.text, /create your Herculaneum account/i);
     assert.equal((await b.get('/api/me')).status, 401, 'asking for a link signs nobody in');
-    assert.equal(w.mail.filter((m) => m.to === 'operator@example.org').length, 0, 'nothing to review before the address is confirmed');
-    assert.equal((await w.confirm(b, token)).status, 302);
-    const me = (await b.get('/api/me')).body; assert.equal(me.email, 'ann@example.org');
+    assert.equal((await b.get(`/login/link?token=${token}`)).status, 200, 'opening the page uses nothing up');
+    assert.match((await b.get(`/login/link?token=${token}`)).body, /Choose a password for <b>ann@example\.org<\/b>/);
+    assert.equal((await b.get('/api/me')).status, 401, 'the page signs nobody in');
+    assert.equal(w.mail.filter((m) => m.to === 'operator@example.org').length, 0, 'nothing to review before the account exists');
+
+    assert.equal((await w.choose(b, token, 'too short')).status, 400);
+    assert.equal((await w.choose(b, token, 'x'.repeat(129))).status, 400);
+    assert.equal((await w.choose(b, token, BREACHED)).status, 400, 'a breached password is refused');
+    const done = await w.choose(b, token);
+    assert.equal(done.status, 200); assert.equal(done.body.created, true);
+    assert.equal((await b.get('/api/me')).body.email, 'ann@example.org');
     const told = w.mail.filter((m) => m.to === 'operator@example.org');
     assert.equal(told.length, 1); assert.match(told[0].text, /ann@example\.org/); assert.match(told[0].text, /admin suspend ann@example\.org/);
+    assert.equal(w.mail.filter((m) => m.to === 'ann@example.org').at(-1).subject, 'Your Herculaneum password changed', 'a mail on every set');
 
+    assert.equal((await w.choose(browser(w.base), token)).status, 400, 'the link works once');
+    assert.match((await browser(w.base).get(`/login/link?token=${token}`)).body, /already used or has expired/);
     const again = browser(w.base); const second = await w.ask(again, 'ann@example.org');
-    await w.confirm(again, second.token);
-    assert.equal((await again.get('/api/me')).status, 200);
-    assert.equal(w.mail.filter((m) => m.to === 'operator@example.org').length, 1, 'signing in again is not a new account');
+    assert.match(second.mail.text, /account already exists/i, 'the mail for a known address says so');
+    assert.equal((await w.choose(again, second.token, 'une-autre-phrase-rare-71')).body.created, false);
+    assert.equal(w.mail.filter((m) => m.to === 'operator@example.org').length, 1, 'choosing a new password is not a new account');
   } finally { w.close(); }
 });
 
-test('accounts are capped; a full service sends no link to a new address and refuses a link already sent', async () => {
+test('accounts are capped; a full service mails no link to a new address and refuses a link already sent', async () => {
   const w = await world({ env: { HERC_MAX_ACCOUNTS: '2' } });
   try {
     await w.join('ann@example.org');
     const late = browser(w.base); const pending = await w.ask(late, 'zoe@example.org');
     await w.join('bob@example.org');
-    const sent = w.mail.length;
     const full = await w.ask(browser(w.base), 'chloe@example.org');
-    assert.equal(full.r.status, 403); assert.match(full.r.body.message, /full/); assert.equal(w.mail.length, sent);
-    const v = await w.confirm(late, pending.token);
-    assert.match(v.location ?? '', /error=accounts_full/);
+    assert.equal(full.r.status, 200, 'the screen answers as for any address');
+    assert.equal(full.token, null); assert.match(full.mail.text, /full/);
+    const v = await w.choose(late, pending.token);
+    assert.equal(v.status, 403); assert.match(v.body.message, /full/);
     assert.equal((await late.get('/api/me')).status, 401);
     const known = await w.ask(browser(w.base), 'ann@example.org');
-    assert.equal(known.r.status, 200, 'people who have an account still sign in');
+    assert.ok(known.token, 'people who have an account can still choose a new password');
   } finally { w.close(); }
 });
 
@@ -213,7 +148,8 @@ test('limits: emailed links and new accounts per address, documents and uploads 
   try {
     const ann = await x.join('ann@example.org'); const bob = await x.join('bob@example.org');
     const late = browser(x.base); const { token } = await x.ask(late, 'chloe@example.org');
-    assert.match((await x.confirm(late, token)).location ?? '', /error=rate_limited/, 'a third account from one address in a day');
+    const refused = await x.choose(late, token);
+    assert.equal(refused.status, 403, 'a third account from one address in a day'); assert.match(refused.body.message, /Too many accounts/);
     assert.equal((await late.get('/api/me')).status, 401);
 
     assert.equal((await ann.b.post('/api/docs', { title: 'Un', html: HTML })).status, 201);
@@ -246,7 +182,8 @@ test('pages uploaded from the browser count against the hourly document and text
 });
 
 test('the operator reviews: suspended, unsuspended, denied and unconfirmed people on pages, API, bearer tokens and the device flow', async () => {
-  const w = await world();
+  let clock = Date.now(); // the three links an address may ask for in ten minutes are spent by then
+  const w = await world({ now: () => clock });
   try {
     const ann = await w.join('ann@example.org');
     await ann.b.post('/api/docs', { title: 'Plan du trimestre', html: HTML });
@@ -277,16 +214,17 @@ test('the operator reviews: suspended, unsuspended, denied and unconfirmed peopl
     assert.equal((await fetch(link)).status, 404, 'suspended: the share link stops answering');
     assert.notEqual((await waiting.poll()).status, 200, 'suspended: an approved code gets no token');
     const again = browser(w.base); const asked = await w.ask(again, 'ann@example.org');
-    assert.equal(asked.r.status, 200); assert.equal(asked.token, null, 'suspended: no link is sent');
+    assert.equal(asked.r.status, 200); assert.equal(asked.token, null, 'suspended: no link is sent, and the answer is the same');
     const old = browser(w.base); const lateLink = w.mail.length;
     await w.admin('unsuspend', 'ann@example.org');
     const fresh = await w.ask(old, 'ann@example.org'); assert.ok(fresh.token && w.mail.length > lateLink);
     await w.admin('suspend', 'ann@example.org');
-    await w.confirm(old, fresh.token);
+    assert.equal((await w.choose(old, fresh.token)).status, 403);
     assert.equal((await old.get('/api/me')).status, 401, 'suspended: a link sent earlier opens nothing');
 
     await w.admin('unsuspend', 'ann@example.org');
-    const back = await w.ask(ann.b, 'ann@example.org'); await w.confirm(ann.b, back.token);
+    clock += 11 * 60_000;
+    const back = await w.ask(ann.b, 'ann@example.org'); await w.choose(ann.b, back.token);
     const newToken = await bearer('unsuspended');
     await reach(ann.b, newToken, true, 'unsuspended');
     assert.equal((await fetch(link)).status, 404, 'unsuspended: links stay off until the operator allows them');
@@ -330,7 +268,7 @@ test('the first sign-in records the version of the terms and the date; later sig
     const ann = await w.join('ann@example.org');
     const first = w.engine.store.termsOf(ann.id);
     assert.equal(first.version, TERMS_VERSION); assert.ok(first.at >= before && first.at <= Date.now());
-    const b = browser(w.base); await w.confirm(b, (await w.ask(b, 'ann@example.org')).token);
+    const b = browser(w.base); await w.choose(b, (await w.ask(b, 'ann@example.org')).token);
     assert.deepEqual(w.engine.store.termsOf(ann.id), first);
     const terms = (await browser(w.base).get('/terms')).body;
     assert.match(terms, new RegExp(`Version ${TERMS_VERSION}`));
@@ -343,21 +281,23 @@ test('the first sign-in records the version of the terms and the date; later sig
   } finally { bare.close(); }
 });
 
-test('passwords set under Account are checked against breaches, sending a hash prefix only', async () => {
+test('passwords chosen on the link page or changed under Account are checked against breaches, sending a hash prefix only', async () => {
   const w = await world();
   try {
-    const ann = await w.join('ann@example.org');
-    const refused = await ann.b.post('/api/account/password', { password: BREACHED });
+    const b = browser(w.base); const { token } = await w.ask(b, 'ann@example.org');
+    const refused = await w.choose(b, token, BREACHED);
     assert.equal(refused.status, 400); assert.match(refused.body.message, /compromised/);
-    assert.equal(await w.auth.hasPassword(ann.id), false);
-    assert.equal((await ann.b.post('/api/account/password', { password: 'une-phrase-peu-probable-93' })).status, 200);
+    assert.equal((await w.choose(b, token)).status, 200, 'a refused password leaves the link unused');
+    const ann = { b, id: (await b.get('/api/me')).body.id };
     assert.equal(await w.auth.hasPassword(ann.id), true);
     const sha = createHash('sha1').update(BREACHED).digest('hex').toUpperCase();
     assert.equal(w.hibp.urls[0], `https://api.pwnedpasswords.com/range/${sha.slice(0, 5)}`);
+    const changed = await b.post('/api/account/password', { current: PASSWORD, password: BREACHED });
+    assert.equal(changed.status, 400); assert.match(changed.body.message, /compromised/);
+    assert.equal((await b.post('/api/account/password', { current: PASSWORD, password: 'une-autre-phrase-rare-71' })).status, 200);
     for (const u of w.hibp.urls) assert.match(u, /\/range\/[0-9A-F]{5}$/, 'five characters of the hash, nothing else');
-    const changed = await ann.b.post('/api/auth/change-password', { currentPassword: 'une-phrase-peu-probable-93', newPassword: BREACHED });
-    assert.equal(changed.status, 400); assert.match(changed.body.message, /compromised/, "Better Auth's own change-password route is checked too");
-    assert.equal((await ann.b.post('/api/auth/change-password', { currentPassword: 'une-phrase-peu-probable-93', newPassword: 'une-autre-phrase-rare-71' })).status, 200);
+    assert.equal((await b.post('/api/auth/change-password', { currentPassword: 'une-autre-phrase-rare-71', newPassword: 'une-troisieme-phrase-44' })).status, 404, 'one route changes passwords: the Account page');
+    assert.equal((await b.post('/api/auth/verify-password', { password: 'une-autre-phrase-rare-71' })).status, 404, 'no route checks a password around the pause');
     assert.equal((await browser(w.base).post('/api/auth/herc/password', { userId: ann.id, password: 'x'.repeat(20) })).status, 404, 'the password endpoint has no address on the web');
   } finally { w.close(); }
 });
@@ -372,7 +312,7 @@ test('admin users: sign-up date, confirmed state, terms and usage of each accoun
     const rows = await w.admin('users');
     const today = new Date().toISOString().slice(0, 10);
     const a = rows.find((r) => r.email === 'ann@example.org'); const b = rows.find((r) => r.email === 'bob@example.org');
-    assert.deepEqual({ ...a, bytes: undefined }, { email: 'ann@example.org', signedUp: today, confirmed: true, suspended: false, terms: { version: TERMS_VERSION, on: today }, docs: 1, bytes: undefined });
+    assert.deepEqual({ ...a, bytes: undefined }, { email: 'ann@example.org', signedUp: today, confirmed: true, password: true, suspended: false, terms: { version: TERMS_VERSION, on: today }, docs: 1, bytes: undefined });
     assert.ok(a.bytes >= HTML.length);
     assert.equal(b.confirmed, false); assert.equal(b.suspended, true); assert.equal(b.docs, 0);
   } finally { w.close(); }
@@ -448,7 +388,7 @@ test('the privacy page names the host and the mail provider only from their sett
   try {
     const privacy = await legalText(w, '/privacy');
     assert.match(privacy, /The hosting provider of the server: \(hosting provider not set\)\./);
-    assert.match(privacy, /sign-in links and operator mails: \(mail provider not set\)\./);
+    assert.match(privacy, /and operator mails: \(mail provider not set\)\./);
   } finally { w.close(); }
 });
 

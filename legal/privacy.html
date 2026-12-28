@@ -6,7 +6,9 @@
 <h2>What is stored, and for how long</h2>
 <table>
 <tr><th>Data</th><th>Kept</th></tr>
-<tr><td>Account: your name, your email address and, if you set one, a hash of your password; the terms version you accepted and the date</td><td>While your account exists; erasing the account removes all of this except the terms version and date you accepted, which stay under a pseudonymous identifier</td></tr>
+<tr><td>Account: your name, your email address and, for an email account, a hash of your password (a one-way Argon2id hash: the password itself is never kept); the terms version you accepted and the date</td><td>While your account exists; erasing the account removes all of this except the terms version and date you accepted, which stay under a pseudonymous identifier</td></tr>
+<tr><td>The emailed link that opens the page where you choose a password: a hash of it and your email address</td><td>30 minutes; removed once it is used or replaced, and in any case after a day</td></tr>
+<tr><td>Failed password sign-ins: a count and a pause per email address typed, whether or not it has an account</td><td>About 15 minutes after the last try; erasing the account removes the count for its address</td></tr>
 <tr><td>Sessions, with the IP address and browser they came from</td><td>Until they expire or you sign out</td></tr>
 <tr><td>Documents, comments, suggestions and the full history of changes, with the name of who made each</td><td>While the document exists, then in backups for up to 5 weeks</td></tr>
 <tr><td>Documents you alone owned when you erased your account</td><td>Hidden until erased for good, on your request or to free space. A keyed fingerprint of your email address (not the address itself) stays beside them so that your request can be answered; it goes when they are erased</td></tr>
@@ -21,9 +23,9 @@
 <ul>
 <li>People you share with, who see what you share and your name.</li>
 <li>The hosting provider of the server: {{HOST}}. The server is in a data centre in France. The provider stores everything above and acts only on the operator's instructions.</li>
-<li>The mail provider that sends sign-in links and operator mails: {{MAILPROVIDER}}. It receives your email address and the message.</li>
+<li>The mail provider that sends the link that opens the page where you choose a password, notices that your password was set, changed or reset, and operator mails: {{MAILPROVIDER}}. It receives your email address and the message.</li>
 <li>Cloudflare, whose Turnstile check on the sign-up and sign-in forms receives your IP address and browser details to tell people from bots.</li>
-<li>Have I Been Pwned, which receives only the first five characters of a hash of a password you set, to refuse passwords known from breaches.</li>
+<li>Have I Been Pwned, which receives only the first five characters of a hash of a password you choose, to refuse passwords known from breaches.</li>
 <li>The sign-in provider you choose (Google, Claude or your employer), if any; Google and Claude are based in the United States.</li>
 <li>Only for comments addressed to an AI agent, and only where the operator has turned it on: the provider of the model, which receives the comment, its thread and the relevant part of the document.</li>
 </ul>

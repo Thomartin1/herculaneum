@@ -9,11 +9,11 @@ import { serverSettings } from '../src/settings.js';
 import { run } from '../src/admin.js';
 import { browser } from './helpers.js';
 
-test('email link: one use, proves the address, then a password can be set', async () => {
+test('on a server with mail, the emailed link only opens the page where the password is chosen; the password then signs in', async () => {
   const mail = [];
   // npm run check must not depend on an outside service, so the breach check is off here and a request to it fails this test.
   // test/signup.test.js owns the check with a stand-in; test/live/pwned.test.js (npm run test:live) asks the real service.
-  const config = authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'h@acme.com', HERC_PASSWORD: '1', ALLOWED_DOMAINS: 'acme.com', HERC_PWNED: '0' });
+  const config = authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'h@acme.com', ALLOWED_DOMAINS: 'acme.com', HERC_PWNED: '0' });
   const app = await startServer({ port: 0, config, mailer: async (m) => mail.push(m) });
   const base = `http://127.0.0.1:${app.port}`;
   const real = globalThis.fetch; const outside = [];
@@ -21,32 +21,35 @@ test('email link: one use, proves the address, then a password can be set', asyn
     if (String(u).startsWith('https://api.pwnedpasswords.com/')) { outside.push(String(u)); throw new TypeError('fetch failed'); }
     return real(u, o);
   };
+  const tokenOf = (m) => new URL(m.text.match(/https?:\S+/)[0]).searchParams.get('token');
   try {
     const a = browser(base);
-    assert.equal((await a.post('/api/auth/sign-in/magic-link', { email: 'eve@evil.org' })).status, 403);
+    assert.equal((await a.post('/api/auth/herc/link', { email: 'eve@evil.org' })).status, 403);
     assert.equal(mail.length, 0);
     assert.equal((await a.post('/api/auth/sign-up/email', { email: 'x@acme.com', password: 'a-long-password-1', name: 'x' })).status, 400, 'no sign-up with a password');
-    assert.equal((await a.post('/api/auth/sign-in/magic-link', { email: 'Ann@acme.com', callbackURL: '/' })).status, 200);
+    assert.equal((await a.post('/api/auth/sign-in/magic-link', { email: 'ann@acme.com' })).status, 404, 'the link alone is no way to sign in');
+    assert.equal((await a.post('/api/auth/herc/link', { email: 'Ann@acme.com' })).status, 200);
     assert.equal(mail[0].to, 'ann@acme.com');
-    const token = new URL(mail[0].text.match(/https?:\S+/)[0]).searchParams.get('token');
+    const token = tokenOf(mail[0]);
     assert.equal((await a.get('/api/me')).status, 401, 'asking for a link signs nobody in');
     assert.equal((await a.get(`/login/link?token=${token}`)).status, 200);
-    const verify = `/api/auth/magic-link/verify?token=${token}&callbackURL=%2F&errorCallbackURL=%2Flogin`;
-    assert.equal((await a.get(verify)).status, 302);
+    assert.equal((await a.get('/api/me')).status, 401, 'opening the page signs nobody in');
+    assert.equal((await a.post('/api/auth/herc/link/complete', { token, password: 'short' })).status, 400);
+    const chosen = await a.post('/api/auth/herc/link/complete', { token, password: 'a-long-password-1' });
+    assert.equal(chosen.status, 200);
     assert.equal((await a.get('/api/me')).body.email, 'ann@acme.com');
-    const b = browser(base); await b.get(verify);
-    assert.equal((await b.get('/api/me')).status, 401, 'the link works once');
-
-    assert.equal((await a.post('/api/account/password', { password: 'short' })).status, 400);
-    const set = await a.post('/api/account/password', { password: 'a-long-password-1' });
-    assert.deepEqual(outside, [], 'setting a password here reaches no outside service');
-    assert.equal(set.status, 200);
-    assert.equal((await a.post('/api/account/password', { password: 'a-long-password-2' })).status, 403, 'changing it takes the current one');
+    assert.deepEqual(outside, [], 'with the check off, choosing a password reaches no outside service');
+    const b = browser(base);
+    assert.equal((await b.post('/api/auth/herc/link/complete', { token, password: 'a-long-password-2' })).status, 400, 'the link works once');
     assert.equal((await b.post('/api/auth/sign-in/email', { email: 'ann@acme.com', password: 'wrong-password-123' })).status, 401);
     assert.equal((await b.post('/api/auth/sign-in/email', { email: 'ann@acme.com', password: 'a-long-password-1' })).status, 200);
     assert.equal((await b.get('/api/me')).body.email, 'ann@acme.com');
-    for (let i = 0; i < 2; i++) await a.post('/api/auth/sign-in/magic-link', { email: 'ann@acme.com' });
-    assert.equal((await a.post('/api/auth/sign-in/magic-link', { email: 'ann@acme.com' })).status, 429, 'nobody can flood an inbox');
+
+    assert.equal((await a.post('/api/account/password', { password: 'a-long-password-22', current: 'wrong-password-123' })).status, 403);
+    assert.equal((await a.post('/api/account/password', { password: 'short', current: 'a-long-password-1' })).status, 400);
+    assert.equal((await a.post('/api/account/password', { password: 'a-long-password-22', current: 'a-long-password-1' })).status, 200);
+    for (let i = 0; i < 2; i++) await a.post('/api/auth/herc/link', { email: 'ann@acme.com' });
+    assert.equal((await a.post('/api/auth/herc/link', { email: 'ann@acme.com' })).status, 429, 'nobody can flood an inbox');
   } finally { globalThis.fetch = real; app.server.close(); }
 });
 

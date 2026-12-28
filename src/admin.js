@@ -8,13 +8,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { SqliteStore } from './store.js';
 import { Engine } from './engine.js';
 import { createAuth, authConfig } from './auth.js';
+import { hashPassword } from './passwords.js';
 import { createMailer } from './mail.js';
 import { eraseAccount } from './erase.js';
 
 const FILES = ['herculaneum.db', 'auth.db'];
 const usage = `admin add-user <email> [name]      create an account with a generated password (needs HERC_PASSWORD=1)
 admin reset-password <email>        new password, and sign them out everywhere
-admin users                         every account: sign-up date, confirmed or not, suspended or not, terms accepted, documents and bytes held
+admin users                         every account: sign-up date, confirmed or not, password set or not, suspended or not, terms accepted, documents and bytes held
 admin deny <email>                  refuse a new account: erase it and hide its documents (erase-user does the same)
 admin erase-user <email> [--purge]  delete the account, hide the documents only they own (--purge erases them) and replace their name in the history
 admin restore-doc <doc>             bring back a deleted document (not its old link)
@@ -25,7 +26,8 @@ admin takedown <doc> <reason>       kill a document's link, refuse new ones and 
 admin suspend <email>               sign them out, refuse them, kill the links of their documents | admin unsuspend <email>
 admin backup <folder>               a consistent copy, safe while the server runs
 admin restore <backup> --yes        replace the data with a backup; stop the server first
-admin check                         replay every document against its history`;
+admin check                         replay every document against its history
+admin argon2-time                   time one password hash with this server's HERC_ARGON2_* settings (aim near 100 ms on the server itself)`;
 
 export function backup(dataDir, into) {
   const dir = path.join(into, new Date().toISOString().replace(/[:.]/g, '-'));
@@ -72,6 +74,12 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
   const dataDir = path.resolve(env.HERC_DATA ?? '.herculaneum');
   const need = (v, what) => { if (!v) throw new Error(`${cmd} needs ${what}`); return v; };
   if (cmd === 'backup') return out(`backup written to ${backup(dataDir, path.resolve(need(a, 'a folder')))}`);
+  if (cmd === 'argon2-time') {
+    const { argon2 } = authConfig(env);
+    const runs = [];
+    for (let i = 0; i < 5; i++) { const t = performance.now(); await hashPassword('a password to time', argon2); runs.push(Math.round(performance.now() - t)); }
+    return out({ memoryKiB: argon2.memory, passes: argon2.passes, msPerHash: runs, medianMs: runs.toSorted((x, y) => x - y)[2] });
+  }
   if (cmd === 'check') { const r = check(dataDir); out(r); if (r.bad.length) process.exitCode = 2; return; }
   if (cmd === 'restore') {
     need(a, 'a backup folder');
@@ -102,7 +110,7 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
     if (cmd === 'users') {
       const day = (at) => new Date(at).toISOString().slice(0, 10);
       return out(auth.listUsers().map((u) => ({
-        email: u.email, signedUp: day(u.createdAt), confirmed: u.confirmed, suspended: store.isSuspended(u.id),
+        email: u.email, signedUp: day(u.createdAt), confirmed: u.confirmed, password: u.password, suspended: store.isSuspended(u.id),
         terms: store.termsOf(u.id) ? { version: store.termsOf(u.id).version, on: day(store.termsOf(u.id).at) } : null, ...store.ownedUsage(u.id),
       })));
     }

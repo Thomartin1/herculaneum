@@ -1,9 +1,11 @@
-import { Fragment, ViewTransition, useRef, useState } from 'react';
+import { Fragment, ViewTransition, startTransition, useEffect, useRef, useState } from 'react';
+import { m } from 'motion/react';
 import { Header, post } from './shell.jsx';
 import { Invitations } from './workspaces.jsx';
 import { useNav } from './nav.js';
 import { prepare } from './prefetch.js';
-import { tileKey } from './colour.js';
+import { tileKey, tileRules } from './colour.js';
+import { Roll } from './small.jsx';
 
 const commentLink = (n) => `/d/${encodeURIComponent(n.docId)}${n.ref && ['mention', 'reply', 'comment'].includes(n.kind) ? `?c=${encodeURIComponent(n.ref)}` : ''}`;
 const NOTE = {
@@ -19,11 +21,11 @@ function Tile({ d, wsName }) {
   const { openDoc } = useNav();
   const go = (ev) => { if (!openDoc || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return; ev.preventDefault(); openDoc(d.id); };
   return (
-    <li><ViewTransition name={`doc-${d.id}`} default="none" share="herc-morph">
+    <m.li layout="position" initial={false} exit={{ opacity: 0 }}><ViewTransition name={`doc-${d.id}`} default="none" share="herc-morph">
       <a className="tile" href={`/d/${d.id}`} data-tile={tileKey(d.bg) || undefined} onClick={go} onPointerEnter={() => prepare(d.id)} onFocus={() => prepare(d.id)}>
         <b>{d.title}</b>{d.via === 'company' ? <span className="badge">shared with everyone</span> : null}
         <small>{`${wsName.size > 1 && wsName.has(d.workspace) ? `${wsName.get(d.workspace)} · ` : ''}${d.role} · rev ${d.rev}${d.updatedAt ? ` · updated ${day(d.updatedAt)}` : ''}`}</small>
-        {d.snippet ? <small className="snip">{d.snippet}</small> : null}</a></ViewTransition></li>
+        {d.snippet ? <small className="snip">{d.snippet}</small> : null}</a></ViewTransition></m.li>
   );
 }
 
@@ -50,6 +52,7 @@ function Inbox({ notifications, setErr }) {
 function Upload({ workspaces }) {
   const [results, setResults] = useState([]);
   const [over, setOver] = useState(false);
+  const [batch, setBatch] = useState(null);
   const [ws, setWs] = useState(workspaces[0]?.id ?? '');
   const input = useRef(null);
   let n = 0;
@@ -68,7 +71,8 @@ function Upload({ workspaces }) {
   }
   async function take(list) {
     const files = [...list];
-    for (const f of files.slice(0, MAXN)) await add(f, workspaces.length > 1 ? ws : undefined);
+    const some = files.slice(0, MAXN); setBatch({ done: 0, total: some.length });
+    for (const f of some) { await add(f, workspaces.length > 1 ? ws : undefined); setBatch((b) => ({ ...b, done: b.done + 1 })); }
     if (files.length > MAXN) setResults((r) => [...r, { key: `more-${Date.now()}`, cls: 'bad', text: `${files.length - MAXN} more files were not added: at most ${MAXN} at a time.` }]);
   }
   return (
@@ -78,6 +82,7 @@ function Upload({ workspaces }) {
         {workspaces.length > 1 ? <p><label>Add to <select id="upws" aria-label="Workspace for uploads" value={ws} onChange={(ev) => setWs(ev.target.value)}>{workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label></p> : null}
         <input id="files" type="file" multiple accept=".html,.htm,text/html" hidden aria-label="HTML files to upload" ref={input} onChange={async (ev) => { const l = [...ev.target.files]; ev.target.value = ''; await take(l); }} />
       </div>
+      {batch && batch.total > 1 ? <p id="upcount" role="status"><Roll value={batch.done} />{' of '}<Roll value={batch.total} />{' uploaded'}</p> : null}
       <ul id="upres" className="list" aria-live="polite">{results.map((x) => (
         <li key={x.key} className={x.cls}>{x.done ? <><a href={`/d/${x.done.id}`}>{x.done.title}</a>{` added from ${x.done.name}`}<Warning done={x.done} /></> : x.text}</li>
       ))}</ul></section>
@@ -114,18 +119,40 @@ function Create({ templates, workspaces, setErr }) {
 
 const LegalLinks = () => <p><small><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a></small></p>;
 
-export function Home({ docs = [], q = '', templates = [], notifications = [], workspaces = [], invitations = [], who, theme, legal = false }) {
+export function Home({ docs: first = [], q: askedFirst = '', templates = [], notifications = [], workspaces = [], invitations = [], who, theme, legal = false }) {
   const [err, setErr] = useState('');
+  const [found, setFound] = useState({ docs: first, q: askedFirst });
+  const [pending, setPending] = useState(false);
+  const [text, setText] = useState(askedFirst);
+  const seq = useRef(0), later = useRef(0);
+  const { docs, q } = found;
+  // Search runs in the page: the results already shown dim while the server works, then the new ones take their places. The server's own page answers, so what a
+  // tile shows is what the form would have shown. If anything fails, the form is sent the old way.
+  const search = async (value) => {
+    const n = ++seq.current; setPending(true);
+    try {
+      const r = await fetch(`/?q=${encodeURIComponent(value)}`, { headers: { accept: 'text/html' }, credentials: 'same-origin' });
+      const props = /<script type="application\/json" id="herc-props">([^]*?)<\/script>/.exec(await r.text());
+      if (!r.ok || !props) throw new Error('no page');
+      const got = JSON.parse(props[1]);
+      if (n !== seq.current) return;
+      startTransition(() => setFound({ docs: got.docs || [], q: got.q || '' }));
+      history.replaceState(history.state, '', value ? `/?q=${encodeURIComponent(value)}` : '/');
+    } catch { if (n === seq.current) location.href = `/?q=${encodeURIComponent(value)}`; }
+    finally { if (n === seq.current) setPending(false); }
+  };
+  useEffect(() => () => clearTimeout(later.current), []);
   const wsName = new Map(workspaces.map((w) => [w.id, w.name]));
   return (
     <>
       <Header who={who} theme={theme} back={false} />
       <main>
-        <form action="/" method="get" role="search" className="row"><input type="search" name="q" defaultValue={q} placeholder="Search documents" aria-label="Search documents" /><button>Search</button></form>
+        <form action="/" method="get" role="search" className="row" onSubmit={(ev) => { ev.preventDefault(); clearTimeout(later.current); search(text.trim()); }}><input type="search" name="q" value={text} onChange={(ev) => { setText(ev.target.value); clearTimeout(later.current); later.current = setTimeout(() => search(ev.target.value.trim()), 350); }} placeholder="Search documents" aria-label="Search documents" /><button>Search</button></form>
         <p id="err" className="bad" role="alert">{err}</p>
         {!q ? <Invitations invitations={invitations} setErr={setErr} /> : null}
         {!q && notifications.length ? <Inbox notifications={notifications} setErr={setErr} /> : null}
-        <Documents docs={docs} q={q} wsName={wsName} />
+        <style>{tileRules(docs.map((d) => d.bg))}</style>
+        <m.div id="results" aria-busy={pending} animate={{ opacity: pending ? 0.45 : 1 }}><Documents docs={docs} q={q} wsName={wsName} /></m.div>
         {!q ? <Upload workspaces={workspaces} /> : null}
         {!q && templates.length ? <Create templates={templates} workspaces={workspaces} setErr={setErr} /> : null}
         {legal ? <LegalLinks /> : null}

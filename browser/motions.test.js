@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
 import { startScratch } from '../scripts/try.js';
+import { said, waitSaid } from './said.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REVIEW = fs.readFileSync(path.join(ROOT, 'examples', 'review.html'), 'utf8');
@@ -86,6 +87,8 @@ const sampler = ({ name, arg, span }) => new Promise((done) => {
     },
     reveal: () => Number(getComputedStyle(document.documentElement).getPropertyValue('--reveal') || 'NaN'),
     text: (sel) => { const e = q(sel); return e ? e.textContent : null; },
+    // Where the digits of a rolling number are on this frame: the parts of its shadow root that move.
+    rolling: (sel) => { const h = q(sel)?.querySelector('number-flow-react'); return h && h.shadowRoot ? [...h.shadowRoot.querySelectorAll('.digit, .digit__num, .number')].map((d) => { const r = d.getBoundingClientRect(); return `${Math.round(r.top * 10)}:${Math.round(r.left * 10)}:${getComputedStyle(d).opacity}`; }).join('|') : null; },
     filters: (sel) => [...document.querySelectorAll(sel)].map((e) => getComputedStyle(e).filter),
     boxShadow: (sel) => { const e = q(sel); return e ? getComputedStyle(e).boxShadow : null; },
     cardTop: (text) => [...document.querySelectorAll('.card')].filter((c) => c.textContent.includes(text)).map((c) => Math.round(c.getBoundingClientRect().top)),
@@ -218,12 +221,12 @@ test('e: a sent comment shows at once and settles in the thread, resolving moves
   assert.equal(tops.at(-1).length, 1, 'once the server has answered the comment is there once');
   await c.page.locator('.card', { hasText: 'Where does this number come from?' }).locator('.badge', { hasText: 'sending' }).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
   await c.page.getByRole('button', { name: 'Resolve', exact: true }).click();
-  await c.page.getByText('Resolved · 1').waitFor(WAIT);
+  await waitSaid(c.page, '#resolved summary', 'Resolved · 1');
   await c.page.locator('#resolved summary').click();
   const leaving = await watch(c.page, 'filters', '.pane .card', () => c.page.getByRole('button', { name: 'Reopen' }).click(), 900);
   const blur = leaving.flat().filter((f) => /blur/.test(f)).map((f) => Number(/blur\(([\d.]+)px\)/.exec(f)[1]));
   assert.ok(blur.length > 0 && blur.every((b) => b <= 2.05) /* the spring overshoots its 2 px target by a hair */, `a card on its way out is blurred, never by more than 2 px (${JSON.stringify(leaving.flat().filter((v,i,a)=>a.indexOf(v)===i))})`);
-  await c.page.getByText('Resolved · 0').waitFor(WAIT);
+  await waitSaid(c.page, '#resolved summary', 'Resolved · 0');
   await noPolicyErrors(c.page);
   await finish(c, 'e-comments');
 });
@@ -239,10 +242,10 @@ test('f: accepting a proposal folds its card away and rolls the revision number,
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
   await c.page.getByText('Say it shorter').waitFor(WAIT);
-  assert.equal(await c.page.locator('#rev').textContent(), 'rev 1');
-  const rev = await watch(c.page, 'text', '#rev', () => c.page.locator(`#acc-${keep}`).click(), 1200);
-  assert.ok(distinct(rev) >= 2, 'the number is seen rolling, not changed in one frame');
-  assert.equal(rev.at(-1), 'rev 2');
+  assert.equal(await said(c.page, '#rev'), 'rev 1');
+  const rev = await watch(c.page, 'rolling', '#rev', () => c.page.locator(`#acc-${keep}`).click(), 1200);
+  assert.ok(distinct(rev) >= 3, `the number is seen rolling through places in between, not changed in one frame (${distinct(rev)} positions)`);
+  await waitSaid(c.page, '#rev', 'rev 2');
   await c.page.getByText('Say it shorter').waitFor({ state: 'detached', ...WAIT });
   await c.frame.getByText('A shorter opening.').waitFor(WAIT);
   await c.page.getByRole('button', { name: /^history/ }).click();
@@ -253,7 +256,7 @@ test('f: accepting a proposal folds its card away and rolls the revision number,
   const xs = await watch(c.page, 'transformX', '.pane .card', () => c.page.getByRole('button', { name: 'Reject' }).click(), 900);
   assert.ok(xs.some((x) => x > 0), `a rejected card slides to the side (${JSON.stringify([...new Set(xs)])})`);
   await c.page.getByText('Say it longer').waitFor({ state: 'detached', ...WAIT });
-  assert.equal(await c.page.locator('#rev').textContent(), 'rev 2', 'rejecting changes no revision');
+  assert.equal(await said(c.page, '#rev'), 'rev 2', 'rejecting changes no revision');
   await noPolicyErrors(c.page);
   await finish(c, 'f-accept-folds');
 });
@@ -261,14 +264,16 @@ test('f: accepting a proposal folds its card away and rolls the revision number,
 // ---- g. in-page dialogs and notices ----
 test('g: a confirm, a prompt and a refusal are shown in the page, Escape cancels, focus returns, and no browser dialog opens', async () => {
   const doc = await newDoc('motion g: dialogs');
+  assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);
   const c = await openAs('owner@bench.test', `/d/${doc}`); // any browser dialog makes openAs' handler throw
   await loaded(c);
   await c.page.getByRole('button', { name: /^people/ }).click();
-  const remove = c.page.locator('.card', { hasText: 'commenter@bench.test' }).getByRole('button', { name: 'Remove' });
+  // Turning off the link keeps its confirmation, since a new link is a different one. Removing a person has none (the extra-motions journeys cover its Undo).
+  const remove = c.page.getByRole('button', { name: 'Turn off', exact: true });
   await remove.focus(); await c.page.keyboard.press('Enter'); // a press with the keyboard: WebKit does not focus a button that is clicked
   const dlg = c.page.getByRole('dialog', { name: 'Confirm' });
   await dlg.waitFor(WAIT);
-  assert.match(await dlg.innerText(), /Remove Commenter from this document\?/);
+  assert.match(await dlg.innerText(), /Turn off this link\?/);
   // Tab and Shift+Tab loop inside the open dialog: it replaces a browser pop-up, which holds focus the same way.
   for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
     await c.page.keyboard.press(key);
@@ -276,11 +281,11 @@ test('g: a confirm, a prompt and a refusal are shown in the page, Escape cancels
   }
   await c.page.keyboard.press('Escape');
   await dlg.waitFor({ state: 'detached', ...WAIT });
-  assert.equal(await c.page.evaluate(() => document.activeElement && document.activeElement.textContent), 'Remove', 'focus goes back to the button that asked');
-  assert.equal(await c.page.locator('.card', { hasText: 'commenter@bench.test' }).count(), 1, 'cancelling removed no one');
+  assert.equal(await c.page.evaluate(() => document.activeElement && document.activeElement.textContent), 'Turn off', 'focus goes back to the button that asked');
+  assert.equal(await c.page.locator('#lk').count(), 1, 'cancelling kept the link');
   await remove.click();
-  await dlg.getByRole('button', { name: 'Remove' }).click();
-  await c.page.locator('.card', { hasText: 'commenter@bench.test' }).waitFor({ state: 'detached', ...WAIT });
+  await dlg.getByRole('button', { name: 'Turn off' }).click();
+  await c.page.getByRole('button', { name: 'Create a read-only link' }).waitFor(WAIT);
   await c.page.locator('#pe').fill('not an address');
   await c.page.getByRole('button', { name: 'Share', exact: true }).click();
   await c.page.getByRole('region', { name: 'Notices' }).getByRole('alert').waitFor(WAIT);
@@ -407,8 +412,9 @@ test('j: Home shows documents as tiles in their own colours, with ink that reads
 // ---- k. the theme spreads as a circle ----
 test('k: a theme change spreads as a circle driven by a Motion spring, and the theme and its cookie change', async () => {
   const c = await openAs('owner@bench.test', '/account');
-  await c.page.locator('select.thm').first().waitFor(WAIT);
-  const seen = await watch(c.page, 'reveal', null, () => c.page.locator('select.thm').first().selectOption('fresco-dark'), 1200);
+  await c.page.locator('button.thm').first().waitFor(WAIT);
+  await c.page.locator('button.thm').first().click();
+  const seen = await watch(c.page, 'reveal', null, () => c.page.getByRole('menuitemradio', { name: 'Fresco dark' }).click(), 1200);
   await c.page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT);
   assert.ok((await c.context.cookies()).some((k) => k.name === 'herc_theme' && k.value === 'fresco-dark'));
   if (CHROME) {
@@ -507,9 +513,10 @@ test('reduced motion: every move is a cut, the shimmer stops, and no animation i
   assert.equal(count, 1, 'a cut leaves one frame');
   await c.page.getByRole('button', { name: 'Back to current' }).click(); await after('going back to current');
   await c.page.getByRole('button', { name: /^people/ }).click();
-  await c.page.locator('.card', { hasText: 'commenter@bench.test' }).getByRole('button', { name: 'Remove' }).click(); await after('opening a dialog');
-  await c.page.keyboard.press('Escape'); await after('closing it');
-  await c.page.locator('select.thm').first().selectOption('minimal'); await after('changing the theme');
+  await c.page.locator('.card', { hasText: 'commenter@bench.test' }).getByRole('button', { name: 'Remove' }).click(); await after('removing someone, which offers Undo');
+  await c.page.keyboard.press('Escape'); await after('pressing Escape');
+  await c.page.locator('button.thm').first().click(); await after('opening the theme menu');
+  await c.page.getByRole('menuitemradio', { name: 'Minimal' }).click(); await after('changing the theme');
   assert.equal(await c.page.evaluate(() => document.documentElement.dataset.theme), 'minimal');
   assert.equal(await c.page.evaluate(() => window.__vt), 0, 'no view transition starts');
   await c.page.getByRole('button', { name: /^proposals/ }).click();

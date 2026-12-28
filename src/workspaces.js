@@ -13,6 +13,8 @@ const domainOf = (email) => String(email ?? '').split('@')[1]?.toLowerCase() ?? 
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const no = (reason, message) => ({ ok: false, reason, message });
 
+/** How long after a removal an admin may take it back: the app's Undo lasts 5 s, the rest is for the round trip. */
+const RESTORE_MS = 15000;
 export class Workspaces {
   constructor(store, { mode = 'single', admins = [], maxOwned = 0, now = () => Date.now() } = {}) {
     if (!['single', 'multi'].includes(mode)) throw new Error('HERC_WORKSPACES must be "single" or "multi"');
@@ -161,6 +163,15 @@ export class Workspaces {
   _lastAdmin(ws, user) {
     const admins = this.store.workspaceMembers(ws).filter((m) => m.role === 'admin');
     return admins.length === 1 && admins[0].id === user;
+  }
+  /** An admin takes back a removal made moments ago (the app's Undo). Only a person removed less than `RESTORE_MS` ago, by role the admin names; anyone else must be invited and accept. */
+  restore(ws, { user, role }, by) {
+    if (!this._isAdmin(ws, by)) return no('forbidden');
+    if (!ROLES.includes(role)) return no('invalid', 'a role is admin or member');
+    const at = this.store.workspaceRemovedAt(ws, String(user ?? ''));
+    if (at === null || this.now() - at > RESTORE_MS) return no('invalid', 'too late to undo: invite them again');
+    this.store.tx(() => { this.store.putWorkspaceMember(ws, user, role, this.now()); this._log(ws, by, 'workspace.restore', { user, role }); });
+    return { ok: true };
   }
   /** Admins remove anyone; anyone can leave. */
   remove(ws, { user = null, invite = null }, by) {

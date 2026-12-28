@@ -16,7 +16,7 @@ export const Frames = forwardRef(function Frames(_, ref) {
     const m = meta.current.get(key); const el = els.current.get(key); if (!m || !el || m.done) return; m.done = true;
     const old = front.current, oldEl = frontEl(), oldPos = old != null ? meta.current.get(old)?.pos : null;
     front.current = key; el.id = 'frame';
-    const post = () => { try { el.contentWindow.postMessage({ herc: 1, mark: m.mark || [], scroll: !!m.scroll }, '*'); } catch { /* the frame is gone */ } };
+    const post = () => { try { el.contentWindow.postMessage({ herc: 1, mark: m.mark || [], scroll: !!m.scroll, fresh: m.fresh || [] }, '*'); } catch { /* the frame is gone */ } };
     post();
     if (!oldEl || old === key) return;
     oldEl.removeAttribute('id');
@@ -44,6 +44,11 @@ export const Frames = forwardRef(function Frames(_, ref) {
       const waiting = live.current.map((x) => meta.current.get(x.key)).filter((x) => x && !x.done).pop();
       if (waiting) { waiting.mark = ids; waiting.scroll = !!scroll; return; }
       try { frontEl().contentWindow.postMessage({ herc: 1, mark: ids, scroll: !!scroll }, '*'); } catch { /* the frame is gone */ } },
+    /** Block ids that a revision just changed: the frame fades them in, holds them and fades them out. Like `mark`, a frame still loading takes them when it arrives. */
+    fresh(ids) {
+      const waiting = live.current.map((x) => meta.current.get(x.key)).filter((x) => x && !x.done).pop();
+      if (waiting) { waiting.fresh = ids; return; }
+      try { frontEl().contentWindow.postMessage({ herc: 1, fresh: ids }, '*'); } catch { /* the frame is gone */ } },
     glow(ids) { try { frontEl().contentWindow.postMessage({ herc: 1, glow: ids }, '*'); } catch { /* the frame is gone */ } },
     owns(win) { return [...els.current.values()].some((e) => e.contentWindow === win); },
     /** The newest frame shows `html` in place of the page it tried to open: a document can leave while it is still loading, before it is the one in front. */

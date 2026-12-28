@@ -179,3 +179,35 @@ test('what was pushed before anyone signed in, and its workspace, go to the firs
     assert.equal((await a.get('/api/workspaces/w1')).body.members.length, 1);
   } finally { s.close(); }
 });
+
+// The viewer's Undo after removing someone from a workspace (HERC-91 option s): the removal is immediate, and a restore is open only for a short while, to an admin, for a person who was removed.
+test('an admin can undo a removal within seconds, with the role it had; nobody else, nothing else, and not later', async () => {
+  const s = await boot();
+  try {
+    const a = await s.signIn('a@acme.com'); const b = await s.signIn('b@acme.com'); const c = await s.signIn('c@acme.com');
+    assert.equal((await a.post('/api/workspaces/w1/members', { user: b.id, role: 'admin' })).status, 200);
+    assert.equal((await a.post('/api/workspaces/w1/members/remove', { user: b.id })).status, 200);
+    assert.deepEqual(await spaces(b), []);
+    assert.equal((await c.post('/api/workspaces/w1/members/restore', { user: b.id, role: 'admin' })).status, 403, 'a member is not an admin');
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: c.id, role: 'member' })).status, 400, 'a person who was never removed is not restored');
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id, role: 'owner' })).status, 400);
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id, role: 'admin' })).status, 200);
+    assert.deepEqual(await spaces(b), [{ id: 'w1', name: 'Everyone', role: 'admin' }]);
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id, role: 'admin' })).status, 400, 'already back');
+  } finally { s.close(); }
+});
+
+test('a removal older than the undo window cannot be restored', async () => {
+  const { openStore } = await import('../src/migrate.js');
+  const { Workspaces } = await import('../src/workspaces.js');
+  let t = 1_000_000;
+  const store = openStore(':memory:');
+  const w = new Workspaces(store, { now: () => t });
+  store.putWorkspaceMember('w1', 'a', 'admin', t); store.putWorkspaceMember('w1', 'b', 'member', t);
+  assert.equal(w.remove('w1', { user: 'b' }, 'a').ok, true);
+  t += 14_000;
+  assert.equal(w.restore('w1', { user: 'b', role: 'member' }, 'a').ok, true, 'inside the window');
+  w.remove('w1', { user: 'b' }, 'a');
+  t += 16_000;
+  assert.equal(w.restore('w1', { user: 'b', role: 'member' }, 'a').ok, false, 'after it');
+});

@@ -46,12 +46,12 @@ test('pages: the server sets the cookie theme on <html>, an unknown value never 
       for (const n of els) for (const a of n.attrs) if (['href', 'src', 'action', 'poster', 'srcset'].includes(a.name)) assert.doesNotMatch(a.value, /^(https?:)?\/\//i, `${name}: <${n.tagName} ${a.name}> names an outside address`);
       assert.ok(els.some((n) => n.tagName === 'link' && attr(n, 'rel') === 'stylesheet' && /^\/assets\/herculaneum\.css\?v=[0-9a-f]{10}$/.test(attr(n, 'href'))), `${name}: stylesheet`);
       assert.ok(els.some((n) => n.tagName === 'link' && attr(n, 'rel') === 'icon' && /^\/assets\/favicon\.svg/.test(attr(n, 'href'))), `${name}: favicon`);
-      if (['home', 'viewer', 'account', 'share'].includes(name)) assert.ok(els.some((n) => n.tagName === 'select' && n.attrs.some((a) => a.name === 'data-theme-menu')), `${name}: theme menu`);
+      if (['home', 'viewer', 'account', 'share'].includes(name)) assert.ok(els.some((n) => ['select', 'button'].includes(n.tagName) && n.attrs.some((a) => a.name === 'data-theme-menu')), `${name}: theme menu`);
     }
-    const menu = all(parse(await (await fetch(`${s.base}/account`, { headers: { cookie: `${session}; herc_theme=fresco-dark` } })).text())).filter((n) => n.tagName === 'select' && n.attrs.some((a) => a.name === 'data-theme-menu'));
+    // The React pages' menu is a button that opens a list, named for the theme in force; the pages without React keep the select.
+    const menu = all(parse(await (await fetch(`${s.base}/account`, { headers: { cookie: `${session}; herc_theme=fresco-dark` } })).text())).filter((n) => n.attrs.some((a) => a.name === 'data-theme-menu'));
     assert.equal(menu.length, 2, 'the header and Account both carry the menu');
-    for (const m of menu) assert.deepEqual(all(m).filter((o) => o.tagName === 'option' && attr(o, 'selected') !== undefined).map((o) => attr(o, 'value')), ['fresco-dark']);
-    assert.deepEqual(all(menu[0]).filter((o) => o.tagName === 'option').map((o) => attr(o, 'value')), ['auto', 'fresco-light', 'fresco-dark', 'minimal']);
+    for (const m of menu) { assert.equal(m.tagName, 'button'); assert.equal(attr(m, 'aria-label'), 'Theme: Fresco dark'); }
     const css = ASSETS.get('/assets/herculaneum.css').body.toString();
     assert.doesNotMatch(css, /https?:|@import|\{\{/, 'the stylesheet names no outside address and no unfilled reference');
   } finally { s.close(); }

@@ -39,7 +39,7 @@ test('home: hostile text stays text, results, groups, links and scripts', () => 
 
 test('document, sign-in and device pages: scripts parse and nothing breaks out', () => {
   const html = renderDoc({ id: 'd1', title: EVIL, html: EVIL }, who, { role: 'owner', unread: 3 });
-  clean(html); assert.match(html, /3 unread/);
+  clean(html); assert.match(html, /id="unread"[^]*aria-label="3"[^]*<\/number-flow-react> unread/, 'the count is a rolling number that a screen reader reads whole');
   assert.doesNotMatch(renderDoc({ id: 'd1', title: 'T' }, who, { role: 'viewer', unread: 0 }), /unread</);
   clean(renderLogin({ local: true, google: true, oidc: EVIL })); clean(renderDevice(who));
   assert.match(renderDevice(who), /<code>pherc login/);

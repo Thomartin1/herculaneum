@@ -11,7 +11,6 @@ function save(value) {
 function apply(value) {
   save(value);
   document.documentElement.setAttribute('data-theme', value);
-  document.querySelectorAll('select[data-theme-menu]').forEach((s) => { s.value = value; });
 }
 
 /** `from` is the element that asked, or a { x, y } point. */

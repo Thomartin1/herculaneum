@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { animate, m, useMotionValue, useTransform } from 'motion/react';
 import { spring } from './motion.js';
+import { Roll } from './small.jsx';
 
 export function Tabs({ tabs, active, counts, pulse = 0, onPick }) {
   const row = useRef(null), btn = useRef({}), first = useRef(true);
@@ -21,7 +22,7 @@ export function Tabs({ tabs, active, counts, pulse = 0, onPick }) {
   }, [active, counts, left, width, total]);
   // A change that lands in History (an accepted proposal, a restored version) nudges its tab, so the eye follows where it went.
   useLayoutEffect(() => { if (pulse && btn.current.history) animate(btn.current.history, { scale: [1, 1.12, 1] }, spring()); }, [pulse]);
-  const label = (t) => <><span className="tl">{t}</span>{counts[t] == null ? null : <span className="cnt">{counts[t]}</span>}</>;
+  const label = (t) => <><span className="tl">{t}</span>{counts[t] == null ? null : <span className="cnt"><Roll value={counts[t]} /></span>}</>;
   return (
     <div className="tabs" ref={row}>
       <m.span className="mark" aria-hidden="true" style={{ x: left, width }} />

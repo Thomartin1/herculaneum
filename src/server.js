@@ -380,7 +380,8 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         else if (!isEmail(email)) return send(res, 400, { error: 'add people by email address' });
         else if (!auth.allowed(email)) return send(res, 400, { error: 'this email domain is not allowed here' });
         else out = workspaces.add(ws, { email, role: b.role }, user);
-      } else if (sub === 'members' && act === 'remove') out = workspaces.remove(ws, b.invite ? { invite: Number(b.invite) } : { user: String(b.user ?? '') }, user);
+      } else if (sub === 'members' && act === 'restore') out = workspaces.restore(ws, { user: String(b.user ?? ''), role: b.role }, user);
+      else if (sub === 'members' && act === 'remove') out = workspaces.remove(ws, b.invite ? { invite: Number(b.invite) } : { user: String(b.user ?? '') }, user);
       else return send(res, 404, { error: 'not found' });
       return send(res, wsCode(out), out);
     }

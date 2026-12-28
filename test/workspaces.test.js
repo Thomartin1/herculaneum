@@ -108,10 +108,9 @@ test('F70: the machine key cannot accept an invitation for the person', async ()
     const ann = await s.signIn('ann@acme.com'); const dee = await s.signIn('dee@other.org');
     const team = (await ann.post('/api/workspaces', { name: 'Acme' })).body.id;
     await ann.post(`/api/workspaces/${team}/members`, { user: 'dee@other.org' });
-    const asKey = await fetch(`${s.base}/api/workspaces/invitations/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base, authorization: `Bearer ${s.auth.localKey}`, 'x-herc-user': dee.id }, body: JSON.stringify({ workspace: team }) });
+    const asKey = await fetch(`${s.base}/api/workspaces/invitations/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base, authorization: `Bearer ${s.auth.localKey}`, 'x-herc-user': 'dee@other.org' }, body: JSON.stringify({ workspace: team }) });
     assert.equal(asKey.status, 403);
     assert.equal((await dee.get(`/api/workspaces/${team}`)).status, 404, 'refused, and still not a member');
-    assert.equal((await dee.get(`/api/workspaces/${team}`)).status, 404);
   } finally { s.close(); }
 });
 

@@ -20,6 +20,22 @@ Then open http://localhost:4180. Only this machine can reach it. Without Docker,
 
 Caddy obtains and renews the certificate. From here on, add `-f compose.cloud.yaml` to every `docker compose` command.
 
+### The www host
+
+If the domain's `www` name has a DNS record pointing at the server, set `HERC_WWW_HOST` in `.env` to that name, without `https://`. Caddy then gives it its own certificate and answers every request on it with a permanent redirect to `HERC_DOMAIN`. Leave `HERC_WWW_HOST` empty when there is no such record: without the setting, Caddy serves only the main address, and a `www` record left without it shows a certificate error in the browser. The name lives only in `.env`, never in a tracked file. After a change, check from outside that `https://<www name>/` gives a valid certificate and redirects to the main address.
+
+### Mail authentication (SPF, DKIM, DMARC)
+
+Sign-in links and backup alerts are sent from the domain, so the domain's DNS must say which senders are allowed to use it:
+
+- **SPF:** a TXT record at the domain naming the mail host, and ending in `-all`. It is the only record that lets the mail host send as the domain.
+- **DKIM:** the mail host signs each message with a key whose public half is a TXT record under the selector the host names. Check that the host publishes it and that its mail passes DKIM.
+- **DMARC:** a TXT record at `_dmarc.<domain>`. Its policy (`p=`) says what receivers do with mail that fails alignment; `rua=` names the address that receives the daily aggregate reports.
+
+The alpha's policy is `p=none` (report only) until the step below is done. The step to `p=quarantine` is taken only after reports have been read for at least a week at the address in `rua`, and only when sign-in mail and backup alerts pass SPF or DKIM aligned with the domain. Then the record is changed and read back from outside. `p=reject` is planned for mid-February 2027, on the same condition. Reports are XML from the receivers; read them for the sending sources with a failing `dkim` or `spf` result that are not the server's own mail, before changing the policy.
+
+Read the record from outside with `dig +short TXT _dmarc.<domain>`, and check SPF and DKIM the same way. A change to any of them is a DNS change, made by the person who runs the domain, and the record is read back after it.
+
 Caddy runs on the machine's own network (`network_mode: host`) and the app is published on `127.0.0.1:4180` only. Behind Docker's port forwarding, every IPv6 visitor reached the app as the bridge's gateway address, so all of them shared each per-address limit. The server counts an IPv6 visitor under its /64; IPv4 is counted per address. After a deploy, check that two IPv6 addresses of one /64 share a limit and that a visitor's address on a session is theirs, not `172.x.0.1`.
 
 The alpha server runs in a data centre in Paris, France, in the EU zone read from the instance's metadata on 27 Dec 2026, so the privacy page's "the server is in France" holds for it.

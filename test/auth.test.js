@@ -225,8 +225,8 @@ test('pherc login: approved in the browser, then the terminal acts as that perso
   } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// HERC-21 finding 2: a stolen terminal token must not list every session's token nor reach anything but its own session.
-test('a terminal sign-in, named or not, reaches only get-session and sign-out, and no answer lists a session token', async () => {
+// A stolen terminal token must not list every session's token nor reach anything of the sign-in system.
+test('a terminal token, named or not, reaches nothing of the sign-in system, and no answer lists a session token', async () => {
   const { server, port } = await startServer({ port: 0 }); const base = `http://127.0.0.1:${port}`;
   try {
     const t = await signIn(base, 'thomas@example.com', 'Thomas');
@@ -235,24 +235,25 @@ test('a terminal sign-in, named or not, reaches only get-session and sign-out, a
       assert.equal((await t.get(`/api/auth/device?user_code=${c.user_code}`)).status, 200);
       assert.equal((await t.post('/api/auth/device/approve', { userCode: c.user_code })).status, 200);
       const tok = (await browser(base).post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: c.device_code, client_id: 'herc-cli' })).body.access_token;
-      assert.ok(tok);
+      assert.match(tok, /^herc_/);
       return { tok, as: { authorization: `Bearer ${tok}` } };
     };
     const plain = await terminal(); const agent = await terminal('agent:Varro');
 
     const mine = await t.get('/api/auth/list-sessions');
     assert.equal(mine.status, 200);
-    assert.ok(mine.body.length >= 3);
+    assert.equal(mine.body.length, 1, 'approving a terminal makes a token, not a session');
     for (const s of mine.body) assert.equal('token' in s, false, 'list-sessions leaks no token');
     assert.equal(JSON.stringify(mine.body).includes(plain.tok), false);
 
     for (const x of [plain, agent]) {
       const b = browser(base);
-      assert.equal((await b.get('/api/auth/list-sessions', x.as)).status, 403);
-      assert.equal((await b.post('/api/auth/revoke-other-sessions', {}, x.as)).status, 403);
-      assert.equal((await b.get('/api/auth/get-session', x.as)).status, 200);
+      for (const [method, p] of [['get', '/api/auth/list-sessions'], ['post', '/api/auth/revoke-other-sessions'], ['get', '/api/auth/get-session']]) assert.equal((await b[method](p, ...(method === 'post' ? [{}, x.as] : [x.as]))).status, 403, p);
+      assert.equal((await b.get('/api/me', x.as)).status, 200, 'its own token still works');
     }
-    assert.equal((await browser(base).post('/api/auth/sign-out', {}, plain.as)).status, 200);
+    assert.equal((await browser(base).post('/api/auth/sign-out', {}, agent.as)).status, 200, 'sign-out, the call of pherc 0.1.x, ends the token it carries');
+    assert.equal((await browser(base).get('/api/me', agent.as)).status, 401);
+    assert.equal((await browser(base).post('/api/tokens/self/revoke', {}, plain.as)).status, 200);
     assert.equal((await browser(base).get('/api/me', plain.as)).status, 401);
   } finally { server.close(); }
 });

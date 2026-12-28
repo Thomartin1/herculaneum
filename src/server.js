@@ -234,16 +234,18 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     const who = await whoIs(req);
     const user = who?.id;
     // Where a request comes from is decided here, from how it signed in, and never from anything the request says about itself.
-    // A device-flow session is a terminal whether it arrives as a bearer header or as the session cookie the sign-in system hands back on refresh.
+    // A request with an Authorization header is a terminal's, whatever the header holds; a personal token is a terminal too (auth.user says so).
     const terminal = !!req.headers.authorization || !!who?.terminal;
     const agent = who?.agent ?? null;
+    // A token's end is told on every answer it gets, so that pherc can warn before it stops working.
+    if (who?.token) res.setHeader('herc-token-ends', new Date(who.token.ends).toISOString());
     const channel = agent ?? (terminal ? 'pherc' : 'browser');
     return engine.inChannel(channel, async () => {
     const toLogin = () => redirect(res, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
     if (req.method === 'GET' && url.pathname === '/login') return who ? redirect(res, '/') : sendPage(res, (o) => renderLogin(auth.methods, { legal: !!legal, terms: TERMS_VERSION, ...o }), { captcha: !!auth.methods.captcha });
     // Hosted with open sign-up: a signed-out visitor sees what this is and how to get an account, not a redirect to a sign-in form.
     if (!who && signupOpen && req.method === 'GET' && url.pathname === '/') return sendPage(res, (o) => renderFront(auth.methods, { legal: !!legal, terms: TERMS_VERSION, ...o }), { captcha: !!auth.methods.captcha, indexable: true });
-    if (req.method === 'GET' && url.pathname === '/device') return who ? sendPage(res, (o) => renderDevice(who, { ...o })) : toLogin();
+    if (req.method === 'GET' && url.pathname === '/device') return who ? sendPage(res, (o) => renderDevice(who, { ends: auth.now() + auth.tokens.days.default * 86_400_000, ...o })) : toLogin();
     if (!who) return req.method === 'GET' && !url.pathname.startsWith('/api/') ? toLogin() : send(res, 401, { error: 'sign in first' });
     // Documents made and text uploaded, per person and per caller address, so that one script cannot fill the server.
     const withinUploads = (bytes, { create }) => {
@@ -261,13 +263,34 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     // Approving is a person's act, made in the browser. A terminal, the local key and an agent may ask, never decide (docs/agent/decisions/0018).
     const inBrowser = (docId) => send(res, 403, { error: 'do this in the browser', reason: 'browser', ...(docId ? { open: `${auth.url}/d/${docId}` } : {}) });
     const alone = (d) => Object.keys(d.members).every((id) => id === user) && !store.listInvites(d.id).length && !d.props.company && !d.props.link;
+    // A token ends its own life here, whatever its kind: even a read token may be put away by the terminal that holds it.
+    if (req.method === 'POST' && url.pathname === '/api/tokens/self/revoke') {
+      if (!who.token) return send(res, 403, { error: 'only a token can revoke itself' });
+      return send(res, 200, { ok: auth.revokeOwn(user, who.token.id) });
+    }
+    if (who.token?.kind === 'read') {
+      // A read token reads: GET, and not the settings of who may open a page (they hold the read-only link).
+      if (req.method !== 'GET' || /^\/api\/docs\/\w+\/access$/.test(url.pathname)) return send(res, 403, { error: 'a read token cannot do this', kind: 'read' });
+    }
     if (agent) {
       // An agent reads, comments, replies, proposes and creates pages. Anything else is refused, whatever the route.
       const may = req.method === 'GET' ? !/^\/api\/docs\/\w+\/access$/.test(url.pathname)
         : /^\/api\/docs(\/upload)?$/.test(url.pathname) || /^\/api\/docs\/\w+\/(comments|proposals|edit|rewrite)$/.test(url.pathname) || /^\/api\/proposals\/\w+\/(reject|refresh)$/.test(url.pathname);
       if (!may) return send(res, 403, { error: 'an agent sign-in cannot do this', agent });
     }
-    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (o) => renderAccount(who, { password: auth.methods.password, hasPassword, link: auth.methods.link, deletable: !terminal && !auth.local, ...o })); }
+    // Tokens are made, listed and revoked in the browser by the person, never by a token, the local key or a terminal.
+    if (url.pathname === '/api/tokens' || url.pathname.startsWith('/api/tokens/')) {
+      if (who.key || terminal) return send(res, 403, { error: 'do this in the browser, signed in to an account' });
+      if (req.method === 'GET' && url.pathname === '/api/tokens') return send(res, 200, { tokens: auth.tokens.list(user), fresh: auth.tokens.fresh(who), hasPassword: auth.methods.password && (await auth.hasPassword(user)), days: auth.tokens.days });
+      if (req.method === 'POST' && url.pathname === '/api/tokens') {
+        const out = await auth.tokens.create(who, await readBody(req));
+        return send(res, out.ok ? 201 : out.reason === 'paused' ? 429 : out.reason === 'forbidden' ? 403 : out.reason === 'quota' ? 409 : 400, out);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/tokens/revoke-all') return send(res, 200, { ok: true, revoked: auth.tokens.revokeAll(user) });
+      if ((r = m(/^\/api\/tokens\/([\w-]+)\/revoke$/)) && req.method === 'POST') return auth.tokens.revoke(user, r[1]) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'no such token' });
+      return send(res, 404, { error: 'not found' });
+    }
+    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (o) => renderAccount(who, { password: auth.methods.password, hasPassword, link: auth.methods.link, deletable: !terminal && !auth.local, tokens: !terminal, ...o })); }
     if (req.method === 'POST' && url.pathname === '/api/account/delete') {
       if (terminal || auth.local) return send(res, 403, { error: 'do this in the browser, signed in to an account' });
       const b = await readBody(req);
@@ -339,7 +362,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     const mine = () => engine.listDocs(user);
     const readable = (id) => { const d = engine.doc(id); return d && engine.canRead(d, user) ? d : null; };
 
-    if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent });
+    if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent, token: who.token ? { kind: who.token.kind, name: who.token.name, ends: new Date(who.token.ends).toISOString() } : null });
     if (req.method === 'GET' && url.pathname === '/') {
       const q = url.searchParams.get('q') ?? '';
       return sendPage(res, (o) => renderIndex({ docs: find(q), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }));
@@ -426,7 +449,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         const ps = engine.listProposals(d.id, null);
         return send(res, 200, names([...Object.keys(d.members), ...engine.history(d.id).map((x) => x.author), ...store.listComments(d.id).map((c) => c.author), ...ps.flatMap((p) => [p.author, p.requester]), ...store.auditActors(d.id)]));
       }
-      if (req.method === 'GET' && sub === 'members') return send(res, 200, await memberView(d, user, collections(), agent));
+      if (req.method === 'GET' && sub === 'members') return send(res, 200, await memberView(d, user, collections(), agent || who.token?.kind === 'read'));
       if (req.method === 'GET' && sub === 'people') return send(res, 200, engine.people(d.id));
       if (sub === 'access') {
         if (engine.roleOf(d, user) !== 'owner') return send(res, 403, { ok: false, reason: 'forbidden' });

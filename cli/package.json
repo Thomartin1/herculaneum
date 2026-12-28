@@ -1,6 +1,6 @@
 {
   "name": "pherc",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Command-line client for Herculaneum: sign in to a hosted server, push and pull HTML pages",
   "repository": {
     "type": "git",

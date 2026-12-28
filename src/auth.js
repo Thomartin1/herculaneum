@@ -24,6 +24,7 @@ import { APIError, createAuthEndpoint, createAuthMiddleware, getSessionFromCtx }
 import { RateLimit, addressKey } from './limits.js';
 import { setSessionCookie } from 'better-auth/cookies';
 import { ARGON2_FLOOR, hashPassword, needsRehash, verifyPassword } from './passwords.js';
+import { MAX_TOKENS, TOKEN_DAYS, bearerSecret, newSecret, secretHash, wellFormed } from './tokens.js';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 export const isLoopback = (h) => LOOPBACK.has(h);
@@ -141,7 +142,10 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   const db = new DatabaseSync(file);
   db.exec('PRAGMA secure_delete = ON'); // a deleted account's rows are overwritten, not left in free pages
   if (dataDir) { db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL'); fs.chmodSync(file, 0o600); }
-  db.exec('CREATE TABLE IF NOT EXISTS herc_device_session (token TEXT PRIMARY KEY, agent TEXT, created_at INTEGER NOT NULL)');
+  // Personal tokens (decision 0028). `name` is the agent's name for kind 'agent'. Only the SHA-256 of the secret is kept; the row is deleted to revoke, so a revoked token fails the very next request.
+  db.exec(`CREATE TABLE IF NOT EXISTS herc_token (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, last4 TEXT NOT NULL,
+    created INTEGER NOT NULL, ends INTEGER NOT NULL, last_used INTEGER, last_ip TEXT, made_by TEXT NOT NULL)`);
+  db.exec('CREATE INDEX IF NOT EXISTS herc_token_user ON herc_token (user_id)');
   // The emailed link, kept as the SHA-256 of its token: a copy of auth.db opens no link.
   db.exec('CREATE TABLE IF NOT EXISTS herc_link (hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)');
   // Failed password sign-ins per address typed, known or not, so that the pause cannot tell the two apart. It survives a restart.
@@ -235,9 +239,10 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     },
     cleared(email) { db.prepare('DELETE FROM herc_attempts WHERE email = ?').run(attempts.key(email)); },
   };
-  // The privacy page promises both tables are emptied of old rows without waiting for someone to use them.
+  // The privacy page promises these tables are emptied of old rows without waiting for someone to use them.
   const purge = () => {
     db.prepare('DELETE FROM herc_link WHERE expires < ?').run(now());
+    db.prepare('DELETE FROM herc_token WHERE ends <= ?').run(now());
     db.prepare('DELETE FROM herc_attempts WHERE locked_until < ? AND since < ?').run(now(), now() - LOCKOUT.windowMs);
   };
   purge();
@@ -245,15 +250,38 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   purger.unref();
   const PAUSED = 'Too many failed sign-ins for this address. Try again in 15 minutes.';
 
-  /** End a person's sessions: all of them, or the browser sessions other than `keep` (terminals' sessions stay). */
+  /** End a person's sessions and tokens, or only their browser sessions other than `keep` (a password change leaves tokens alone). */
   async function endSessions(userId, { keep = null } = {}) {
-    if (!keep) await internal.deleteUserSessions(userId);
-    else {
-      const doomed = (await internal.listSessions(userId)).filter((s) => s.id !== keep && !deviceTag(s.token).terminal).map((s) => s.token);
-      if (doomed.length) await internal.deleteSessions(doomed);
-    }
-    db.exec('DELETE FROM herc_device_session WHERE token NOT IN (SELECT token FROM session)');
+    if (!keep) { await internal.deleteUserSessions(userId); db.prepare('DELETE FROM herc_token WHERE user_id = ?').run(userId); return; }
+    const doomed = (await internal.listSessions(userId)).filter((s) => s.id !== keep).map((s) => s.token);
+    if (doomed.length) await internal.deleteSessions(doomed);
   }
+
+  // ---------- personal tokens ----------
+  const tokenRow = (r) => ({ id: r.id, name: r.name, kind: r.kind, last4: r.last4, created: r.created, ends: r.ends, lastUsed: r.last_used, lastAddress: r.last_ip, madeBy: r.made_by });
+  const tokens = {
+    /** The secret is returned here and nowhere else, once. */
+    mint(userId, { name, kind, days = TOKEN_DAYS.default, madeBy }) {
+      const secret = newSecret(), t = now(), id = randomBytes(9).toString('base64url');
+      db.prepare('INSERT INTO herc_token (id, user_id, name, kind, hash, last4, created, ends, made_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, userId, name, kind, secretHash(secret), secret.slice(-4), t, t + days * DAY, madeBy);
+      return { secret, token: tokenRow(db.prepare('SELECT * FROM herc_token WHERE id = ?').get(id)) };
+    },
+    /** A browser session younger than an hour needs no password to make a token. */
+    fresh: (user) => typeof user.signedInAt === 'number' && now() - user.signedInAt <= HOUR,
+    list: (userId) => db.prepare('SELECT * FROM herc_token WHERE user_id = ? AND ends > ? ORDER BY created DESC, id').all(userId, now()).map(tokenRow),
+    revoke: (userId, id) => db.prepare('DELETE FROM herc_token WHERE id = ? AND user_id = ?').run(String(id), userId).changes === 1,
+    revokeAll: (userId) => Number(db.prepare('DELETE FROM herc_token WHERE user_id = ?').run(userId).changes),
+    /** Checked on every request; the end date is fixed, so a token in use is never renewed. `address` is kept as the last caller. */
+    find(secret, address) {
+      if (!wellFormed(secret)) return null;
+      const r = db.prepare('SELECT * FROM herc_token WHERE hash = ?').get(secretHash(secret));
+      if (!r || r.ends <= now()) return null;
+      const t = now(), seen = String(address ?? '').slice(0, 64);
+      if (!r.last_used || t - r.last_used > 60_000 || r.last_ip !== seen) db.prepare('UPDATE herc_token SET last_used = ?, last_ip = ? WHERE id = ?').run(t, seen, r.id);
+      return r;
+    },
+  };
 
   /** The emailed link's two endpoints: ask for one, and use it to choose the password. Neither signs anyone in on its own. */
   const linkPlugin = () => ({
@@ -369,22 +397,17 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
           // A suspended person may hold no session, but the device flow is checked here too: nothing is approved on their behalf.
           if (s && (gate.suspended?.(s.user.id) || !s.user.emailVerified)) throw new APIError('FORBIDDEN', { message: 'This account is suspended' });
         }
-        // The session can arrive as a bearer header (any case of the scheme, as the bearer plugin reads it) or as the signed session cookie that
-        // get-session hands bearer clients on refresh. Both are read here, before the plugin turns one into the other.
-        const h = c.request?.headers ?? c.headers;
-        const decode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
-        const given = h?.get('authorization') ?? '';
-        // The context's own reader, so that a quoted value or a space before the `=` is read exactly as the session lookup will read it.
-        const signed = await c.getSignedCookie(c.context.authCookies.sessionToken.name, c.context.secret).catch(() => null);
-        const tokens = [given.slice(0, 7).toLowerCase() === 'bearer ' ? decode(given.slice(7).trim()).split('.')[0] : null, signed || null].filter(Boolean);
-        const tagged = tokens.map((t) => db.prepare('SELECT agent FROM herc_device_session WHERE token = ?').get(t)).find(Boolean);
-        // Passwords change in one place, the Account page, which counts a wrong current password like a failed sign-in. A terminal is told so first.
-        const gone = () => { if (['/change-password', '/set-password', '/verify-password'].includes(c.path)) throw new APIError('NOT_FOUND', { message: 'Not found' }); };
-        if (!tagged) return gone();
-        // A terminal never approves another sign-in: a stolen token must not mint more of them. Any device-flow session, named agent or not,
-        // reaches nothing else of the sign-in system (a password, a linked account, the list of sessions), only its own session.
-        if (c.path === '/device/approve' || c.path === '/device/deny') throw new APIError('FORBIDDEN', { message: 'do this in the browser' });
-        if (!['/get-session', '/sign-out'].includes(c.path)) throw new APIError('FORBIDDEN', { message: 'a terminal sign-in cannot do this' });
+        // A personal token reaches nothing of the sign-in system: it cannot approve a sign-in, set a password, list sessions or make another token.
+        // Its own end is `POST /api/tokens/self/revoke`, and `/sign-out`, which pherc 0.1.x calls to log out, ends the token the same way.
+        const held = bearerSecret((c.request?.headers ?? c.headers)?.get('authorization'));
+        if (held && c.path === '/sign-out') {
+          const row = tokens.find(held);
+          if (row) tokens.revoke(row.user_id, row.id);
+          return c.json({ success: true });
+        }
+        if (held) throw new APIError('FORBIDDEN', { message: 'a token cannot do this' });
+        // Passwords change in one place, the Account page, which counts a wrong current password like a failed sign-in.
+        if (['/change-password', '/set-password', '/verify-password'].includes(c.path)) throw new APIError('NOT_FOUND', { message: 'Not found' });
       }),
       after: createAuthMiddleware(async (c) => {
         // A session's token is its bearer credential: no answer lists it, to anyone, so that one stolen session cannot lead to the others.
@@ -401,8 +424,18 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
           return;
         }
         if (c.path !== '/device/token') return;
-        const out = c.context.returned;
-        if (typeof out?.access_token === 'string') db.prepare('INSERT OR REPLACE INTO herc_device_session (token, agent, created_at) VALUES (?, ?, ?)').run(out.access_token, agentName(out.scope), Date.now());
+        const out = c.context.returned, fresh = c.context.newSession;
+        if (typeof out?.access_token !== 'string' || !fresh) return;
+        // Approving a terminal hands it a personal token, never a session: the one Better Auth just made is deleted unused.
+        await internal.deleteSession(out.access_token);
+        const agent = agentName(out.scope);
+        const { secret, token } = tokens.mint(fresh.user.id, { name: agent ?? `pherc ${new Date(now()).toISOString().slice(0, 10)}`, kind: agent ? 'agent' : 'full', madeBy: 'pherc login' });
+        if (send) {
+          const what = agent ? `An agent token for ${agent}` : 'A full token';
+          send({ to: fresh.user.email, subject: 'A Herculaneum token was made', text: `${what} named "${token.name}" was made for your account by pherc login. It ends on ${new Date(token.ends).toISOString().slice(0, 10)}.\n\nIf this was not you, open ${url}/account, revoke it, and change your password.` })
+            .catch((e) => console.error(`token notice: ${e.message}`));
+        }
+        return c.json({ access_token: secret, token_type: 'Bearer', expires_in: Math.floor((token.ends - now()) / 1000), scope: out.scope ?? '', herc_kind: token.kind, herc_ends: token.ends });
       }),
     },
     plugins: [
@@ -421,7 +454,8 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     ],
   });
   await (await getMigrations(auth.options)).runMigrations();
-  db.exec('DELETE FROM herc_device_session WHERE token NOT IN (SELECT token FROM session)'); // a session that expired or was signed out takes its tag with it
+  // Before personal tokens a terminal signed in with a session of its own, recorded in herc_device_session. Those end at this deploy: terminals sign in again with pherc login.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'herc_device_session'").get()) db.exec('DELETE FROM session WHERE token IN (SELECT token FROM herc_device_session); DROP TABLE herc_device_session');
   const ctx = await auth.$context;
 
   const internal = ctx.internalAdapter;
@@ -436,11 +470,9 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   };
   const byEmail = async (email) => (await internal.findUserByEmail(cleanEmail(email)))?.user ?? null;
 
-  /** A session made by the device flow is a terminal's, whatever carries it; `agent` is its name when it signed in as one. */
-  const deviceTag = (token) => { const r = db.prepare('SELECT agent FROM herc_device_session WHERE token = ?').get(token); return { terminal: !!r, agent: r?.agent ?? null }; };
   const sameKey = (given) => { const a = Buffer.from(given); const b = Buffer.from(localKey); return a.length === b.length && timingSafeEqual(a, b); };
   return {
-    url, local: config.local, localKey,
+    url, local: config.local, localKey, now,
     methods: { captcha: config.turnstile && !config.local ? config.turnstile.siteKey : null, google: !!config.google, claude: !!config.claude, oidc: config.oidc?.name ?? null, link: !!send, password: passwordSignIn, local: config.local },
     /** Can a stranger create an account here? A company provider decides for itself who it knows. */
     open,
@@ -454,8 +486,16 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     },
     /** The signed-in person ({id, email, name}) or null. Checked on every request, so a domain that is removed loses access at once. */
     async user(req) {
+      // A herc_ secret is a token or nothing: it is read from the Authorization header only, and a refused one never falls back to a cookie.
+      const secret = bearerSecret(req.headers.authorization);
+      if (secret || /^bearer\s+herc_/i.test(req.headers.authorization ?? '')) {
+        const row = secret ? tokens.find(secret, req.headers['x-forwarded-for']) : null;
+        const u = row ? await internal.findUserById(row.user_id) : null;
+        return u && u.emailVerified && allowed(u.email)
+          ? { id: u.id, email: cleanEmail(u.email), name: u.name, terminal: true, agent: row.kind === 'agent' ? row.name : null, token: { id: row.id, kind: row.kind, name: row.name, ends: row.ends } } : null;
+      }
       const s = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
-      return s && s.user.emailVerified && allowed(s.user.email) ? { id: s.user.id, email: cleanEmail(s.user.email), name: s.user.name, signedInAt: new Date(s.session.createdAt).getTime(), sessionId: s.session.id, ...deviceTag(s.session.token) } : null;
+      return s && s.user.emailVerified && allowed(s.user.email) ? { id: s.user.id, email: cleanEmail(s.user.email), name: s.user.name, signedInAt: new Date(s.session.createdAt).getTime(), sessionId: s.session.id, terminal: false, agent: null } : null;
     },
     async findByEmail(email) { const u = (await ctx.internalAdapter.findUserByEmail(cleanEmail(email)))?.user; return u ? { id: u.id, email: u.email, name: u.name } : null; },
     async findById(id) { const u = await ctx.internalAdapter.findUserById(id); return u ? { id: u.id, email: u.email, name: u.name } : null; },
@@ -490,6 +530,46 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       notice(user.email, held ? 'changed' : 'set');
       return { ok: true };
     },
+
+    // ---------- personal tokens ----------
+    tokens: {
+      list: tokens.list,
+      fresh: tokens.fresh,
+      revoke: tokens.revoke,
+      revokeAll: tokens.revokeAll,
+      days: TOKEN_DAYS,
+      /**
+       * The Account page makes a read or agent token. The person must have signed in within the hour, or give their password now:
+       * a stolen session cookie alone cannot make a token on the Account page. A mail tells the person each time.
+       */
+      async create(user, { name, kind, days, password }) {
+        const bad = (message, reason = 'invalid') => ({ ok: false, reason, message });
+        if (kind === 'full') return bad('A full token comes only from pherc login.');
+        if (!['read', 'agent'].includes(kind)) return bad('Choose read or agent.');
+        const label = typeof name === 'string' ? name.trim() : '';
+        if (!label || label.length > 40) return bad('Give the token a name of 1 to 40 characters.');
+        if (kind === 'agent' && !agentName(`${AGENT_SCOPE}${label}`)) return bad('An agent name has 1 to 40 letters, digits, spaces, dots, dashes or underscores, and is not "browser" or "pherc".');
+        const d = days === undefined || days === null || days === '' ? TOKEN_DAYS.default : Number(days);
+        if (!Number.isInteger(d) || d < 1 || d > TOKEN_DAYS.max) return bad(`A token lasts 1 to ${TOKEN_DAYS.max} days.`);
+        if (db.prepare('SELECT COUNT(*) AS n FROM herc_token WHERE user_id = ? AND ends > ?').get(user.id, now()).n >= MAX_TOKENS) return bad(`You hold ${MAX_TOKENS} tokens already. Revoke one first.`, 'quota');
+        if (!tokens.fresh(user)) {
+          const held = await credential(user.id);
+          if (!held) return bad('Sign out and in again first.', 'forbidden');
+          if (attempts.paused(user.email)) return bad(PAUSED, 'paused');
+          if (typeof password !== 'string' || !password) return { ...bad('Enter your password to make a token.', 'forbidden'), needPassword: true };
+          if (!(await verifyPassword({ hash: held.password, password }))) { attempts.failed(user.email); return { ...bad('The password is not right.', 'forbidden'), needPassword: true }; }
+          attempts.cleared(user.email);
+        }
+        const made = tokens.mint(user.id, { name: label, kind, days: d, madeBy: 'Account page' });
+        if (send) {
+          send({ to: user.email, subject: 'A Herculaneum token was made', text: `A ${kind} token named "${label}" was made for your account from the Account page. It ends on ${new Date(made.token.ends).toISOString().slice(0, 10)}.\n\nIf this was not you, open ${url}/account, revoke it, and change your password.` })
+            .catch((e) => console.error(`token notice: ${e.message}`));
+        }
+        return { ok: true, secret: made.secret, token: made.token };
+      },
+    },
+    /** Used by pherc logout: ends only the token the request was made with. */
+    revokeOwn: (userId, id) => tokens.revoke(userId, id),
     // Used by src/admin.js, on the server itself.
     async adminAddUser(email, name) {
       const address = cleanEmail(email);
@@ -503,7 +583,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       const user = await byEmail(email);
       if (!user) throw new Error(`no account for ${email}`);
       const password = newPassword(); await writePassword(user.id, password);
-      await internal.deleteUserSessions(user.id);
+      await endSessions(user.id);
       return { email: user.email, password };
     },
     /** Every account, oldest first, for `admin users`. */
@@ -512,11 +592,11 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       return db.prepare('SELECT id, email, name, emailVerified, createdAt FROM "user" ORDER BY createdAt, id').all()
         .map((u) => ({ id: u.id, email: u.email, name: u.name, confirmed: !!u.emailVerified, password: withPassword.has(u.id), createdAt: new Date(u.createdAt).getTime() }));
     },
-    async signOutEverywhere(userId) { await internal.deleteUserSessions(userId); },
+    async signOutEverywhere(userId) { await endSessions(userId); },
     async deleteAccount(userId) {
       const gone = await internal.findUserById(userId);
       if (gone) { db.prepare('DELETE FROM herc_link WHERE email = ?').run(cleanEmail(gone.email)); attempts.cleared(gone.email); }
-      await internal.deleteUserSessions(userId); await internal.deleteAccounts(userId); await internal.deleteUser(userId);
+      await endSessions(userId); await internal.deleteAccounts(userId); await internal.deleteUser(userId);
     },
   };
 }

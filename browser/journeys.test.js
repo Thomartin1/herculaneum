@@ -230,6 +230,50 @@ test('the approval page names the agent and what it may do; once approved, its c
   await context.close();
 });
 
+// Personal tokens: the person sees, makes and revokes them on the Account page.
+test('Account lists the terminals and tokens: a token made there is shown once, listed with its end date, and Revoke stops it at once', needsClicks, async () => {
+  const doc = await newDoc('journey: tokens');
+  const { page, context } = await openAs('owner@bench.test', doc);
+  const bearer = (secret) => fetch(`${scratch.base}/api/me`, { headers: { authorization: `Bearer ${secret}` } }).then((r) => r.status);
+  await page.goto(`${scratch.base}/account`);
+  await page.getByRole('heading', { name: 'Terminals and tokens' }).waitFor(WAIT);
+  await page.locator('#token-name').fill('lecteur du soir');
+  await page.locator('#token-days').fill('45');
+  await page.getByRole('button', { name: 'Make token' }).click();
+  const secret = await page.locator('#secret').innerText();
+  assert.match(secret, /^herc_[A-Za-z0-9_-]{43}[0-9a-f]{8}$/);
+  const row = page.locator('tr[data-token="lecteur du soir"]');
+  await row.waitFor(WAIT);
+  assert.match(await row.innerText(), /read only/);
+  assert.match(await row.innerText(), new RegExp(`…${secret.slice(-4)}`));
+  assert.equal(await bearer(secret), 200, 'the shown secret works');
+  await page.reload();
+  await row.waitFor(WAIT);
+  assert.equal(await page.locator('#secret').count(), 0, 'after a reload the secret is not shown again');
+  assert.doesNotMatch(await page.locator('#tokens').innerText(), new RegExp(secret));
+  await page.getByRole('button', { name: 'Revoke lecteur du soir' }).click();
+  await row.waitFor({ state: 'detached', ...WAIT });
+  assert.equal(await bearer(secret), 401, 'Revoke stops it at once');
+  await context.close();
+});
+
+test('the approval page says when the sign-in ends, and what it makes: a token that Account lists', needsClicks, async () => {
+  const { page, context } = await openAs('owner@bench.test', await newDoc('journey: device end'));
+  const code = (await fetch(`${scratch.base}/api/auth/device/code`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: 'herc-cli' }) }).then((r) => r.json()));
+  await page.goto(`${scratch.base}/device?user_code=${code.user_code}`);
+  await page.locator('#ends').getByText(/ends on \d{1,2} \w+ \d{4} and is not renewed by use/).waitFor(WAIT);
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await page.getByText('Connected.').waitFor(WAIT);
+  await fetch(`${scratch.base}/api/auth/device/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: code.device_code, client_id: 'herc-cli' }) });
+  await page.goto(`${scratch.base}/account`);
+  const row = page.locator('#tokens tbody tr', { hasText: 'full (pherc)' });
+  await row.waitFor(WAIT);
+  assert.match(await row.innerText(), /pherc login/);
+  await row.getByRole('button', { name: /^Revoke / }).click();
+  await row.waitFor({ state: 'detached', ...WAIT });
+  await context.close();
+});
+
 test('History shows an older revision, and Verify reports that the history holds', needsClicks, async () => {
   const doc = await newDoc('journey: history');
   const { page, frame, context } = await openAs('owner@bench.test', doc);

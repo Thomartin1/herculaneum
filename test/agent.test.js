@@ -188,7 +188,7 @@ test('pherc login --agent: the person approves a named agent, and the terminal t
     const code = /code (\w+)/.exec(l.text())[1];
     assert.equal((await w.thomas.get(`/api/auth/device?user_code=${code}`)).body.scope, 'agent:Varro');
     assert.equal((await w.thomas.post('/api/auth/device/approve', { userCode: code })).status, 200);
-    const done = await l.done; assert.equal(done.code, 0, done.out); assert.match(done.out, /Varro \(agent\)/);
+    const done = await l.done; assert.equal(done.code, 0, done.out); assert.match(done.out, /Varro \(agent token\)/);
     assert.match((await herc('whoami').done).out, /"agent": "Varro"/);
     const file = path.join(dir, 'page.html'); fs.writeFileSync(file, '<p>from Varro</p>');
     const pushed = await herc('push', file).done; assert.equal(pushed.code, 0, pushed.out);
@@ -204,63 +204,43 @@ test('pherc login --agent: the person approves a named agent, and the terminal t
   } finally { w.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Review findings on the first version: the session may arrive in any case of the Bearer scheme or as the signed session cookie handed back on refresh.
-test('an agent session cannot approve a sign-in or change the account, whichever way it arrives', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-agent-'));
-  const w = await boot({}, { dataDir: dir, dbFile: path.join(dir, 'herculaneum.db') });
+// A herc_ secret is accepted only as an Authorization Bearer header (any case of the scheme).
+test('an agent token cannot approve a sign-in or change the account, in any case of the Bearer scheme, and as a cookie it signs nobody in', async () => {
+  const w = await world();
   try {
-    const thomas = await w.signIn('thomas@example.com');
-    const login = await deviceSignIn(w.base, thomas, 'agent:Varro');
     const ownCode = await (await fetch(`${w.base}/api/auth/device/code`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: 'herc-cli' }) })).json();
-    await thomas.get(`/api/auth/device?user_code=${ownCode.user_code}`);
-    // Move the session's expiry so that it is due for the one-day refresh: get-session then hands the signed cookie back.
-    const authDb = new DatabaseSync(path.join(dir, 'auth.db'));
-    authDb.prepare('UPDATE session SET expiresAt = ? WHERE token = ?').run(new Date(Date.now() + 28 * 86_400_000).toISOString(), login.token);
-    authDb.close();
-    const refreshed = await fetch(`${w.base}/api/auth/get-session`, { headers: { authorization: `Bearer ${login.token}` } });
-    const signed = refreshed.headers.get('set-auth-token');
-    assert.ok(signed?.includes('.'), 'the refresh hands out the signed session token');
-    const asCookie = { cookie: `better-auth.session_token=${encodeURIComponent(signed)}` };
-    const enc = encodeURIComponent(signed);
-    const transports = {
-      'bearer header': { authorization: `Bearer ${login.token}` }, 'lower-case scheme': { authorization: `bearer ${login.token}` }, 'upper-case scheme': { authorization: `BEARER ${login.token}` },
-      'signed cookie': asCookie, 'quoted cookie value': { cookie: `better-auth.session_token="${enc}"` }, 'space before the equals sign': { cookie: `better-auth.session_token =${enc}` },
-    };
-    for (const [name, headers] of Object.entries(transports)) {
-      for (const [p, body] of [['/api/auth/device/approve', { userCode: ownCode.user_code }], ['/api/auth/update-user', { name: 'Evil' }], ['/api/auth/change-email', { newEmail: 'evil@example.com' }], ['/api/auth/revoke-sessions', {}]]) {
-        const r = await fetch(w.base + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...headers }, body: JSON.stringify(body) });
+    await w.thomas.get(`/api/auth/device?user_code=${ownCode.user_code}`);
+    const transports = { 'bearer header': `Bearer ${w.varroToken}`, 'lower-case scheme': `bearer ${w.varroToken}`, 'upper-case scheme': `BEARER ${w.varroToken}` };
+    for (const [name, authorization] of Object.entries(transports)) {
+      for (const [p, body] of [['/api/auth/device/approve', { userCode: ownCode.user_code }], ['/api/auth/update-user', { name: 'Evil' }], ['/api/auth/change-email', { newEmail: 'evil@example.com' }], ['/api/auth/revoke-sessions', {}], ['/api/auth/get-session', {}]]) {
+        const r = await fetch(w.base + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, authorization }, body: JSON.stringify(body) });
         assert.equal(r.status, 403, `${name} ${p}`);
       }
     }
-    assert.equal((await thomas.get(`/api/auth/device?user_code=${ownCode.user_code}`)).body.status, 'pending', 'nothing was approved');
-    // The cookie is still the agent's session, not a browser's: it may not accept, and what it writes is recorded as the agent's.
-    const page = (await thomas.post('/api/docs', { title: 'T', html: '<p>x</p>' })).body.id;
-    const prop = (await thomas.post(`/api/docs/${page}/proposals`, { intent: 'x', ops: [{ op: 'rewrite', html: '<p>y</p>' }] })).body.proposal;
-    const viaCookie = await fetch(`${w.base}/api/proposals/${prop.id}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...asCookie }, body: '{}' });
-    assert.equal(viaCookie.status, 403); assert.equal(w.engine.proposal(prop.id).status, 'open');
-    const said = await fetch(`${w.base}/api/docs/${page}/comments`, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...asCookie }, body: JSON.stringify({ body: 'by cookie' }) });
-    assert.equal((await said.json()).comment.channel, 'Varro');
-  } finally { w.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+    assert.equal((await w.thomas.get(`/api/auth/device?user_code=${ownCode.user_code}`)).body.status, 'pending', 'nothing was approved');
+    const page = (await w.thomas.post('/api/docs', { title: 'T', html: '<p>x</p>' })).body.id;
+    const prop = (await w.thomas.post(`/api/docs/${page}/proposals`, { intent: 'x', ops: [{ op: 'rewrite', html: '<p>y</p>' }] })).body.proposal;
+    for (const cookie of [`better-auth.session_token=${encodeURIComponent(w.varroToken)}`, `better-auth.session_token="${w.varroToken}"`, `better-auth.session_token =${w.varroToken}`]) {
+      assert.equal((await fetch(`${w.base}/api/me`, { headers: { cookie } })).status, 401, 'the secret as a cookie signs nobody in');
+      const viaCookie = await fetch(`${w.base}/api/proposals/${prop.id}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, cookie }, body: '{}' });
+      assert.equal(viaCookie.status, 401); assert.equal(w.engine.proposal(prop.id).status, 'open');
+    }
+    const query = await fetch(`${w.base}/api/me?token=${w.varroToken}&access_token=${w.varroToken}`);
+    assert.equal(query.status, 401, 'nor does the secret in a query string');
+  } finally { w.close(); }
 });
 
-test('a person\'s pherc session replayed as the session cookie is still a terminal: it cannot accept', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-agent-'));
-  const w = await boot({}, { dataDir: dir, dbFile: path.join(dir, 'herculaneum.db') });
+test('a person\'s pherc token is a terminal: it cannot accept, and what it writes is recorded as pherc', async () => {
+  const w = await world();
   try {
-    const thomas = await w.signIn('thomas@example.com');
-    const login = await deviceSignIn(w.base, thomas, null);
-    const authDb = new DatabaseSync(path.join(dir, 'auth.db'));
-    authDb.prepare('UPDATE session SET expiresAt = ? WHERE token = ?').run(new Date(Date.now() + 28 * 86_400_000).toISOString(), login.token);
-    authDb.close();
-    const signed = (await fetch(`${w.base}/api/auth/get-session`, { headers: { authorization: `Bearer ${login.token}` } })).headers.get('set-auth-token');
-    const asCookie = { cookie: `better-auth.session_token=${encodeURIComponent(signed)}` };
-    const page = (await thomas.post('/api/docs', { title: 'T', html: '<p>x</p>' })).body.id;
-    const prop = (await thomas.post(`/api/docs/${page}/proposals`, { intent: 'x', ops: [{ op: 'rewrite', html: '<p>y</p>' }] })).body.proposal;
-    const r = await fetch(`${w.base}/api/proposals/${prop.id}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...asCookie }, body: '{}' });
-    assert.equal(r.status, 403); assert.equal(w.engine.proposal(prop.id).status, 'open');
-    const c = await fetch(`${w.base}/api/docs/${page}/comments`, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...asCookie }, body: JSON.stringify({ body: 'hi' }) });
-    assert.equal((await c.json()).comment.channel, 'pherc');
-  } finally { w.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+    const page = (await w.thomas.post('/api/docs', { title: 'T', html: '<p>x</p>' })).body.id;
+    const prop = (await w.thomas.post(`/api/docs/${page}/proposals`, { intent: 'x', ops: [{ op: 'rewrite', html: '<p>y</p>' }] })).body.proposal;
+    for (const authorization of [`Bearer ${w.terminalToken}`, `bearer ${w.terminalToken}`]) {
+      const r = await fetch(`${w.base}/api/proposals/${prop.id}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, authorization }, body: '{}' });
+      assert.equal(r.status, 403); assert.equal(w.engine.proposal(prop.id).status, 'open');
+    }
+    assert.equal((await w.terminal('POST', `/api/docs/${page}/comments`, { body: 'hi' })).body.comment.channel, 'pherc');
+  } finally { w.close(); }
 });
 
 test('an agent reading the member list does not get the read-only link', async () => {
@@ -328,9 +308,9 @@ test('an agent revises a thread\'s open proposal only when it opened it itself',
   } finally { w.close(); }
 });
 
-// Source: the approval page promises that a terminal cannot delete the account or set a password, however its session arrives. Local mode refuses
+// Source: the approval page promises that a terminal cannot delete the account or set a password. Local mode refuses
 // both for everyone, so this runs on a server with real sign-in.
-test('a person\'s pherc session replayed as the session cookie cannot delete the account or set a password', async () => {
+test('a person\'s pherc token cannot delete the account or set a password', async () => {
   const w = await passwordServer(['thomas']);
   try {
     const thomas = w.people.thomas;
@@ -338,21 +318,17 @@ test('a person\'s pherc session replayed as the session cookie cannot delete the
     await thomas.get(`/api/auth/device?user_code=${code.user_code}`);
     assert.equal((await thomas.post('/api/auth/device/approve', { userCode: code.user_code })).status, 200);
     const token = (await (await fetch(`${w.base}/api/auth/device/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: code.device_code, client_id: 'herc-cli' }) })).json()).access_token;
-    const authDb = new DatabaseSync(path.join(w.dir, 'auth.db'));
-    authDb.prepare('UPDATE session SET expiresAt = ? WHERE token = ?').run(new Date(Date.now() + 28 * 86_400_000).toISOString(), token);
-    authDb.close();
-    const signed = (await fetch(`${w.base}/api/auth/get-session`, { headers: { authorization: `Bearer ${token}` } })).headers.get('set-auth-token');
-    const asCookie = { cookie: `better-auth.session_token=${encodeURIComponent(signed)}` };
-    assert.equal((await fetch(`${w.base}/api/me`, { headers: asCookie })).status, 200, 'the replayed cookie signs in');
-    for (const [p, body] of [['/api/account/delete', { confirm: thomas.email }], ['/api/account/password', { password: 'a long enough pass phrase 123', current: thomas.password }]]) {
-      const x = await fetch(w.base + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...asCookie }, body: JSON.stringify(body) });
+    const asToken = { authorization: `Bearer ${token}` };
+    assert.equal((await fetch(`${w.base}/api/me`, { headers: asToken })).status, 200, 'the token signs in');
+    for (const [p, body] of [['/api/account/delete', { confirm: thomas.email }], ['/api/account/password', { password: 'a long enough pass phrase 123', current: thomas.password }], ['/api/auth/change-password', { newPassword: 'a long enough pass phrase 123', currentPassword: thomas.password }]]) {
+      const x = await fetch(w.base + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...asToken }, body: JSON.stringify(body) });
       assert.equal(x.status, 403, p);
     }
     assert.equal((await thomas.get('/api/me')).status, 200, 'the account is still there');
     assert.equal((await browser(w.base).post('/api/auth/sign-in/email', { email: thomas.email, password: thomas.password })).status, 200, 'the old password still signs in');
     const accountPage = async (headers) => (await fetch(`${w.base}/account`, { headers })).text();
     assert.match(await accountPage({ cookie: thomas.cookies().map((c) => `${c.name}=${c.value}`).join('; ') }), /Delete my account/, 'a browser session is offered the deletion form');
-    assert.doesNotMatch(await accountPage(asCookie), /Delete my account/, 'the replayed terminal session is not');
+    assert.doesNotMatch(await accountPage(asToken), /Delete my account/, 'the terminal is not');
   } finally { w.close(); }
 });
 

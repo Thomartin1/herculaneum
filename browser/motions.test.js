@@ -352,6 +352,13 @@ test('j: Home shows documents as tiles in their own colours, with ink that reads
   assert.ok((hi + 0.05) / (lo + 0.05) >= 4.5, `ink ${v.ink} on ${v.bg}`);
   const plain = await c.page.locator('a.tile', { hasText: 'motion j: plain note' }).evaluate((e) => e.getAttribute('data-tile'));
   assert.equal(plain, null, 'a document with no background of its own keeps the theme colours');
+  // Opened in place from the tile, the viewer keeps the document's colour: the page wears it without a reload.
+  await c.page.evaluate(() => { window.__marker = 'same page'; });
+  await tile.click();
+  await c.page.waitForURL(/\/d\//);
+  await c.frame.locator('[data-b]:not(style):not(script)').first().waitFor(WAIT);
+  await c.page.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(16, 32, 48)' || getComputedStyle(document.documentElement).backgroundColor === 'rgb(16, 32, 48)', null, WAIT);
+  assert.equal(await c.page.evaluate(() => window.__marker), 'same page', 'the colour came without a page load');
   await finish(c, 'j-colour-tiles');
 });
 

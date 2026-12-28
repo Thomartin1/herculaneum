@@ -28,7 +28,7 @@ If the domain's `www` name has a DNS record pointing at the server, set `HERC_WW
 
 Sign-in links and backup alerts are sent from the domain, so the domain's DNS must say which senders are allowed to use it:
 
-- **SPF:** a TXT record at the domain naming the mail host, and ending in `-all`. It lets the mail host send as the domain; a message passes SPF only when the sending address is the domain's own, so DKIM is needed as well.
+- **SPF:** a TXT record at the domain naming the mail host, and ending in `-all`. It lists the servers allowed to send for the domain. SPF checks the envelope sender and fails on forwarded mail, so DKIM is needed as well.
 - **DKIM:** the mail host signs each message with a key whose public half is a TXT record under the selector the host names. Check that the host publishes it and that its mail passes DKIM.
 - **DMARC:** a TXT record at `_dmarc.<domain>`. Its policy (`p=`) says what receivers do with mail that fails alignment; `rua=` names the address that receives the daily aggregate reports.
 

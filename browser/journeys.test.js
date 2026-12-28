@@ -27,6 +27,8 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REVIEW = fs.readFileSync(path.join(ROOT, 'examples', 'review.html'), 'utf8');
 const WAIT = { timeout: 10000 };
 /** Two frames of the app's own page: a click lands in a document frame only once the page has drawn a frame that shows it, and a page that has nothing to animate draws none by itself. */
+/** A click into a sandboxed frame is lost until the frame itself has drawn twice, as well as its page. */
+const framePainted = (frame) => frame.locator('html').evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
 const painted = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
 let scratch, browser, owner;
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
@@ -383,7 +385,7 @@ for (const [name, v] of Object.entries(LEAVING)) {
     const doc = await newDoc(`journey: leave by ${name}`, v.html);
     const { page, frame, context, outside } = await openWatched(doc);
     await page.waitForTimeout(800);
-    if (v.click) { await frame.locator(v.click).waitFor(WAIT).catch(() => {}); await painted(page); await frame.locator(v.click).click({ timeout: 3000 }).catch(() => {}); }
+    if (v.click) { await frame.locator(v.click).waitFor(WAIT).catch(() => {}); await page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); await painted(page); await framePainted(frame); await frame.locator(v.click).click({ timeout: 3000 }).catch(() => {}); }
     await page.waitForTimeout(1200);
     assert.deepEqual(outside, []);
     await context.close();
@@ -409,7 +411,7 @@ test('when a document tries to leave, the frame shows a Herculaneum notice, not 
   for (const [name, v] of Object.entries(NOTICE_CASES)) {
     const doc = await newDoc(`journey: notice ${name}`, v.html);
     const { page, frame, context } = await openWatched(doc);
-    if (v.click) { await frame.locator(v.click).waitFor(WAIT); await painted(page); await frame.locator(v.click).click(WAIT); }
+    if (v.click) { await frame.locator(v.click).waitFor(WAIT); await page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); await painted(page); await framePainted(frame); await frame.locator(v.click).click(WAIT); }
     await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
     await page.getByText('Herculaneum stopped this document from opening another page.', { exact: true }).first().waitFor(WAIT);
     await page.getByRole('button', { name: 'Back to current' }).click();

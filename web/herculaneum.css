@@ -40,7 +40,7 @@ iframe{width:100%;flex:1;border:0;background:#fff;display:block}
 aside{overflow:auto;padding:12px;border:1px solid var(--line);border-radius:var(--r-card);background:var(--surface);box-shadow:0 10px 30px color-mix(in srgb,var(--black) 22%,transparent)}
 .tabs{display:flex;gap:6px;margin-bottom:10px;position:relative}.tabs button{position:relative;z-index:1}.tabs button.on{border-color:transparent}
 .tabs .mark{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:var(--r);pointer-events:none;z-index:0}
-.tabs .lit{position:absolute;inset:0;display:flex;gap:6px;pointer-events:none;z-index:2;color:var(--acc-ink)}
+.tabs .lit{position:absolute;inset:0;display:flex;gap:inherit;pointer-events:none;z-index:2;color:var(--acc-ink)}
 .tabs .tabcopy{font:inherit;padding:3px 10px;border:1px solid transparent;border-radius:var(--r);display:inline-block}
 .tabs .cnt::before{content:" ("}.tabs .cnt::after{content:")"}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:10px;margin:0 0 10px}

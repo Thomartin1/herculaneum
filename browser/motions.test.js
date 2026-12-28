@@ -188,6 +188,9 @@ test('d: the marker slides to the picked tab and the label changes colour under 
   for (const r of rows) { assert.ok(Math.abs(r.mark - r.clip) < 1.2, `the clip starts at ${r.clip}, the marker at ${r.mark}`); assert.ok(Math.abs(r.markW - r.clipW) < 1.2, `the clip is ${r.clipW} wide, the marker ${r.markW}`); }
   const end = await c.page.evaluate(() => { const b = document.querySelector('.tabs button.on'), t = document.querySelector('.tabs').getBoundingClientRect(), m = document.querySelector('.tabs .mark').getBoundingClientRect(); return { tab: b.textContent, d: b.getBoundingClientRect().left - m.left, t: t.left }; });
   assert.match(end.tab, /history/); assert.ok(Math.abs(end.d) < 1.2, 'the marker rests under the picked tab');
+  // The clipped copy of the labels must sit exactly on the real labels, or the picked label reads doubled (user request: the label changes colour under the marker).
+  const off = await c.page.evaluate(() => { const bs = [...document.querySelectorAll('.tabs button')], cs = [...document.querySelectorAll('.tabs .tabcopy')]; return bs.map((b, i) => Math.abs(b.getBoundingClientRect().left - cs[i].getBoundingClientRect().left)); });
+  assert.ok(off.every((d) => d < 0.5), `each copy of a label sits on its tab, off by ${off.map((d) => d.toFixed(1)).join(', ')} px`);
   await finish(c, 'd-sliding-tabs');
 });
 

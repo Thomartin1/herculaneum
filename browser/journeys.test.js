@@ -19,7 +19,7 @@ import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
 import { serverSettings } from '../src/settings.js';
 import { run as adminRun } from '../src/admin.js';
-import { browser as cookieClient } from '../test/helpers.js';
+import { browser as cookieClient, passwordServer } from '../test/helpers.js';
 import { ORBIT, orbitIds, orbitItems, COMMENT_COLOURS, COMMENT_OPTIONS } from '../test/helpers-orbit.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -875,6 +875,27 @@ test('Delete document asks for the exact title; the document then answers 404 to
   assert.equal((await owner.get(`/api/docs/${doc}`)).status, 404);
   assert.equal((await fetch(scratch.base + link)).status, 404);
   await context.close();
+});
+
+test('F70: an invitation to a workspace waits on the home page until the invited person accepts it, then the workspace is theirs', needsClicks, async () => {
+  const w = await passwordServer(['ann', 'dee'], { workspaces: 'multi' });
+  try {
+    const { ann, dee } = w.people;
+    const team = (await ann.post('/api/workspaces', { name: 'Acme crew' })).body.id;
+    assert.equal((await ann.post(`/api/workspaces/${team}/members`, { user: 'dee@acme.com', role: 'member' })).status, 200);
+    const context = await browser.newContext();
+    await context.addCookies(dee.cookies().map((c) => ({ ...c, url: w.base })));
+    const page = await context.newPage();
+    await page.goto(`${w.base}/`);
+    await page.getByRole('heading', { name: 'Invitations' }).waitFor(WAIT);
+    await page.getByText('Acme crew').waitFor(WAIT);
+    assert.deepEqual((await dee.get('/api/workspaces')).body.map((x) => x.name), ["dee's space"], 'not a member before accepting');
+    await page.getByRole('button', { name: 'Accept' }).click();
+    await page.waitForURL(/\/workspaces\?w=/, WAIT);
+    await page.getByRole('heading', { name: 'Acme crew' }).waitFor(WAIT);
+    assert.deepEqual((await dee.get('/api/workspaces')).body.map((x) => x.name).sort(), ['Acme crew', "dee's space"]);
+    await context.close();
+  } finally { w.close(); }
 });
 
 test('Account > Delete my account asks for the address, then signs the person out for good and hides what only they owned', needsClicks, async () => {

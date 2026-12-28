@@ -72,7 +72,16 @@ test('sharing: roles apply, invitations wait for the account, removal is immedia
     const thomas = await signIn(base, 'thomas@example.com', 'Thomas'); const marie = await signIn(base, 'marie@example.com', 'Marie');
     await thomas.post('/api/docs', { title: 'Plan', html: HTML });
     const members = '/api/docs/d1/members';
-    assert.equal((await thomas.post(members, { user: 'Marie@Example.com', role: 'viewer' })).status, 200);
+    const known = await thomas.post(members, { user: 'Marie@Example.com', role: 'viewer' });
+    assert.equal(known.status, 200);
+    assert.deepEqual(known.body, { ok: true });
+    const unknown = await thomas.post(members, { user: 'nobody-yet@example.com', role: 'viewer' });
+    assert.equal(unknown.status, known.status, 'F71: sharing does not reveal whether an address has an account');
+    assert.deepEqual(unknown.body, known.body);
+    await thomas.post(`${members}/remove`, { invite: (await thomas.get(members)).body.invites[0].id });
+    const badKnown = await thomas.post(members, { user: 'marie@example.com', role: 'boss' });
+    const badUnknown = await thomas.post(members, { user: 'nobody-yet@example.com', role: 'boss' });
+    assert.equal(badKnown.status, 400); assert.deepEqual(badUnknown, badKnown, 'F71: a refused role reads the same for both');
     assert.equal((await marie.get('/api/docs/d1')).status, 200);
     assert.equal((await marie.post('/api/docs/d1/comments', { body: 'hi' })).status, 403, 'viewers do not comment');
     assert.equal((await marie.post('/api/docs/d1/edit', { ops: [{ op: 'replace', block: 'b2', html: 'x' }] })).status, 403);
@@ -82,7 +91,7 @@ test('sharing: roles apply, invitations wait for the account, removal is immedia
     assert.equal((await thomas.post(members, { user: 'claude', role: 'commenter', agent: true })).status, 200);
 
     const inv = await thomas.post(members, { user: 'paul@example.com', role: 'commenter' });
-    assert.equal(inv.body.invited, true);
+    assert.deepEqual(inv.body, { ok: true }, 'F71: the same answer as for an address with an account');
     assert.equal((await thomas.get(members)).body.invites[0].email, 'paul@example.com');
     const paul = await signIn(base, 'paul@example.com', 'Paul');
     assert.equal((await paul.post('/api/docs/d1/comments', { body: 'thanks' })).status, 201);
@@ -97,7 +106,8 @@ test('sharing: roles apply, invitations wait for the account, removal is immedia
     assert.equal((await marie.get('/api/docs/d1')).status, 404);
     assert.equal((await thomas.post(`${members}/remove`, { user: view.you })).status, 409);
     assert.equal((await thomas.post(members, { user: 'thomas@example.com', role: 'viewer' })).status, 409);
-    const i2 = (await thomas.post(members, { user: 'zoe@example.com', role: 'viewer' })).body.invite;
+    await thomas.post(members, { user: 'zoe@example.com', role: 'viewer' });
+    const i2 = (await thomas.get(members)).body.invites.find((i) => i.email === 'zoe@example.com').id;
     assert.equal((await thomas.post(`${members}/remove`, { invite: i2 })).status, 200);
     assert.equal((await (await signIn(base, 'zoe@example.com')).get('/api/docs/d1')).status, 404);
     assert.equal(engine.verify('d1').ok, true);

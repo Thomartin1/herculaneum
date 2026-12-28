@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomBytes } from 'node:crypto';
-import { Engine } from './engine.js';
+import { Engine, ROLE_RANK } from './engine.js';
 import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
@@ -290,10 +290,19 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     }
     const wsCode = (out) => (out.ok ? 200 : { forbidden: 403, invalid: 400, quota: 413 }[out.reason] ?? 409);
     const wsMissing = () => send(res, 404, { error: 'no such workspace' });
+    const invitations = () => { const p = workspaces.pending(user, who.email); const n = names(p.map((x) => x.by).filter(Boolean)); return p.map((x) => ({ ...x, byName: x.by ? n[x.by] : null })); };
+    if (req.method === 'GET' && url.pathname === '/api/workspaces/invitations') return send(res, 200, invitations());
+    if (req.method === 'POST' && (url.pathname === '/api/workspaces/invitations/accept' || url.pathname === '/api/workspaces/invitations/decline')) {
+      // Joining is the person's own act: never a terminal's, the machine key's or an agent's.
+      if (who.key || terminal || agent) return send(res, 403, { error: 'do this in the browser' });
+      const b = await readBody(req);
+      const out = url.pathname.endsWith('accept') ? workspaces.accept(user, who.email, String(b.workspace ?? '')) : workspaces.decline(user, who.email, String(b.workspace ?? ''));
+      return send(res, wsCode(out), out);
+    }
     if (req.method === 'GET' && url.pathname === '/workspaces') {
       const list = workspaces.list(user);
       const id = url.searchParams.get('w') ?? list[0]?.id;
-      return sendPage(res, (o) => renderWorkspaces({ list, current: id ? workspaces.view(id, user) : null, mode: settings.mode }, who, { ...o }));
+      return sendPage(res, (o) => renderWorkspaces({ list, current: id ? workspaces.view(id, user) : null, mode: settings.mode, invitations: invitations() }, who, { ...o }));
     }
     if (url.pathname === '/api/workspaces') {
       if (req.method === 'GET') return send(res, 200, workspaces.list(user));
@@ -316,11 +325,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         if (byId) out = workspaces.add(ws, { user: byId.id, role: b.role }, user);
         else if (!isEmail(email)) return send(res, 400, { error: 'add people by email address' });
         else if (!auth.allowed(email)) return send(res, 400, { error: 'this email domain is not allowed here' });
-        else {
-          const u = await auth.findByEmail(email);
-          if (u) { store.ensureUser(u.id, { at: engine.now() }); store.setDisplayName(u.id, u.name); }
-          out = workspaces.add(ws, { email, user: u?.id ?? null, role: b.role }, user);
-        }
+        else out = workspaces.add(ws, { email, role: b.role }, user);
       } else if (sub === 'members' && act === 'remove') out = workspaces.remove(ws, b.invite ? { invite: Number(b.invite) } : { user: String(b.user ?? '') }, user);
       else return send(res, 404, { error: 'not found' });
       return send(res, wsCode(out), out);
@@ -337,7 +342,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent });
     if (req.method === 'GET' && url.pathname === '/') {
       const q = url.searchParams.get('q') ?? '';
-      return sendPage(res, (o) => renderIndex({ docs: find(q), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user) }, who, { legal: !!legal, ...o }));
+      return sendPage(res, (o) => renderIndex({ docs: find(q), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }));
     }
     if (req.method === 'GET' && (r = m(/^\/d\/(\w+)$/))) {
       const d = readable(r[1]);
@@ -436,12 +441,13 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (req.method === 'POST' && sub === 'members' && !a3) { // {user: email or id, role, agent}
         const b = await readBody(req);
         let id = String(b.user ?? '').trim();
+        if (!Object.hasOwn(ROLE_RANK, b.role)) return send(res, 400, { ok: false, reason: 'invalid', message: 'a valid role is required' }); // checked before the account lookup, so the answer never depends on it
         if (id.includes('@')) {
           const email = id.toLowerCase();
           if (!isEmail(email)) return send(res, 400, { error: 'not a valid email address' });
           if (!auth.allowed(email)) return send(res, 400, { error: 'this email domain is not allowed here' });
           const u = await auth.findByEmail(email);
-          if (!u) return reply(engine.invite(d.id, email, b.role, user));
+          if (!u) { const o = engine.invite(d.id, email, b.role, user); return reply(o.ok ? { ok: true } : o); } // the same answer as for an address with an account
           id = u.id;
           store.ensureUser(id, { at: engine.now() }); store.setDisplayName(id, u.name);
         } else if (!b.agent && !d.members[id] && !who.key) return send(res, 400, { error: 'add people by email address' });

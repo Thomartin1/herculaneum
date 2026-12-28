@@ -355,3 +355,22 @@ test('a person\'s pherc session replayed as the session cookie cannot delete the
     assert.doesNotMatch(await accountPage(asCookie), /Delete my account/, 'the replayed terminal session is not');
   } finally { w.close(); }
 });
+
+// F70: joining a workspace is the person's own act, so an agent's or a terminal's session cannot accept or decline for them.
+test('an agent session and a terminal session cannot accept or decline a workspace invitation', async () => {
+  const app = await boot({ HERC_WORKSPACES: 'multi' });
+  try {
+    const thomas = await app.signIn('thomas@example.com'); const marie = await app.signIn('marie@example.com');
+    const team = (await marie.post('/api/workspaces', { name: 'Marie crew' })).body.id;
+    await marie.post(`/api/workspaces/${team}/members`, { user: 'thomas@example.com', role: 'member' });
+    const varro = bearer(app.base, (await deviceSignIn(app.base, thomas, 'agent:Varro')).token);
+    const terminal = bearer(app.base, (await deviceSignIn(app.base, thomas, null)).token);
+    for (const who of [varro, terminal]) for (const verb of ['accept', 'decline']) {
+      assert.equal((await who('POST', `/api/workspaces/invitations/${verb}`, { workspace: team })).status, 403, verb);
+      assert.equal((await thomas.get(`/api/workspaces/${team}`)).status, 404, `${verb} was refused, and the person stays out`);
+    }
+    assert.equal((await thomas.get(`/api/workspaces/${team}`)).status, 404, 'still not a member');
+    assert.deepEqual((await thomas.get('/api/workspaces/invitations')).body.map((o) => o.workspace), [team], 'still offered');
+    assert.equal((await thomas.post('/api/workspaces/invitations/accept', { workspace: team })).status, 200, 'the person can');
+  } finally { app.close(); }
+});

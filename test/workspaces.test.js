@@ -49,13 +49,18 @@ test('several workspaces: each is private; invitations and domains let people in
     assert.equal((await out.post('/api/docs', { title: 'x', html: HTML, workspace: team })).status, 404, 'no writing into a workspace you are not in');
 
     const bob = await s.signIn('bob@acme.com');
-    assert.deepEqual((await spaces(bob)).map((w) => w.name), ['Acme'], 'the domain brought him in, so no space of his own');
+    assert.deepEqual((await spaces(bob)).map((w) => w.name), ["bob's space"], 'F72: the domain does not bring him in, and he still has a space of his own');
+    assert.deepEqual(await titles(bob), []);
+    assert.equal((await bob.post('/api/workspaces/invitations/accept', { workspace: team })).status, 200);
+    assert.deepEqual((await spaces(bob)).map((w) => w.name).sort(), ['Acme', "bob's space"]);
     assert.deepEqual(await titles(bob), ['Team plan']);
 
     // Invited before having an account.
     const inv = await ann.post(`/api/workspaces/${team}/members`, { user: 'Carl@other.org', role: 'member' });
-    assert.equal(inv.body.invited, true);
+    assert.deepEqual(inv.body, { ok: true });
     const carl = await s.signIn('carl@other.org');
+    assert.deepEqual(await titles(carl), [], 'F70: an invitation is not membership');
+    assert.equal((await carl.post('/api/workspaces/invitations/accept', { workspace: team })).status, 200);
     assert.deepEqual(await titles(carl), ['Team plan']);
     assert.equal((await carl.post(`/api/workspaces/${team}/members`, { user: 'zed@other.org' })).status, 403);
     assert.equal((await carl.post(`/api/workspaces/${team}/members/remove`, { user: carl.id })).status, 200, 'anyone can leave');
@@ -67,6 +72,87 @@ test('several workspaces: each is private; invitations and domains let people in
     assert.equal((await bob.post('/api/docs/d1/workspace', { workspace: team })).status, 404);
     assert.equal((await ann.get('/api/docs/d1/verify')).body.ok, true);
     assert.equal((await ann.get('/workspaces')).status, 200);
+  } finally { s.close(); }
+});
+
+test('F70: an account added to a workspace is not a member, and the workspace is not in its list, until it accepts', async () => {
+  const s = await boot({ HERC_WORKSPACES: 'multi' });
+  try {
+    const ann = await s.signIn('ann@acme.com'); const dee = await s.signIn('dee@other.org');
+    const team = (await ann.post('/api/workspaces', { name: 'Acme' })).body.id;
+    const own = await spaces(dee);
+    assert.equal((await ann.post(`/api/workspaces/${team}/members`, { user: 'dee@other.org', role: 'admin' })).status, 200);
+    assert.deepEqual(await spaces(dee), own, 'the workspace is not in her list');
+    assert.equal((await dee.get(`/api/workspaces/${team}`)).status, 404);
+    assert.deepEqual((await ann.get(`/api/workspaces/${team}`)).body.members.map((m) => m.id), [ann.id], 'not a member');
+    const waiting = (await dee.get('/api/workspaces/invitations')).body;
+    assert.deepEqual(waiting.map((o) => [o.workspace, o.name, o.role, o.via, o.byName]), [[team, 'Acme', 'admin', 'invite', 'ann']]);
+    assert.match(String((await dee.get('/workspaces')).body), /Acme/, 'the Workspaces page offers it');
+    // Declining keeps her out, and the offer does not come back.
+    assert.equal((await dee.post('/api/workspaces/invitations/decline', { workspace: team })).status, 200);
+    assert.deepEqual((await dee.get('/api/workspaces/invitations')).body, []);
+    assert.equal((await dee.get(`/api/workspaces/${team}`)).status, 404);
+    assert.equal((await dee.post('/api/workspaces/invitations/accept', { workspace: team })).status, 400, 'nothing left to accept');
+    // Asked again, she accepts and becomes an admin; nobody else can accept for her.
+    await ann.post(`/api/workspaces/${team}/members`, { user: 'dee@other.org', role: 'admin' });
+    const eve = await s.signIn('eve@other.org');
+    assert.equal((await eve.post('/api/workspaces/invitations/accept', { workspace: team })).status, 400);
+    assert.equal((await dee.post('/api/workspaces/invitations/accept', { workspace: team })).status, 200);
+    assert.equal((await dee.get(`/api/workspaces/${team}`)).body.role, 'admin');
+  } finally { s.close(); }
+});
+
+test('F70: the machine key cannot accept an invitation for the person', async () => {
+  const s = await boot({ HERC_WORKSPACES: 'multi' });
+  try {
+    const ann = await s.signIn('ann@acme.com'); const dee = await s.signIn('dee@other.org');
+    const team = (await ann.post('/api/workspaces', { name: 'Acme' })).body.id;
+    await ann.post(`/api/workspaces/${team}/members`, { user: 'dee@other.org' });
+    const asKey = await fetch(`${s.base}/api/workspaces/invitations/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base, authorization: `Bearer ${s.auth.localKey}`, 'x-herc-user': 'dee@other.org' }, body: JSON.stringify({ workspace: team }) });
+    assert.equal(asKey.status, 403);
+    assert.equal((await dee.get(`/api/workspaces/${team}`)).status, 404, 'refused, and still not a member');
+  } finally { s.close(); }
+});
+
+test('F72: the first person to sign in at a domain cannot claim a workspace open to it', async () => {
+  const s = await boot({ HERC_WORKSPACES: 'multi' });
+  try {
+    const owner = await s.signIn('owner@acme.com');
+    const team = (await owner.post('/api/workspaces', { name: 'Acme' })).body.id;
+    await owner.post(`/api/workspaces/${team}`, { joinDomain: 'acme.com' });
+    const mallory = await s.signIn('mallory@acme.com');
+    assert.deepEqual((await spaces(mallory)).map((w) => w.name), ["mallory's space"], 'a workspace of her own, not the owner\'s');
+    assert.equal((await mallory.get(`/api/workspaces/${team}`)).status, 404);
+    assert.deepEqual((await owner.get(`/api/workspaces/${team}`)).body.members.map((m) => m.id), [owner.id]);
+    assert.deepEqual((await mallory.get('/api/workspaces/invitations')).body.map((o) => [o.workspace, o.via]), [[team, 'domain']]);
+    assert.equal((await mallory.post('/api/docs', { title: 'Mine', html: HTML })).status, 201);
+    assert.deepEqual((await mallory.get('/api/docs')).body.map((d) => d.workspace), [(await spaces(mallory))[0].id], 'her page sits in her own space');
+    // Another domain sees nothing, and declining is final.
+    const out = await s.signIn('zed@other.org');
+    assert.deepEqual((await out.get('/api/workspaces/invitations')).body, []);
+    assert.equal((await out.post('/api/workspaces/invitations/accept', { workspace: team })).status, 400);
+    assert.equal((await mallory.post('/api/workspaces/invitations/decline', { workspace: team })).status, 200);
+    assert.deepEqual((await mallory.get('/api/workspaces/invitations')).body, []);
+  } finally { s.close(); }
+});
+
+test('F70: an invitation to someone already in the workspace changes their role only when they accept, and declining keeps them in', async () => {
+  const s = await boot();
+  try {
+    const a = await s.signIn('a@acme.com'); const b = await s.signIn('b@acme.com');
+    await a.post('/api/workspaces/w1/members', { user: 'b@acme.com', role: 'admin' });
+    assert.equal((await b.get('/api/workspaces/w1')).body.role, 'member');
+    assert.equal((await b.post('/api/workspaces/invitations/decline', { workspace: 'w1' })).status, 200);
+    assert.equal((await b.get('/api/workspaces/w1')).body.role, 'member', 'declining does not remove them');
+    assert.deepEqual((await a.get('/api/workspaces/w1')).body.invites, []);
+    await a.post('/api/workspaces/w1/members', { user: 'b@acme.com', role: 'admin' });
+    assert.equal((await b.post('/api/workspaces/invitations/accept', { workspace: 'w1' })).status, 200);
+    assert.equal((await b.get('/api/workspaces/w1')).body.role, 'admin');
+    // Her own invitation as a member cannot demote the last admin.
+    await b.post('/api/workspaces/w1/members', { user: 'a@acme.com', role: 'member' });
+    await a.post('/api/workspaces/w1/members/remove', { user: b.id });
+    await a.post('/api/workspaces/w1/members', { user: 'a@acme.com', role: 'member' });
+    assert.equal((await a.post('/api/workspaces/invitations/accept', { workspace: 'w1' })).status, 409);
   } finally { s.close(); }
 });
 

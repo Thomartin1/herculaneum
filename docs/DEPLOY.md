@@ -172,7 +172,7 @@ git pull
 docker compose up -d --build
 docker compose exec app node src/admin.js check       # every document replays to what is stored
 ```
-After a change to `deploy/caddy-config.sh` (the proxy's configuration), run `docker compose -f compose.cloud.yaml up -d --force-recreate caddy`: Compose recreates Caddy only when `compose.cloud.yaml` changes, so the script's edit does not reach the running proxy otherwise.
+After any change to `compose.cloud.yaml` or `deploy/caddy-config.sh`, run `docker compose -f compose.cloud.yaml up -d --force-recreate caddy`. Compose does not restart Caddy when only the script changes, and the script is read only at start, so an edit reaches the running proxy only through this command.
 The database upgrades itself at start and keeps a copy (`herculaneum.db.before-v<N>`, delete it once satisfied: it
 takes as much space as the database). An older version refuses a newer database, so going back means restoring.
 

@@ -135,7 +135,9 @@ test('F75: a chunked body over 5 MB is answered 413 while it is still being sent
     const MB = Buffer.alloc(1024 * 1024, 'x');
     const answered = await new Promise((resolve, reject) => {
       const req = ask('/api/docs/upload', 'POST', { 'content-type': 'application/json', origin: s.base, cookie });
-      let end = false; let text = ''; let status;
+      let end = false; let text = ''; let status; let sent = false; let closed = false;
+      const done = () => { if (sent && closed) resolve({ status, text, end }); };
+      req.on('finish', () => { sent = true; done(); });
       req.on('error', reject);
       req.on('response', (res) => {
         status = res.statusCode; res.on('data', (c) => { text += c; });
@@ -143,7 +145,7 @@ test('F75: a chunked body over 5 MB is answered 413 while it is still being sent
         const onTime = setTimeout(() => reject(new Error('no answer yet')), 10_000); onTime.unref();
         // The answer is here with the body unfinished: now send two more megabytes and close the request.
         req.write(MB, () => req.write(MB, () => req.end('"}')));
-        res.on('close', () => { clearTimeout(onTime); resolve({ status, text, end }); });
+        res.on('close', () => { clearTimeout(onTime); closed = true; done(); });
       });
       req.write('{"filename":"a.html","html":"');
       for (let i = 0; i < 6; i++) req.write(MB);

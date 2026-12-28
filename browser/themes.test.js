@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchChrome } from './launch.js';
 import { startScratch } from '../scripts/try.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
@@ -41,7 +41,7 @@ before(async () => {
   const visit = (await ann.post('/api/docs', { title: 'Site visit', html: '<h1>Site visit</h1><p>We meet at the north gate at nine.</p>' })).body.id;
   doc2.hostedLink = new URL((await ann.post(`/api/docs/${visit}/access`, { link: true })).body.link).pathname;
   accounts = await passwordServer(['dee']); // Account > Delete my account is offered only off local mode and outside the CLI
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await launchChrome();
   const review = scratch.docs.find((d) => d.file === 'review.html');
   doc = review.id;
   // A document with a script of its own gets the script note above it; this one loads nothing from outside, so the page's console stays quiet.

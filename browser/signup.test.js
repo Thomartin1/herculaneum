@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { chromium } from 'playwright-core';
+import { launchChrome } from './launch.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
 import { serverSettings } from '../src/settings.js';
@@ -32,7 +32,7 @@ before(async () => {
   }
   app = await startServer({ port: 0, config: authConfig(env(LIVE ? PASS_SECRET : 'secret', verifyUrl)), settings: SETTINGS, mailer: async (m) => mail.push(m) });
   base = `http://127.0.0.1:${app.port}`;
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await launchChrome();
 });
 after(async () => { await browser?.close(); app?.server.close(); verifier?.close(); });
 

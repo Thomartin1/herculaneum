@@ -17,9 +17,8 @@ import { chromium, firefox, webkit } from 'playwright-core';
 import { startScratch, signIn } from '../scripts/try.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
-import { serverSettings } from '../src/settings.js';
 import { run as adminRun } from '../src/admin.js';
-import { browser as cookieClient } from '../test/helpers.js';
+import { browser as cookieClient, passwordServer } from '../test/helpers.js';
 import { ORBIT, orbitIds, orbitItems, COMMENT_COLOURS, COMMENT_OPTIONS } from '../test/helpers-orbit.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -878,34 +877,24 @@ test('Delete document asks for the exact title; the document then answers 404 to
 });
 
 test('F70: an invitation to a workspace waits on the home page until the invited person accepts it, then the workspace is theirs', needsClicks, async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-invite-'));
-  const env = { HERC_PASSWORD: '1', HERC_DATA: dir };
-  const app = await startServer({ port: 0, dataDir: dir, dbFile: path.join(dir, 'herculaneum.db'), config: authConfig(env), settings: serverSettings({ HERC_WORKSPACES: 'multi' }) });
-  const base = `http://127.0.0.1:${app.port}`;
+  const w = await passwordServer(['ann', 'dee'], { workspaces: 'multi' });
   try {
-    const said = [];
-    const client = async (email, name) => {
-      await adminRun(['add-user', email, name], { env: { ...env, PORT: String(app.port) }, out: (x) => said.push(x) });
-      const c = cookieClient(base);
-      assert.equal((await c.post('/api/auth/sign-in/email', { email, password: said.at(-1).password })).status, 200);
-      return c;
-    };
-    const ann = await client('ann@acme.com', 'Ann'); const dee = await client('dee@acme.com', 'Dee');
+    const { ann, dee } = w.people;
     const team = (await ann.post('/api/workspaces', { name: 'Acme crew' })).body.id;
     assert.equal((await ann.post(`/api/workspaces/${team}/members`, { user: 'dee@acme.com', role: 'member' })).status, 200);
     const context = await browser.newContext();
-    await context.addCookies(dee.cookies().map((c) => ({ ...c, url: base })));
+    await context.addCookies(dee.cookies().map((c) => ({ ...c, url: w.base })));
     const page = await context.newPage();
-    await page.goto(`${base}/`);
+    await page.goto(`${w.base}/`);
     await page.getByRole('heading', { name: 'Invitations' }).waitFor(WAIT);
     await page.getByText('Acme crew').waitFor(WAIT);
-    assert.deepEqual((await dee.get('/api/workspaces')).body.map((w) => w.name), ["Dee's space"], 'not a member before accepting');
+    assert.deepEqual((await dee.get('/api/workspaces')).body.map((x) => x.name), ["dee's space"], 'not a member before accepting');
     await page.getByRole('button', { name: 'Accept' }).click();
     await page.waitForURL(/\/workspaces\?w=/, WAIT);
     await page.getByRole('heading', { name: 'Acme crew' }).waitFor(WAIT);
-    assert.deepEqual((await dee.get('/api/workspaces')).body.map((w) => w.name).sort(), ['Acme crew', "Dee's space"]);
+    assert.deepEqual((await dee.get('/api/workspaces')).body.map((x) => x.name).sort(), ['Acme crew', "dee's space"]);
     await context.close();
-  } finally { app.server.close(); }
+  } finally { w.close(); }
 });
 
 test('Account > Delete my account asks for the address, then signs the person out for good and hides what only they owned', needsClicks, async () => {

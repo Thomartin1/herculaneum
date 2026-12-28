@@ -43,16 +43,16 @@ export class Workspaces {
     });
   }
 
-  /** What this person may accept: invitations to their address, and workspaces open to their domain. Neither makes them a member. */
+  /** What this person may accept: invitations to their address, and workspaces open to their domain. Neither makes anyone a member before they accept. */
   pending(user, email) {
     if (!email) return [];
     const s = this.store;
     const out = [];
     const seen = new Set();
     for (const i of s.workspaceInvitesFor(String(email).toLowerCase())) {
-      if (s.workspaceRole(i.workspaceId, user) || !s.getWorkspace(i.workspaceId)) continue;
-      seen.add(i.workspaceId);
-      out.push({ workspace: i.workspaceId, name: s.getWorkspace(i.workspaceId).name, role: i.role, by: i.by, via: 'invite' });
+      if (!s.getWorkspace(i.workspaceId)) continue;
+      seen.add(i.workspaceId); // a current member is offered it too: accepting applies the role, so an invitation never lingers unresolved
+      out.push({ workspace: i.workspaceId, name: s.getWorkspace(i.workspaceId).name, role: i.role, by: i.by, via: 'invite', member: !!s.workspaceRole(i.workspaceId, user) });
     }
     const domain = domainOf(email);
     if (domain && this.mode === 'multi') {
@@ -65,6 +65,7 @@ export class Workspaces {
   accept(user, email, ws) {
     const o = this.pending(user, email).find((x) => x.workspace === ws);
     if (!o) return no('invalid', 'no such invitation');
+    if (o.member && o.role !== 'admin' && this._lastAdmin(ws, user)) return no('last-owner', 'a workspace needs at least one admin');
     this.store.tx(() => {
       this.store.putWorkspaceMember(ws, user, o.role, this.now());
       this._log(ws, user, 'workspace.join', { user, via: o.via });
@@ -74,9 +75,10 @@ export class Workspaces {
   }
   /** Recorded as removed, so that neither the invitation nor the domain offers it again. */
   decline(user, email, ws) {
-    if (!this.pending(user, email).some((x) => x.workspace === ws)) return no('invalid', 'no such invitation');
+    const o = this.pending(user, email).find((x) => x.workspace === ws);
+    if (!o) return no('invalid', 'no such invitation');
     this.store.tx(() => {
-      this.store.putWorkspaceMember(ws, user, 'removed', this.now());
+      if (!o.member) this.store.putWorkspaceMember(ws, user, 'removed', this.now()); // a current member stays one
       this._log(ws, user, 'workspace.decline', { user });
       for (const i of this.store.workspaceInvitesFor(String(email).toLowerCase())) if (i.workspaceId === ws) this.store.deleteWorkspaceInvite(i.id);
     });

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomBytes } from 'node:crypto';
-import { Engine } from './engine.js';
+import { Engine, ROLE_RANK } from './engine.js';
 import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
@@ -435,6 +435,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (req.method === 'POST' && sub === 'members' && !a3) { // {user: email or id, role, agent}
         const b = await readBody(req);
         let id = String(b.user ?? '').trim();
+        if (!Object.hasOwn(ROLE_RANK, b.role)) return send(res, 400, { ok: false, reason: 'invalid', message: 'a valid role is required' }); // checked before the account lookup, so the answer never depends on it
         if (id.includes('@')) {
           const email = id.toLowerCase();
           if (!isEmail(email)) return send(res, 400, { error: 'not a valid email address' });

@@ -51,7 +51,7 @@ export function Workspaces({ who, theme, list = [], current = null, mode = 'sing
           <ul className="list">{current.members.map(person)}{current.invites.map((i) => <li key={`i${i.id}`}>{i.email}{' '}<span className="badge">{`invited as ${i.role}`}</span>{' '}<button onClick={() => done(`/api/workspaces/${W}/members/remove`, { invite: Number(i.id) })}>Cancel</button></li>)}</ul>
           {admin ? <><h3>Add someone</h3>
             <form className="row" onSubmit={(ev) => { ev.preventDefault(); done(`/api/workspaces/${W}/members`, { user: email, role }); }}><input id="email" type="email" required placeholder="Email address" aria-label="Email address" value={email} onChange={(ev) => setEmail(ev.target.value)} /><select id="role" aria-label="Role" value={role} onChange={(ev) => setRole(ev.target.value)}><option>member</option><option>admin</option></select><button className="primary">Add</button></form>
-            <p><small>No email is sent. They see the invitation in the app when they sign in with this address, and join once they accept.</small></p>
+            <p><small>{mode === 'multi' ? 'No email is sent. They see the invitation in the app when they sign in with this address, and join once they accept.' : 'No email is sent. They see the invitation in the app, and the role applies once they accept.'}</small></p>
             <h3>Settings</h3>
             <form onSubmit={(ev) => { ev.preventDefault(); done(`/api/workspaces/${W}`, { name, ...(mode === 'multi' ? { joinDomain: domain } : {}) }); }}>
               <p><label>Name <input id="name" maxLength={80} required value={name} onChange={(ev) => setName(ev.target.value)} /></label></p>

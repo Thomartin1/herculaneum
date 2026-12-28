@@ -87,7 +87,7 @@ test('F70: an account added to a workspace is not a member, and the workspace is
     assert.deepEqual((await ann.get(`/api/workspaces/${team}`)).body.members.map((m) => m.id), [ann.id], 'not a member');
     const waiting = (await dee.get('/api/workspaces/invitations')).body;
     assert.deepEqual(waiting.map((o) => [o.workspace, o.name, o.role, o.via, o.byName]), [[team, 'Acme', 'admin', 'invite', 'ann']]);
-    assert.match((await dee.get('/workspaces')).text ?? JSON.stringify((await dee.get('/workspaces')).body), /Acme/);
+    assert.match(String((await dee.get('/workspaces')).body), /Acme/, 'the Workspaces page offers it');
     // Declining keeps her out, and the offer does not come back.
     assert.equal((await dee.post('/api/workspaces/invitations/decline', { workspace: team })).status, 200);
     assert.deepEqual((await dee.get('/api/workspaces/invitations')).body, []);
@@ -126,13 +126,33 @@ test('F72: the first person to sign in at a domain cannot claim a workspace open
     assert.deepEqual((await owner.get(`/api/workspaces/${team}`)).body.members.map((m) => m.id), [owner.id]);
     assert.deepEqual((await mallory.get('/api/workspaces/invitations')).body.map((o) => [o.workspace, o.via]), [[team, 'domain']]);
     assert.equal((await mallory.post('/api/docs', { title: 'Mine', html: HTML })).status, 201);
-    assert.deepEqual((await owner.get(`/api/workspaces/${team}`)).status, 200, 'the owner keeps theirs');
+    assert.deepEqual((await mallory.get('/api/docs')).body.map((d) => d.workspace), [(await spaces(mallory))[0].id], 'her page sits in her own space');
     // Another domain sees nothing, and declining is final.
     const out = await s.signIn('zed@other.org');
     assert.deepEqual((await out.get('/api/workspaces/invitations')).body, []);
     assert.equal((await out.post('/api/workspaces/invitations/accept', { workspace: team })).status, 400);
     assert.equal((await mallory.post('/api/workspaces/invitations/decline', { workspace: team })).status, 200);
     assert.deepEqual((await mallory.get('/api/workspaces/invitations')).body, []);
+  } finally { s.close(); }
+});
+
+test('F70: an invitation to someone already in the workspace changes their role only when they accept, and declining keeps them in', async () => {
+  const s = await boot();
+  try {
+    const a = await s.signIn('a@acme.com'); const b = await s.signIn('b@acme.com');
+    await a.post('/api/workspaces/w1/members', { user: 'b@acme.com', role: 'admin' });
+    assert.equal((await b.get('/api/workspaces/w1')).body.role, 'member');
+    assert.equal((await b.post('/api/workspaces/invitations/decline', { workspace: 'w1' })).status, 200);
+    assert.equal((await b.get('/api/workspaces/w1')).body.role, 'member', 'declining does not remove them');
+    assert.deepEqual((await a.get('/api/workspaces/w1')).body.invites, []);
+    await a.post('/api/workspaces/w1/members', { user: 'b@acme.com', role: 'admin' });
+    assert.equal((await b.post('/api/workspaces/invitations/accept', { workspace: 'w1' })).status, 200);
+    assert.equal((await b.get('/api/workspaces/w1')).body.role, 'admin');
+    // Her own invitation as a member cannot demote the last admin.
+    await b.post('/api/workspaces/w1/members', { user: 'a@acme.com', role: 'member' });
+    await a.post('/api/workspaces/w1/members/remove', { user: b.id });
+    await a.post('/api/workspaces/w1/members', { user: 'a@acme.com', role: 'member' });
+    assert.equal((await a.post('/api/workspaces/invitations/accept', { workspace: 'w1' })).status, 409);
   } finally { s.close(); }
 });
 

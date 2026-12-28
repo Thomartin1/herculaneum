@@ -79,6 +79,9 @@ test('sharing: roles apply, invitations wait for the account, removal is immedia
     assert.equal(unknown.status, known.status, 'F71: sharing does not reveal whether an address has an account');
     assert.deepEqual(unknown.body, known.body);
     await thomas.post(`${members}/remove`, { invite: (await thomas.get(members)).body.invites[0].id });
+    const badKnown = await thomas.post(members, { user: 'marie@example.com', role: 'boss' });
+    const badUnknown = await thomas.post(members, { user: 'nobody-yet@example.com', role: 'boss' });
+    assert.equal(badKnown.status, 400); assert.deepEqual(badUnknown, badKnown, 'F71: a refused role reads the same for both');
     assert.equal((await marie.get('/api/docs/d1')).status, 200);
     assert.equal((await marie.post('/api/docs/d1/comments', { body: 'hi' })).status, 403, 'viewers do not comment');
     assert.equal((await marie.post('/api/docs/d1/edit', { ops: [{ op: 'replace', block: 'b2', html: 'x' }] })).status, 403);

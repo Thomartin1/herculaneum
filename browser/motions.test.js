@@ -269,6 +269,11 @@ test('g: a confirm, a prompt and a refusal are shown in the page, Escape cancels
   const dlg = c.page.getByRole('dialog', { name: 'Confirm' });
   await dlg.waitFor(WAIT);
   assert.match(await dlg.innerText(), /Remove Commenter from this document\?/);
+  // Tab and Shift+Tab loop inside the open dialog: it replaces a browser pop-up, which holds focus the same way.
+  for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
+    await c.page.keyboard.press(key);
+    assert.ok(await c.page.evaluate(() => !!document.activeElement.closest('[role=dialog]')), `focus stays in the dialog after ${key}`);
+  }
   await c.page.keyboard.press('Escape');
   await dlg.waitFor({ state: 'detached', ...WAIT });
   assert.equal(await c.page.evaluate(() => document.activeElement && document.activeElement.textContent), 'Remove', 'focus goes back to the button that asked');

@@ -281,14 +281,11 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     }
     const wsCode = (out) => (out.ok ? 200 : { forbidden: 403, invalid: 400, quota: 413 }[out.reason] ?? 409);
     const wsMissing = () => send(res, 404, { error: 'no such workspace' });
-    const consent = () => { // joining is the person's own act: never an agent's or a terminal's
-      if (who.key || terminal || agent) return send(res, 403, { error: 'do this in the browser' });
-      return null;
-    };
     const invitations = () => { const p = workspaces.pending(user, who.email); const n = names(p.map((x) => x.by).filter(Boolean)); return p.map((x) => ({ ...x, byName: x.by ? n[x.by] : null })); };
     if (req.method === 'GET' && url.pathname === '/api/workspaces/invitations') return send(res, 200, invitations());
     if (req.method === 'POST' && (url.pathname === '/api/workspaces/invitations/accept' || url.pathname === '/api/workspaces/invitations/decline')) {
-      const refused = consent(); if (refused) return refused;
+      // Joining is the person's own act: never a terminal's, the machine key's or an agent's.
+      if (who.key || terminal || agent) return send(res, 403, { error: 'do this in the browser' });
       const b = await readBody(req);
       const out = url.pathname.endsWith('accept') ? workspaces.accept(user, who.email, String(b.workspace ?? '')) : workspaces.decline(user, who.email, String(b.workspace ?? ''));
       return send(res, wsCode(out), out);

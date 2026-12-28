@@ -121,25 +121,45 @@ test('F75: a page over 5 MB gets the app\'s own 413 with its message, on upload 
   } finally { s.close(); }
 });
 
-// F75 again, for a body that says no length (chunked): the server must answer while the body is still arriving, not after.
-test('F75: a chunked body over 5 MB is answered 413 before the sender has finished', async () => {
+// F75 again, for a body that announces no length (chunked). The proxy's 502 came from the server cutting the connection around its answer,
+// so this sender keeps the request open until the answer arrives, then goes on sending: it must see the 413 before it has finished,
+// meet no write error, and find its connection still usable.
+test('F75: a chunked body over 5 MB is answered 413 while it is still being sent, and the connection stays usable', async () => {
   const s = await boot();
   try {
     const r0 = await fetch(`${s.base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base }, body: JSON.stringify({ email: 'a@acme.com' }) });
     const cookie = r0.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
     const url = new URL(s.base);
-    const out = await new Promise((resolve, reject) => {
-      const req = http.request({ host: url.hostname, port: url.port, method: 'POST', path: '/api/docs/upload', headers: { 'content-type': 'application/json', origin: s.base, cookie } }, (res) => {
-        let t = ''; res.on('data', (c) => { t += c; }); res.on('end', () => resolve({ status: res.statusCode, body: t, sent }));
-      });
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const ask = (path, method, headers) => http.request({ host: url.hostname, port: url.port, method, path, headers, agent });
+    const MB = Buffer.alloc(1024 * 1024, 'x');
+    const answered = await new Promise((resolve, reject) => {
+      const req = ask('/api/docs/upload', 'POST', { 'content-type': 'application/json', origin: s.base, cookie });
+      let end = false; let text = ''; let status;
       req.on('error', reject);
-      let sent = 0; const chunk = Buffer.alloc(1024 * 1024, 'x');
+      req.on('response', (res) => {
+        status = res.statusCode; res.on('data', (c) => { text += c; });
+        res.on('end', () => { end = true; });
+        const onTime = setTimeout(() => reject(new Error('no answer yet')), 10_000); onTime.unref();
+        // The answer is here with the body unfinished: now send two more megabytes and close the request.
+        req.write(MB, () => req.write(MB, () => req.end('"}')));
+        res.on('close', () => { clearTimeout(onTime); resolve({ status, text, end }); });
+      });
       req.write('{"filename":"a.html","html":"');
-      const push = () => { if (sent >= 12 || req.destroyed) return req.end('"}'); sent++; if (req.write(chunk)) setImmediate(push); else req.once('drain', push); };
-      push();
+      for (let i = 0; i < 6; i++) req.write(MB);
     });
-    assert.equal(out.status, 413);
-    assert.match(JSON.parse(out.body).error, /body too large/);
+    assert.equal(answered.status, 413);
+    assert.match(JSON.parse(answered.text).error, /body too large/);
+    assert.equal(answered.end, true, 'the answer arrived whole');
+    const again = await new Promise((resolve, reject) => {
+      const req = ask('/health', 'GET', {});
+      req.on('error', reject);
+      req.on('response', (res) => { res.resume(); res.on('end', () => resolve({ status: res.statusCode, reused: req.reusedSocket })); });
+      req.end();
+    });
+    assert.equal(again.status, 200);
+    assert.equal(again.reused, true, 'the connection was not cut: the next request used it');
+    agent.destroy();
   } finally { s.close(); }
 });
 

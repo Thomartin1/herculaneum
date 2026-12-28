@@ -101,7 +101,7 @@ test('which settings open the server to strangers', async () => {
   assert.ok(serverSettings({ HERC_WORKSPACES: 'multi' }).limits.docs > 0);
 });
 
-// Alpha review F77: a link verified by GET let another site sign a visitor into the attacker's account (login CSRF). HERC-108's page only opens on GET.
+// Alpha review F77: a link verified by GET let another site sign a visitor into the attacker's account (login CSRF). Now the emailed link's page only opens on GET, and the password is set by a same-site POST.
 test('F77: opening the emailed link signs no one in, and a cross-site POST to the completion is refused without using the link up', async () => {
   const mail = [];
   const config = authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'h@acme.com', ALLOWED_DOMAINS: 'acme.com', HERC_PWNED: '0' });

@@ -252,7 +252,7 @@ test('Account lists the terminals and tokens: a token made there is shown once, 
   assert.equal(await page.locator('#secret').count(), 0, 'after a reload the secret is not shown again');
   assert.doesNotMatch(await page.locator('#tokens').innerText(), new RegExp(secret));
   await page.getByRole('button', { name: 'Revoke lecteur du soir' }).click();
-  await page.locator('#no-tokens').waitFor(WAIT);
+  await row.waitFor({ state: 'detached', ...WAIT });
   assert.equal(await bearer(secret), 401, 'Revoke stops it at once');
   await context.close();
 });

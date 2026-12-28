@@ -60,7 +60,8 @@ export function authConfig(env = process.env) {
     ? { issuer: s('OIDC_ISSUER').replace(/\/$/, ''), clientId: s('OIDC_CLIENT_ID'), clientSecret: s('OIDC_CLIENT_SECRET') || undefined, name: s('OIDC_NAME') || 'your company account', trustEmail: s('OIDC_TRUST_EMAIL') === '1' }
     : null;
   const claude = pair('CLAUDE_CLIENT_ID', 'CLAUDE_CLIENT_SECRET') ? { clientId: s('CLAUDE_CLIENT_ID'), clientSecret: s('CLAUDE_CLIENT_SECRET') } : null;
-  const smtp = pair('SMTP_URL', 'MAIL_FROM') ? { url: s('SMTP_URL'), from: s('MAIL_FROM') } : null;
+  const smtp = pair('SMTP_URL', 'MAIL_FROM') ? { url: s('SMTP_URL'), from: s('MAIL_FROM'), replyTo: s('MAIL_REPLY_TO') || undefined } : null;
+  if (smtp?.replyTo && !/^[^@\s<>,;]+@[^@\s<>,;]+$/.test(smtp.replyTo)) throw new Error('MAIL_REPLY_TO must be one email address');
   const password = s('HERC_PASSWORD') === '1';
   const turnstile = pair('HERC_TURNSTILE_SITE_KEY', 'HERC_TURNSTILE_SECRET')
     ? { siteKey: s('HERC_TURNSTILE_SITE_KEY'), secret: s('HERC_TURNSTILE_SECRET'), verifyUrl: s('HERC_TURNSTILE_VERIFY_URL') || undefined }
@@ -152,7 +153,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   db.exec('CREATE TABLE IF NOT EXISTS herc_attempts (email TEXT PRIMARY KEY, failures INTEGER NOT NULL, since INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)');
   const localKey = config.local ? keyFile(dataDir, 'local.key') : null;
   const allowed = (email) => !config.domains.length || config.domains.includes(cleanEmail(email).split('@')[1]);
-  const send = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from)) : null;
+  const send = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null;
   const passwordSignIn = config.password || !!send;
   const sent = new Map(); // address -> times, so that nobody's inbox can be flooded
   const tooMany = (email) => {

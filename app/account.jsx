@@ -32,9 +32,9 @@ function Tokens({ onError }) {
     <section id="tokens"><h3>Terminals and tokens</h3>
       <p><small>A token lets pherc or an agent act for you until its end date. It is not renewed by use. Revoke one and it stops at once.</small></p>
       {list === null ? <p>Loading…</p> : list.length === 0 ? <p id="no-tokens">You hold no tokens.</p> : <>
-        <table className="tokens"><thead><tr><th>Name</th><th>Kind</th><th>Ends</th><th>Last used</th><th>Made by</th><th /></tr></thead><tbody>
-          {list.map((t) => <tr key={t.id} data-token={t.name}><td>{t.name} <small>…{t.last4}</small></td><td>{KIND[t.kind]}</td><td>{dayText(t.ends)}</td>
-            <td>{t.lastUsed ? <>{when(t.lastUsed)}<br /><small>{t.lastAddress}</small></> : 'never'}</td><td><small>{t.madeBy}<br />{when(t.created)}</small></td>
+        <table className="tokens" style={{ width: '100%', fontSize: '0.85em' }}><thead><tr><th>Name</th><th>Kind</th><th>Ends</th><th>Last used</th><th /></tr></thead><tbody>
+          {list.map((t) => <tr key={t.id} data-token={t.name}><td>{t.name} <small>…{t.last4}</small><br /><small title={`made ${when(t.created)}`}>{t.madeBy}</small></td><td>{KIND[t.kind]}</td><td style={{ whiteSpace: 'nowrap' }}>{dayText(t.ends)}</td>
+            <td>{t.lastUsed ? <>{when(t.lastUsed)}<br /><small>{t.lastAddress}</small></> : 'never'}</td>
             <td><button onClick={() => revoke(t.id)} aria-label={`Revoke ${t.name}`}>Revoke</button></td></tr>)}</tbody></table>
         <p><button className="danger" onClick={revokeAll}>Revoke all</button></p></>}
       {secret ? <div id="new-token" role="status"><p>Copy this token now: it is shown once and cannot be read again. It ends on {dayText(secret.ends)}.</p><p><code id="secret">{secret.value}</code></p></div> : null}

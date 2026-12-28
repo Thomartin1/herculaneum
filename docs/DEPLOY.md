@@ -20,6 +20,22 @@ Then open http://localhost:4180. Only this machine can reach it. Without Docker,
 
 Caddy obtains and renews the certificate. From here on, add `-f compose.cloud.yaml` to every `docker compose` command.
 
+### The www host
+
+If the domain's `www` name has a DNS record pointing at the server, set `HERC_WWW_HOST` in `.env` to that name, without `https://`. Caddy then gives it its own certificate and answers every request on it with a permanent redirect to `HERC_DOMAIN`. Leave `HERC_WWW_HOST` empty when there is no such record: without the setting, Caddy serves only the main address, and a `www` record left without it shows a certificate error in the browser. The name lives only in `.env`, never in a tracked file. After a change, check from outside that `https://<www name>/` gives a valid certificate and redirects to the main address.
+
+### Mail authentication (SPF, DKIM, DMARC)
+
+Sign-in links and backup alerts are sent from the domain, so the domain's DNS must say which senders are allowed to use it:
+
+- **SPF:** a TXT record at the domain naming the mail host, and ending in `-all`. It lists the servers allowed to send for the domain. SPF checks the envelope sender and fails on forwarded mail, so DKIM is needed as well.
+- **DKIM:** the mail host signs each message with a key whose public half is a TXT record under the selector the host names. Check that the host publishes it and that its mail passes DKIM.
+- **DMARC:** a TXT record at `_dmarc.<domain>`. Its policy (`p=`) says what receivers do with mail that fails alignment; `rua=` names the address that receives the daily aggregate reports.
+
+The alpha's policy is `p=none` (report only: receivers report on mail that fails but do not act on it), and its record has no `rua`, so no reports are requested yet. The first step adds `rua=mailto:<address>` to the record; that is a DNS change, and the week of reports starts when it is live. Use an address at the domain: most receivers ignore a `rua` address at another domain unless that domain publishes a record `<domain>._report._dmarc.<other domain>` that accepts the reports. After at least a week of reports at that address, read them: sign-in mail and backup alerts must pass SPF and DKIM, both aligned with the domain. Only then is the record changed to `p=quarantine` and read back from outside. `p=reject` is planned for mid-February 2027, on the same condition. Reports are XML from the receivers; read them for the sending sources with a failing `dkim` or `spf` result that are not the server's own mail, before changing the policy.
+
+Read the record from outside with `dig +short TXT _dmarc.<domain>`, and check SPF and DKIM the same way. A change to any of them is a DNS change, made by the person who runs the domain, and the record is read back after it.
+
 Caddy runs on the machine's own network (`network_mode: host`) and the app is published on `127.0.0.1:4180` only. Behind Docker's port forwarding, every IPv6 visitor reached the app as the bridge's gateway address, so all of them shared each per-address limit. The server counts an IPv6 visitor under its /64; IPv4 is counted per address. After a deploy, check that two IPv6 addresses of one /64 share a limit and that a visitor's address on a session is theirs, not `172.x.0.1`.
 
 The alpha server runs in a data centre in Paris, France, in the EU zone read from the instance's metadata on 27 Dec 2026, so the privacy page's "the server is in France" holds for it.
@@ -118,7 +134,7 @@ Changes reach `main` of the public repository by pull request (see the README, "
 
 The update and the nightly backup share one lock, so they never overlap. A backup names its copy when it gets the lock, to the second, so a backup that waited for an update never replaces the copy the update took before installing. The 80 % disk check stays in the backup, which every update runs first.
 
-Setting it up on a server (needs `cosign` 3.x, `curl`, `python3` and the backup's set-up already in place). A release replaces only the app image, never the server's copy of the repository: `compose.cloud.yaml`, the Caddy service and the `deploy/` scripts and units are those of the copy, so first bring the copy to a version whose `compose.cloud.yaml` has the `HERC_IMAGE` line (otherwise the update restarts the old image, sees it is not the new one and rolls back), and repeat that by hand when a release changes those files. The copy can be a git checkout or the tag's files unpacked from `git archive`; keep `.env`. An update restarts only the app, so after it, recreate Caddy if `compose.cloud.yaml` changed it: `docker compose -f compose.cloud.yaml up -d --no-deps caddy`.
+Setting it up on a server (needs `cosign` 3.x, `curl`, `python3` and the backup's set-up already in place). A release replaces only the app image, never the server's copy of the repository: `compose.cloud.yaml`, the Caddy service and the `deploy/` scripts and units are those of the copy, so first bring the copy to a version whose `compose.cloud.yaml` has the `HERC_IMAGE` line (otherwise the update restarts the old image, sees it is not the new one and rolls back), and repeat that by hand when a release changes those files. The copy can be a git checkout or the tag's files unpacked from `git archive`; keep `.env`. An update restarts only the app, so after it, recreate Caddy if `compose.cloud.yaml` or `deploy/caddy-config.sh` changed: `docker compose -f compose.cloud.yaml up -d --force-recreate caddy`.
 
 cosign comes as one binary from its releases on GitHub. Check it against the SHA-256 that the release's `cosign_checksums.txt` lists (3.1.7 is shown here):
 ```
@@ -158,6 +174,7 @@ git pull
 docker compose up -d --build
 docker compose exec app node src/admin.js check       # every document replays to what is stored
 ```
+After any change to `compose.cloud.yaml` or `deploy/caddy-config.sh`, run `docker compose -f compose.cloud.yaml up -d --force-recreate caddy`. Compose does not restart Caddy when only the script changes, and the script is read only at start, so an edit reaches the running proxy only through this command.
 The database upgrades itself at start and keeps a copy (`herculaneum.db.before-v<N>`, delete it once satisfied: it
 takes as much space as the database). An older version refuses a newer database, so going back means restoring.
 

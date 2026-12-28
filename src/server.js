@@ -449,7 +449,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         const ps = engine.listProposals(d.id, null);
         return send(res, 200, names([...Object.keys(d.members), ...engine.history(d.id).map((x) => x.author), ...store.listComments(d.id).map((c) => c.author), ...ps.flatMap((p) => [p.author, p.requester]), ...store.auditActors(d.id)]));
       }
-      if (req.method === 'GET' && sub === 'members') return send(res, 200, await memberView(d, user, collections(), agent));
+      if (req.method === 'GET' && sub === 'members') return send(res, 200, await memberView(d, user, collections(), agent || who.token?.kind === 'read'));
       if (req.method === 'GET' && sub === 'people') return send(res, 200, engine.people(d.id));
       if (sub === 'access') {
         if (engine.roleOf(d, user) !== 'owner') return send(res, 403, { ok: false, reason: 'forbidden' });

@@ -230,7 +230,7 @@ test('the approval page names the agent and what it may do; once approved, its c
   await context.close();
 });
 
-// Personal tokens (HERC-106 part 2): the person sees, makes and revokes them on the Account page.
+// Personal tokens: the person sees, makes and revokes them on the Account page.
 test('Account lists the terminals and tokens: a token made there is shown once, listed with its end date, and Revoke stops it at once', needsClicks, async () => {
   const doc = await newDoc('journey: tokens');
   const { page, context } = await openAs('owner@bench.test', doc);

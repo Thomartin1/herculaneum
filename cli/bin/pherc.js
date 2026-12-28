@@ -71,7 +71,7 @@ async function login(url, agent) {
   while (Date.now() < end) {
     await sleep(wait * 1000 + 100);
     const r = await post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: c.device_code, client_id: 'herc-cli' });
-    if (r.ok) { creds.servers[url] = r.body.access_token; creds.current = url; writeCreds(creds); const ends = new Date(r.body.herc_ends).toISOString().slice(0, 10); return out(agent ? `Signed in to ${url} as ${agent} (agent token). This terminal now acts as ${agent}. The token ends on ${ends}; pherc logout revokes it.` : `Signed in to ${url} (full token). It ends on ${ends}; pherc logout revokes it.`); }
+    if (r.ok) { creds.servers[url] = r.body.access_token; creds.current = url; writeCreds(creds); const ends = r.body.herc_ends ? ` The token ends on ${new Date(r.body.herc_ends).toISOString().slice(0, 10)}; pherc logout revokes it.` : ''; return out(agent ? `Signed in to ${url} as ${agent} (agent token). This terminal now acts as ${agent}.${ends}` : `Signed in to ${url} (full token).${ends}`); }
     if (r.body.error === 'slow_down') wait += 2;
     else if (r.body.error !== 'authorization_pending') throw new Error(r.body.error_description ?? r.body.error ?? 'sign-in failed');
   }
@@ -260,7 +260,7 @@ async function main() {
     case 'login': { const agent = need('--agent', 'a name, e.g. --agent Varro'); noMoreFlags(); if (!args[0] && !base) throw noServer(); return login((args[0] ?? base).replace(/\/$/, ''), agent); }
     case 'logout': {
       if (!base) throw noServer();
-      if (creds.servers[base]) { try { await call('POST', '/api/tokens/self/revoke', {}); } catch { /* server gone: forget the token anyway */ } delete creds.servers[base]; }
+      if (creds.servers[base]) { try { await call('POST', '/api/tokens/self/revoke', {}); } catch (e) { if (e.status === 404) { try { await call('POST', '/api/auth/sign-out', {}); } catch { /* server gone */ } } /* else: server gone, forget the token anyway */ } delete creds.servers[base]; }
       if (creds.current === base) delete creds.current;
       writeCreds(creds); return out(`signed out of ${base}`);
     }

@@ -1,5 +1,4 @@
-// Personal tokens for agents and the CLI (HERC-106 part 2, decision 0027). The ask: "a token can be created for agenting / CLI access",
-// with the goal "agents and the CLI sign in with personal tokens their person can see, limit and revoke". The server is the real one over HTTP;
+// Personal tokens for agents and the CLI (decision 0028): a person sees, limits and revokes them. The server is the real one over HTTP;
 // the world (mail in a list, stand-ins for Turnstile and Have I Been Pwned) is in helpers-signup.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -93,6 +92,9 @@ test('what each kind may do: read gets GET only (not a page\'s access settings),
     assert.equal((await read('GET', `/api/docs/${doc}`)).status, 200);
     assert.equal((await read('GET', '/api/docs')).status, 200);
     assert.equal((await read('GET', `/api/docs/${doc}/access`)).status, 403, 'the access settings hold the read-only link');
+    await ann.b.post(`/api/docs/${doc}/access`, { link: true });
+    assert.match((await ann.b.get(`/api/docs/${doc}/members`)).body.access.link, /^http/);
+    assert.equal((await read('GET', `/api/docs/${doc}/members`)).body.access.link, null, 'the member list holds the link too, and a read token never gets it');
     assert.equal((await read('POST', `/api/docs/${doc}/comments`, { body: 'x' })).status, 403);
     assert.equal((await read('POST', '/api/docs', { title: 'T', html: '<p>x</p>' })).status, 403);
     assert.equal((await read('POST', '/api/notifications/read', {})).status, 403);
@@ -315,7 +317,7 @@ test('pherc login, whoami, the warning under 7 days, and logout, with the real c
     await ann.b.get(`/api/auth/device?user_code=${code}`);
     assert.equal((await ann.b.post('/api/auth/device/approve', { userCode: code })).status, 200);
     const done = await l.done; assert.equal(done.code, 0, done.err);
-    assert.match(done.out, /full token\)\. It ends on \d{4}-\d\d-\d\d/);
+    assert.match(done.out, /full token\)\. The token ends on \d{4}-\d\d-\d\d/);
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'credentials.json'))).servers[w.base];
     assert.match(saved, /^herc_/);
     const who = await herc(['whoami']).done;
@@ -329,8 +331,14 @@ test('pherc login, whoami, the warning under 7 days, and logout, with the real c
     assert.match(warned.err, /this sign-in ends on \d{4}-\d\d-\d\d \(5 days left\)\. Run: pherc login/);
     assert.equal((warned.err.match(/warning/g) ?? []).length, 1, 'once per run');
 
+    const old = (await login(w, ann.b)).access_token;
+    const out = await fetch(`${w.base}/api/auth/sign-out`, { method: 'POST', headers: { 'content-type': 'application/json', origin: w.base, ...as(old) }, body: '{}' });
+    assert.equal(out.status, 200, 'pherc 0.1.x logs out through sign-out');
+    assert.equal((await call(w, old)('GET', '/api/me')).status, 401, 'which ends the token it carries');
+    assert.equal((await call(w, saved)('GET', '/api/me')).status, 200, 'and no other');
+
     assert.equal((await herc(['logout']).done).code, 0);
     assert.equal((await call(w, saved)('GET', '/api/me')).status, 401, 'logout revoked the token on the server');
-    assert.equal((await ann.b.get('/api/tokens')).body.tokens.length, 1, 'only the logged-out terminal\'s token went');
+    assert.equal((await ann.b.get('/api/tokens')).body.tokens.length, 1, 'only the logged-out terminals\' tokens went');
   } finally { w.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

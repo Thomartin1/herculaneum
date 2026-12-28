@@ -204,7 +204,7 @@ test('pherc login --agent: the person approves a named agent, and the terminal t
   } finally { w.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// HERC-21 review findings, now for tokens: a herc_ secret is accepted only as an Authorization Bearer header (any case of the scheme).
+// A herc_ secret is accepted only as an Authorization Bearer header (any case of the scheme).
 test('an agent token cannot approve a sign-in or change the account, in any case of the Bearer scheme, and as a cookie it signs nobody in', async () => {
   const w = await world();
   try {

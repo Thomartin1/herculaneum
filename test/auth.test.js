@@ -225,7 +225,7 @@ test('pherc login: approved in the browser, then the terminal acts as that perso
   } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// HERC-21 finding 2: a stolen terminal token must not list every session's token nor reach anything of the sign-in system.
+// A stolen terminal token must not list every session's token nor reach anything of the sign-in system.
 test('a terminal token, named or not, reaches nothing of the sign-in system, and no answer lists a session token', async () => {
   const { server, port } = await startServer({ port: 0 }); const base = `http://127.0.0.1:${port}`;
   try {
@@ -248,11 +248,12 @@ test('a terminal token, named or not, reaches nothing of the sign-in system, and
 
     for (const x of [plain, agent]) {
       const b = browser(base);
-      for (const [method, p] of [['get', '/api/auth/list-sessions'], ['post', '/api/auth/revoke-other-sessions'], ['get', '/api/auth/get-session'], ['post', '/api/auth/sign-out']]) assert.equal((await b[method](p, ...(method === 'post' ? [{}, x.as] : [x.as]))).status, 403, p);
+      for (const [method, p] of [['get', '/api/auth/list-sessions'], ['post', '/api/auth/revoke-other-sessions'], ['get', '/api/auth/get-session']]) assert.equal((await b[method](p, ...(method === 'post' ? [{}, x.as] : [x.as]))).status, 403, p);
       assert.equal((await b.get('/api/me', x.as)).status, 200, 'its own token still works');
     }
+    assert.equal((await browser(base).post('/api/auth/sign-out', {}, agent.as)).status, 200, 'sign-out, the call of pherc 0.1.x, ends the token it carries');
+    assert.equal((await browser(base).get('/api/me', agent.as)).status, 401);
     assert.equal((await browser(base).post('/api/tokens/self/revoke', {}, plain.as)).status, 200);
     assert.equal((await browser(base).get('/api/me', plain.as)).status, 401);
-    assert.equal((await browser(base).get('/api/me', agent.as)).status, 200, 'another token is untouched');
   } finally { server.close(); }
 });

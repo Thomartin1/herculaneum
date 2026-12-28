@@ -142,7 +142,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   const db = new DatabaseSync(file);
   db.exec('PRAGMA secure_delete = ON'); // a deleted account's rows are overwritten, not left in free pages
   if (dataDir) { db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL'); fs.chmodSync(file, 0o600); }
-  // Personal tokens (decision 0027). `name` is the agent's name for kind 'agent'. Only the SHA-256 of the secret is kept; the row is deleted to revoke, so a revoked token fails the very next request.
+  // Personal tokens (decision 0028). `name` is the agent's name for kind 'agent'. Only the SHA-256 of the secret is kept; the row is deleted to revoke, so a revoked token fails the very next request.
   db.exec(`CREATE TABLE IF NOT EXISTS herc_token (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, last4 TEXT NOT NULL,
     created INTEGER NOT NULL, ends INTEGER NOT NULL, last_used INTEGER, last_ip TEXT, made_by TEXT NOT NULL)`);
   db.exec('CREATE INDEX IF NOT EXISTS herc_token_user ON herc_token (user_id)');
@@ -398,8 +398,14 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
           if (s && (gate.suspended?.(s.user.id) || !s.user.emailVerified)) throw new APIError('FORBIDDEN', { message: 'This account is suspended' });
         }
         // A personal token reaches nothing of the sign-in system: it cannot approve a sign-in, set a password, list sessions or make another token.
-        // Its own end is `POST /api/tokens/self/revoke`, outside this handler.
-        if (bearerSecret((c.request?.headers ?? c.headers)?.get('authorization'))) throw new APIError('FORBIDDEN', { message: 'a token cannot do this' });
+        // Its own end is `POST /api/tokens/self/revoke`, and `/sign-out`, which pherc 0.1.x calls to log out, ends the token the same way.
+        const held = bearerSecret((c.request?.headers ?? c.headers)?.get('authorization'));
+        if (held && c.path === '/sign-out') {
+          const row = tokens.find(held);
+          if (row) tokens.revoke(row.user_id, row.id);
+          return c.json({ success: true });
+        }
+        if (held) throw new APIError('FORBIDDEN', { message: 'a token cannot do this' });
         // Passwords change in one place, the Account page, which counts a wrong current password like a failed sign-in.
         if (['/change-password', '/set-password', '/verify-password'].includes(c.path)) throw new APIError('NOT_FOUND', { message: 'Not found' });
       }),
@@ -529,7 +535,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       days: TOKEN_DAYS,
       /**
        * The Account page makes a read or agent token. The person must have signed in within the hour, or give their password now:
-       * a stolen session cookie alone cannot mint a credential that outlives it. A mail tells the person each time.
+       * a stolen session cookie alone cannot make a token on the Account page. A mail tells the person each time.
        */
       async create(user, { name, kind, days, password }) {
         const bad = (message, reason = 'invalid') => ({ ok: false, reason, message });

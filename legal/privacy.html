@@ -10,6 +10,7 @@
 <tr><td>The emailed link that opens the page where you choose a password: a hash of it and your email address</td><td>30 minutes; removed once it is used or replaced, and in any case after a day</td></tr>
 <tr><td>Failed password sign-ins: a count and a pause per email address typed, whether or not it has an account</td><td>About 15 minutes after the last try; erasing the account removes the count for its address</td></tr>
 <tr><td>Sessions, with the IP address and browser they came from</td><td>Until they expire or you sign out</td></tr>
+<tr><td>Personal tokens for the command line and agents: the name you gave, its kind, a hash of the secret (the secret itself is never kept) and its last four characters, when it was made and how, when it ends, and the time and IP address of its latest use</td><td>Until it ends (at most 90 days after it was made), until you revoke it, or until your account is erased; an ended token is removed within 15 minutes</td></tr>
 <tr><td>Documents, comments, suggestions and the full history of changes, with the name of who made each</td><td>While the document exists, then in backups for up to 5 weeks</td></tr>
 <tr><td>Documents you alone owned when you erased your account</td><td>Hidden until erased for good, on your request or to free space. A keyed fingerprint of your email address (not the address itself) stays beside them so that your request can be answered; it goes when they are erased</td></tr>
 <tr><td>A log of actions on each document, which cannot be edited</td><td>As long as the document</td></tr>

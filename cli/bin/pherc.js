@@ -35,6 +35,15 @@ const need = (name, what) => { if (!args.includes(name)) return undefined; const
 const noMoreFlags = () => { const f = args.find((a) => a.startsWith('--')); if (f) throw new Error(`unknown option ${f} for "${cmd}"`); };
 const readJson = (f) => JSON.parse(f.trim().startsWith('[') || f.trim().startsWith('{') ? f : fs.readFileSync(f, 'utf8'));
 
+/** A token has a fixed end date: say so on stderr, once per run, when fewer than 7 days remain. */
+let warned = false;
+function warnEnding(ends) {
+  const left = ends ? (Date.parse(ends) - Date.now()) / 86_400_000 : Infinity;
+  if (warned || !(left < 7)) return;
+  warned = true;
+  console.error(`warning: this sign-in ends on ${ends.slice(0, 10)} (${left < 1 ? 'less than a day left' : `${Math.ceil(left)} days left`}). Run: pherc login${base === localBase ? '' : ` ${base}`}`);
+}
+
 async function call(method, p, body) {
   if (!base) throw noServer();
   let res;
@@ -43,6 +52,7 @@ async function call(method, p, body) {
   } catch {
     throw new Error(`cannot reach ${base}. Is the server running?${process.env.PHERC_EXTRA_USAGE ? ' Try: pherc up' : ''}`);
   }
+  warnEnding(res.headers.get('herc-token-ends'));
   const text = await res.text();
   let json; try { json = JSON.parse(text); } catch { json = text; }
   if (res.status === 401) throw new Error(`not signed in to ${base}. Run: pherc login${base === localBase ? '' : ` ${base}`}`);
@@ -61,7 +71,7 @@ async function login(url, agent) {
   while (Date.now() < end) {
     await sleep(wait * 1000 + 100);
     const r = await post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: c.device_code, client_id: 'herc-cli' });
-    if (r.ok) { creds.servers[url] = r.body.access_token; creds.current = url; writeCreds(creds); return out(agent ? `Signed in to ${url} as ${agent} (agent). This terminal now acts as ${agent}; pherc logout ends it.` : `Signed in to ${url}`); }
+    if (r.ok) { creds.servers[url] = r.body.access_token; creds.current = url; writeCreds(creds); const ends = new Date(r.body.herc_ends).toISOString().slice(0, 10); return out(agent ? `Signed in to ${url} as ${agent} (agent token). This terminal now acts as ${agent}. The token ends on ${ends}; pherc logout revokes it.` : `Signed in to ${url} (full token). It ends on ${ends}; pherc logout revokes it.`); }
     if (r.body.error === 'slow_down') wait += 2;
     else if (r.body.error !== 'authorization_pending') throw new Error(r.body.error_description ?? r.body.error ?? 'sign-in failed');
   }
@@ -250,7 +260,7 @@ async function main() {
     case 'login': { const agent = need('--agent', 'a name, e.g. --agent Varro'); noMoreFlags(); if (!args[0] && !base) throw noServer(); return login((args[0] ?? base).replace(/\/$/, ''), agent); }
     case 'logout': {
       if (!base) throw noServer();
-      if (creds.servers[base]) { try { await call('POST', '/api/auth/sign-out', {}); } catch { /* server gone: forget the token anyway */ } delete creds.servers[base]; }
+      if (creds.servers[base]) { try { await call('POST', '/api/tokens/self/revoke', {}); } catch { /* server gone: forget the token anyway */ } delete creds.servers[base]; }
       if (creds.current === base) delete creds.current;
       writeCreds(creds); return out(`signed out of ${base}`);
     }

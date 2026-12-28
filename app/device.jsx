@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Header } from './shell.jsx';
+import { dayText } from '../src/shared.js';
 
-const ORDINARY = (me) => <p>An ordinary terminal will act as <b>{me}</b> for 30 days after its last use. It may do what you may do, except accepting or rejecting proposals, resolving comments, approving a sign-in, setting a password and deleting your account: those stay in the browser.</p>;
+const ORDINARY = (me) => <p>An ordinary terminal will act as <b>{me}</b>. It may do what you may do, except accepting or rejecting proposals, resolving comments, approving a sign-in, making tokens, setting a password and deleting your account: those stay in the browser.</p>;
 
 /** Approve a terminal that ran `pherc login`. */
-export function Device({ who, theme }) {
+export function Device({ who, theme, ends = 0 }) {
   const [code, setCode] = useState('');
   const [msg, setMsg] = useState('');
   const [agent, setAgent] = useState(null);
@@ -38,6 +39,7 @@ export function Device({ who, theme }) {
         <div id="what" data-me={me}>{agent
           ? <><p><b>{agent}</b> is an agent. It will act for <b>{me}</b> and show as <b>{`${agent} (agent), for ${me}`}</b>.</p><p>It may read what you can read, comment and reply, propose changes, create pages, and change a page directly only while nobody else can see it.</p><p>It may never accept or reject proposals, resolve comments, share a page, change who has access, delete anything, manage a workspace or approve another sign-in.</p></>
           : ORDINARY(me)}</div>
+        <p id="ends">{`This sign-in is a token that ends on ${dayText(ends)} and is not renewed by use. You can see it, and revoke it at any time, under Account.`}</p>
         <p className="warn">Only approve a code you requested yourself.</p>
         <p><button className="primary" onClick={() => go('approve')}>Approve</button>{' '}<button onClick={() => go('deny')}>Deny</button></p><p id="msg" role="status">{msg}</p></main>
     </>

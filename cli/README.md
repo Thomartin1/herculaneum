@@ -10,7 +10,7 @@ Needs Node 22.13 or later.
 npx pherc login https://<the address you were given>
 ```
 
-`pherc` prints a link and a short code. Open the link in your browser, check that the code matches, and approve. The terminal then keeps a token for that server in `~/.config/herculaneum/credentials.json` (readable by you only). Later commands use the last server you signed in to; `pherc logout` forgets it. Install once with `npm install -g pherc` to drop the `npx`.
+`pherc` prints a link and a short code. Open the link in your browser, check that the code matches, and approve. The terminal then keeps a personal token for that server in `~/.config/herculaneum/credentials.json` (readable by you only). The token ends on a fixed date (30 days after you approve it): `pherc whoami` shows its kind and end, and `pherc` warns on stderr when fewer than 7 days remain; run `pherc login` again to get a new one. You can see and revoke every token under Account in the browser. Later commands use the last server you signed in to; `pherc logout` revokes the token on the server and forgets it. Install once with `npm install -g pherc` to drop the `npx`.
 
 ### Sign in an agent
 
@@ -18,7 +18,7 @@ npx pherc login https://<the address you were given>
 pherc login https://<the address you were given> --agent Varro
 ```
 
-The person the agent works for approves the code in the browser; the approval page names the agent and lists what it may do. The agent may read, comment, reply, propose (`push --propose` included) and create pages. `pherc push` to an existing page applies directly only while nobody else can see that page; otherwise it becomes a proposal and prints its number. An agent cannot accept or reject proposals, resolve comments, share, delete or approve other sign-ins. This terminal then acts as the agent until `pherc logout`.
+The person the agent works for approves the code in the browser; the approval page names the agent and lists what it may do. The agent may read, comment, reply, propose (`push --propose` included) and create pages. `pherc push` to an existing page applies directly only while nobody else can see that page; otherwise it becomes a proposal and prints its number. An agent cannot accept or reject proposals, resolve comments, share, delete or approve other sign-ins. This terminal then acts as the agent, with an agent token, until it ends or `pherc logout` revokes it.
 
 ## Approving is done in the browser
 
@@ -56,4 +56,4 @@ pherc propose <doc> items.json "Answer the review" --unit "The simulation"
 
 ## Settings
 
-`HERC_URL` and `HERC_TOKEN` override the saved server and token. `HERC_CONFIG` moves the folder holding `credentials.json`.
+`HERC_URL` and `HERC_TOKEN` override the saved server and token (`HERC_TOKEN` takes a `herc_…` token made under Account or by `pherc login`). `HERC_CONFIG` moves the folder holding `credentials.json`.

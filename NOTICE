@@ -1,4 +1,8 @@
 herculaneum, shared HTML documents with comments, reviewed edits and a full history
 Copyright 2026 Thomas Martin
 
-Apache-2.0 requires anyone who redistributes this work to keep this notice.
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License, version 3, as published by the Free Software Foundation (see LICENSE).
+
+A commercial licence, without the terms of the AGPL, is available from the author.
+
+The command-line client in cli/ (pherc) is a separate work, licensed under the Apache License 2.0 (cli/LICENSE, cli/NOTICE).

@@ -7,7 +7,9 @@
 # could otherwise rewrite the proxy.
 set -eu
 printf '{\n\tadmin off\n\tpersist_config off\n}\n'
-printf '%s {\n\treverse_proxy 127.0.0.1:4180\n}\n' "$HERC_DOMAIN"
+# The body limit sits above the app's own 5 MB (alpha review F75): a body between the two reaches the app, which answers 413 with
+# its message. At or under 5 MB the proxy would answer with its own bare 413 instead.
+printf '%s {\n\trequest_body {\n\t\tmax_size 8MB\n\t}\n\treverse_proxy 127.0.0.1:4180\n}\n' "$HERC_DOMAIN"
 if [ -n "${HERC_WWW_HOST:-}" ]; then
 	printf '%s {\n\tredir https://%s{uri} permanent\n}\n' "$HERC_WWW_HOST" "$HERC_DOMAIN"
 fi

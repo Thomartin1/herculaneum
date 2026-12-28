@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boot } from './helpers.js';
@@ -105,16 +106,40 @@ test('other file types, binary files, empty files and strangers are refused, and
   } finally { s.close(); }
 });
 
-test('a page over 5 MB is refused like POST /api/docs refuses it: the connection is cut and nothing is created', async () => {
+// Alpha review F75: a 6 MB upload ended in a 502 from the proxy because the app cut the connection before answering.
+test('F75: a page over 5 MB gets the app\'s own 413 with its message, on upload and on POST /api/docs, and nothing is created', async () => {
   const s = await boot();
   try {
     const a = await s.signIn('a@acme.com');
-    const html = `<p>${'x'.repeat(5 * 1024 * 1024)}</p>`;
-    const outcome = (p) => p.then((r) => r.status, () => 'connection cut');
-    assert.equal(await outcome(upload(a, 'big.html', html)), 'connection cut');
-    assert.equal(await outcome(a.post('/api/docs', { title: 'big', html })), 'connection cut');
+    const html = `<p>${'x'.repeat(6 * 1024 * 1024)}</p>`;
+    for (const r of [await upload(a, 'big.html', html), await a.post('/api/docs', { title: 'big', html })]) {
+      assert.equal(r.status, 413);
+      assert.match(r.body.error, /body too large.*5 MB/);
+    }
     assert.deepEqual((await a.get('/api/docs')).body, []);
-    assert.equal((await upload(a, 'ok.html', `<p>${'x'.repeat(1024 * 1024)}</p>`)).status, 201, 'a 1 MB page is fine');
+    assert.equal((await upload(a, 'ok.html', `<p>${'x'.repeat(1024 * 1024)}</p>`)).status, 201, 'a 1 MB page is fine, and the connection still works after a refusal');
+  } finally { s.close(); }
+});
+
+// F75 again, for a body that says no length (chunked): the server must answer while the body is still arriving, not after.
+test('F75: a chunked body over 5 MB is answered 413 before the sender has finished', async () => {
+  const s = await boot();
+  try {
+    const r0 = await fetch(`${s.base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base }, body: JSON.stringify({ email: 'a@acme.com' }) });
+    const cookie = r0.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    const url = new URL(s.base);
+    const out = await new Promise((resolve, reject) => {
+      const req = http.request({ host: url.hostname, port: url.port, method: 'POST', path: '/api/docs/upload', headers: { 'content-type': 'application/json', origin: s.base, cookie } }, (res) => {
+        let t = ''; res.on('data', (c) => { t += c; }); res.on('end', () => resolve({ status: res.statusCode, body: t, sent }));
+      });
+      req.on('error', reject);
+      let sent = 0; const chunk = Buffer.alloc(1024 * 1024, 'x');
+      req.write('{"filename":"a.html","html":"');
+      const push = () => { if (sent >= 12 || req.destroyed) return req.end('"}'); sent++; if (req.write(chunk)) setImmediate(push); else req.once('drain', push); };
+      push();
+    });
+    assert.equal(out.status, 413);
+    assert.match(JSON.parse(out.body).error, /body too large/);
   } finally { s.close(); }
 });
 

@@ -100,3 +100,27 @@ test('which settings open the server to strangers', async () => {
   assert.equal(serverSettings({}).limits.docs, 0);
   assert.ok(serverSettings({ HERC_WORKSPACES: 'multi' }).limits.docs > 0);
 });
+
+// Alpha review F77: a link verified by GET let another site sign a visitor into the attacker's account (login CSRF). HERC-108's page only opens on GET.
+test('F77: opening the emailed link signs no one in, and a cross-site POST to the completion is refused without using the link up', async () => {
+  const mail = [];
+  const config = authConfig({ SMTP_URL: 'smtp://unused', MAIL_FROM: 'h@acme.com', ALLOWED_DOMAINS: 'acme.com', HERC_PWNED: '0' });
+  const app = await startServer({ port: 0, config, mailer: async (m) => mail.push(m) });
+  const base = `http://127.0.0.1:${app.port}`;
+  try {
+    const a = browser(base);
+    assert.equal((await a.post('/api/auth/herc/link', { email: 'ann@acme.com' })).status, 200);
+    const token = new URL(mail[0].text.match(/https?:\S+/)[0]).searchParams.get('token');
+    const opened = await a.get(`/login/link?token=${token}`);
+    assert.equal(opened.status, 200);
+    assert.equal(a.cookies().length, 0, 'the GET sets no cookie');
+    assert.equal((await a.get('/api/me')).status, 401, 'the GET creates no session');
+    const body = { token, password: 'a-long-password-1' };
+    assert.equal((await a.post('/api/auth/herc/link/complete', body, { origin: 'https://evil.example' })).status, 403, 'another origin');
+    assert.equal((await a.post('/api/auth/herc/link/complete', body, { 'sec-fetch-site': 'cross-site' })).status, 403, 'the browser says cross-site');
+    assert.equal(a.cookies().length, 0);
+    assert.equal((await a.get('/api/me')).status, 401, 'the refused POSTs created no session');
+    assert.equal((await a.post('/api/auth/herc/link/complete', body)).status, 200, 'the same-site POST still works: the refusals did not use the link up');
+    assert.equal((await a.get('/api/me')).body.email, 'ann@acme.com');
+  } finally { app.server.close(); }
+});

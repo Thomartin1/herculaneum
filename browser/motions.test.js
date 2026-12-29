@@ -327,6 +327,38 @@ test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, al
   await finish(c, 'h-palette');
 });
 
+// The bug behind the journey above failing about one run in twenty in WebKit: fill puts the text in the box without a key press, WebKit ran
+// the palette's document-list promise inside the box's input event, React redrew the box with the old empty search before reading that event,
+// and Enter opened the first document instead of the theme. Here the list is handed over inside that event on purpose; WebKit and Chrome then
+// run the palette's next step before React reads the event, Firefox after it.
+test('h: text typed into the command palette stays when its document list arrives while the text goes in', async () => {
+  const doc = await newDoc('motion h: list while typing');
+  const c = await openAs('owner@bench.test', `/d/${doc}`);
+  await loaded(c);
+  await c.page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (url, options) => {
+      const r = await real(url, options);
+      if (url !== '/api/docs') return r;
+      const list = await r.json();
+      // Resolved from a capture listener, the promise runs the palette's next step before React's own listener reads the event, in an engine
+      // that runs promise reactions between listeners.
+      r.json = () => new Promise((ok) => { window.__held = true; addEventListener('input', () => { window.__given = true; ok(list); }, { capture: true, once: true }); });
+      return r;
+    };
+  });
+  await c.page.keyboard.press('ControlOrMeta+k');
+  const pal = c.page.getByRole('dialog', { name: 'Command palette' });
+  await c.page.waitForFunction(() => window.__held, null, WAIT);
+  await pal.getByRole('combobox').fill('fresco dark');
+  assert.equal(await c.page.evaluate(() => window.__given), true, 'the palette got its document list inside the input event');
+  assert.equal(await pal.getByRole('combobox').inputValue(), 'fresco dark', 'the typed text is still in the box');
+  await pal.getByRole('option', { name: /^Theme: Fresco dark/ }).waitFor(WAIT);
+  await c.page.keyboard.press('Enter');
+  await c.page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT);
+  await finish(c, 'h-palette-list-while-typing');
+});
+
 /** Counts the palette messages that reach the page, so a journey cannot pass before the document has asked. */
 const asks = (page) => page.evaluate(() => { window.__asks = 0; addEventListener('message', (e) => { if (e.data && e.data.herc === 1 && e.data.palette === true) window.__asks++; }); });
 

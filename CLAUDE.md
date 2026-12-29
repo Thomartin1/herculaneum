@@ -24,7 +24,7 @@ Several sessions work on this project. None of them sees another's conversation,
 ## Before finishing
 - `npm run check` passes: the tests and the bench, on the Node the project pins (`.nvmrc`; run `nvm use`).
 - Commit only your own changes (Thomas lets Claude manage commits). Commit messages are in French, like the history.
-- If `src/ui.js` or what the server serves to the viewer changed, also run `npm run test:browser` (needs Google Chrome and, once, `npx playwright-core install firefox webkit`); run it too before a release.
+- If `src/ui.js` or what the server serves to the viewer changed, also run `npm run test:browser` (needs Playwright's Chrome for Testing, decision 0027, and, once, `npx playwright-core install --no-shell chromium firefox webkit`); run it too before a release.
 - Update `README.md` if behaviour changed.
 - Set the status to `to test`. Only Thomas's own testing makes it `done`.
 - Say what is left unfinished, in the backlog notes.

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { AnimatePresence, m } from 'motion/react';
 
@@ -19,16 +19,17 @@ const Check = () => (
 );
 /** A button that answers in its own label: pressed, it says `answer` with a drawn check for a moment and then goes back. `onPress` returns false when nothing happened, which gets no answer. */
 export function Answer({ children, answer, onPress, ...rest }) {
-  // Until first pressed the label is plain: server markup carries no style attribute, and a Motion element writes one.
-  const [done, setDone] = useState(false), [used, setUsed] = useState(false), timer = useRef(0);
+  // Until the page has hydrated the label is plain: server markup carries no style attribute, and a Motion element writes one.
+  const [done, setDone] = useState(false), [ready, setReady] = useState(false), timer = useRef(0);
+  useEffect(() => setReady(true), []);
   const press = async (ev) => {
     if ((await onPress(ev)) === false) return;
-    setUsed(true); setDone(true); clearTimeout(timer.current); timer.current = setTimeout(() => setDone(false), 1600);
+    setDone(true); clearTimeout(timer.current); timer.current = setTimeout(() => setDone(false), 1600);
   };
   return (
     <button {...rest} onClick={press}>
-      {!used ? <span className="ans" aria-live="polite">{children}</span> : <span className="ans" aria-live="polite">
-        <AnimatePresence>
+      {!ready ? <span className="ans" aria-live="polite">{children}</span> : <span className="ans" aria-live="polite">
+        <AnimatePresence initial={false}>
           <m.span key={done ? 'a' : 'q'} initial={{ opacity: 0, y: 8, filter: 'blur(2px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -3, filter: 'blur(2px)' }}>{done ? <><Check />{' '}{answer}</> : children}</m.span>
         </AnimatePresence>
       </span>}

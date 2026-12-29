@@ -192,7 +192,8 @@ test('keyboard focus shows a ring in every theme, on the header too', async () =
       const seen = [];
       for (let i = 0; i < 6; i++) {
         await page.keyboard.press('Tab');
-        await page.waitForTimeout(500); // the ring glides to the control, so it is read once it has arrived
+        // The ring glides to the control, so it is read once it has arrived; a ring that never does is reported by the assertions below with its readings.
+        await page.waitForFunction(() => { const e = document.activeElement, g = document.querySelector('.ring'); if (e.tagName === 'BODY') return true; const r = g.getBoundingClientRect(), b = e.getBoundingClientRect(); return getComputedStyle(g).opacity === '1' && Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) < 1; }, null, { timeout: 5000 }).catch(() => {});
         seen.push(await page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); let behind = null; for (let n = e; n && !behind; n = n.parentElement) { const bg = getComputedStyle(n).backgroundColor; if (bg !== 'rgba(0, 0, 0, 0)') behind = bg; } return { tag: e.tagName, w: s.outlineWidth, st: s.outlineStyle, c: s.outlineColor, ring: (() => { const g = document.querySelector('.ring'), r = g.getBoundingClientRect(), b = e.getBoundingClientRect(); return { c: getComputedStyle(g).borderTopColor, o: getComputedStyle(g).opacity, fit: Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) }; })(), behind: behind ?? getComputedStyle(document.documentElement).backgroundColor }; }));
       }
       assert.ok(seen.filter((x) => x.tag !== 'BODY').length >= 5, `${theme} ${scheme}: Tab reached controls`);

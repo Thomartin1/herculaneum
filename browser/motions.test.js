@@ -318,7 +318,10 @@ test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, al
   await pal.waitFor({ state: 'detached', ...WAIT });
   await c.page.locator('.tabs button.on', { hasText: 'history' }).waitFor(WAIT);
   await c.page.keyboard.press('ControlOrMeta+k');
+  await pal.waitFor(WAIT);
+  await c.page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'combobox', null, WAIT); // the palette clears its query as it opens, so typing before it has focus can be wiped
   await pal.getByRole('combobox').fill('fresco dark');
+  await pal.getByRole('option').first().filter({ hasText: /fresco dark/i }).waitFor(WAIT); // Enter runs the first match, so wait for the list to be the filtered one
   await c.page.keyboard.press('Enter');
   await c.page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT);
   await c.page.keyboard.press('ControlOrMeta+k');

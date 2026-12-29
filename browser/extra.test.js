@@ -197,6 +197,10 @@ test('q: a tab count, the unread count and the revision roll digit by digit and 
   const tab = c.page.getByRole('button', { name: /^comments/ });
   await tab.locator('.cnt').waitFor(WAIT);
   assert.equal(await said(c.page, '.tabs button:nth-of-type(2) .cnt'), '0');
+  const same = await c.page.evaluate(() => { const b = document.querySelector('.tabs button:nth-of-type(2)'), t = b.querySelector('.tl').getBoundingClientRect(), n = b.querySelector('.cnt').getBoundingClientRect(); return n.top < t.bottom && n.left >= t.right - 1; });
+  assert.ok(same, 'the count sits beside the tab\'s name, not under it');
+  const lit = await c.page.evaluate(() => { const b = document.querySelector('.tabs button.on').getBoundingClientRect(), t = document.querySelector('.tabs .lit .tabcopy').getBoundingClientRect(); return { dx: Math.abs(b.left - t.left) }; });
+  assert.ok(lit.dx < 40, 'the labels copied under the marker line up with the buttons');
   const rolled = watch(c.page, 'rolling', '.tabs button:nth-of-type(2) .cnt', async () => {
     await editor.post(`/api/docs/${doc}/comments`, { body: 'One.' });
     await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '1', 12000);

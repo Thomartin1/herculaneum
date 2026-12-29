@@ -22,9 +22,8 @@ Several sessions work on this project. None of them sees another's conversation,
 - Commit messages, pull request titles and bodies are public: write them in French, with no task keys, private notes, server or provider names, addresses or paths.
 
 ## Before finishing
-- `npm run check` passes: the tests and the bench, on the Node the project pins (`.nvmrc`; run `nvm use`).
+- The pull request's checks pass on your last commit: check (the tests and the bench, on the Node in .nvmrc) and browser (the journeys in Chrome for Testing, Firefox and WebKit). Run npm run check and npm run test:browser locally while you work or to debug a failing check; once the checks have passed, a local run is not needed. A local npm run test:browser peaks near 1.2 GB of memory.
 - Commit only your own changes (Thomas lets Claude manage commits). Commit messages are in French, like the history.
-- If `src/ui.js` or what the server serves to the viewer changed, also run `npm run test:browser` (needs Playwright's Chrome for Testing, decision 0027, and, once, `npx playwright-core install --no-shell chromium firefox webkit`); run it too before a release.
 - Update `README.md` if behaviour changed.
 - Set the status to `to test`. Only Thomas's own testing makes it `done`.
 - Say what is left unfinished, in the backlog notes.

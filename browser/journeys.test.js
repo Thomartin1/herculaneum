@@ -759,7 +759,7 @@ test('outside Chrome-family browsers a document\'s script, handlers and javascri
   await context.close();
 });
 
-test('outside Chrome-family browsers a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', { skip: SCRIPTS_RUN && 'Chrome has its own journey above' }, async () => {
+test('outside Chrome-family browsers a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', { skip: SCRIPTS_RUN && 'Chrome has its own journey above' }, async (t) => {
   const lan = lanAddress();
   assert.ok(lan, 'this computer needs a network address: Firefox sends WebRTC to a STUN server only from a non-loopback interface, and the document opened outside Herculaneum must reach it');
   const integrity = await bridgeHash();
@@ -826,6 +826,8 @@ test('outside Chrome-family browsers a document\'s script cannot send data out t
       const cut = Buffer.from(log).subarray(0, insideEnds).toString().length;
       assert.ok(lookups(log.slice(cut)).length > 0, 'outside Herculaneum, WebKit asks the system resolver for the document\'s names');
       assert.deepEqual(lookups(log.slice(0, cut)), [], 'WebKit looks up no name for the viewer, the link page or the document\'s own address');
+    } else {
+      t.skip('WebKit\'s name-lookup check reads the macOS resolver log (mDNSResponder); the other checks of this journey ran and passed');
     }
   } finally {
     logger?.kill();

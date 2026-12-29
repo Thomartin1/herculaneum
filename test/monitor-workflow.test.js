@@ -10,8 +10,8 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const text = fs.readFileSync(path.join(ROOT, '.github/workflows/monitor.yml'), 'utf8');
 const code = text.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
 
-test('monitor.yml runs every 15 minutes with read-only contents and no secret', () => {
-  assert.match(code, /^\s*schedule:\s*\n\s*- cron: '\*\/15 \* \* \* \*'/m);
+test('monitor.yml runs every 15 minutes, off the quarter hours, with read-only contents and no secret', () => {
+  assert.match(code, /^\s*schedule:\s*\n\s*- cron: '7,22,37,52 \* \* \* \*'/m);
   assert.match(code, /^permissions:\n  contents: read\n/m);
   assert.doesNotMatch(code, /secrets\./);
   assert.doesNotMatch(code, /pull_request_target|pull_request:|push:/);
@@ -24,6 +24,6 @@ test('every action is pinned by a full commit and the address is read from a var
   assert.match(code, /HERC_MONITOR_URL: \$\{\{ vars\.HERC_MONITOR_URL \}\}/);
 });
 
-test('the tracked files carry no https address for the monitor to read', () => {
+test('the workflow carries no https address for the monitor to read', () => {
   assert.doesNotMatch(code, /https?:\/\/(?!github\.com)/);
 });

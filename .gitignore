@@ -9,4 +9,6 @@ bench/results
 
 # Local agent docs: gitignored, never committed or published
 docs/agent/
+# Feature backlog: kept on the local machine only, never committed or published
+docs/feature-backlog.md
 dist

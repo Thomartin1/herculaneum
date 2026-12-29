@@ -240,7 +240,7 @@ test('q: on a desktop in Fresco, with a two-digit count, no tab name is cut shor
   await c.context.close();
 });
 
-test('q: on a 390 px phone in Minimal every tab name stays whole and the row does not scroll sideways', async () => {
+test('q: on a 390 px phone in Minimal every tab name and its count stay whole on one line and the row does not scroll sideways', async () => {
   const doc = await newDoc('extra q: narrow tabs');
   for (let i = 0; i < 10; i++) await editor.post(`/api/docs/${doc}/comments`, { body: `Note ${i}.` });
   const c = await openAs('owner@bench.test', `/d/${doc}`, { viewport: { width: 390, height: 800 } });
@@ -252,10 +252,14 @@ test('q: on a 390 px phone in Minimal every tab name stays whole and the row doe
     const t = document.querySelector('.tabs');
     const textWidth = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
     const names = [...t.querySelectorAll(':scope > button .tl')];
-    return { scroll: t.scrollWidth, client: t.clientWidth, theme: document.documentElement.dataset.theme, shown: names.map((e) => e.textContent), cut: names.filter((e) => e.getClientRects().length !== 1 || e.getBoundingClientRect().right > t.getBoundingClientRect().right + 0.5 || textWidth(e) > e.getBoundingClientRect().width + 0.5).map((e) => e.textContent) };
+    const lit = [...t.querySelectorAll(':scope > button')].map((b, i) => { const r = b.getBoundingClientRect(), c = t.querySelectorAll('.lit .tabcopy')[i].getBoundingClientRect(); return Math.max(Math.abs(r.left - c.left), Math.abs(r.width - c.width), Math.abs(r.height - c.height)); });
+    const beside = [...t.querySelectorAll(':scope > button')].every((b) => !b.querySelector('.cnt') || b.querySelector('.cnt').getBoundingClientRect().top < b.querySelector('.tl').getBoundingClientRect().bottom);
+    return { lit, beside, scroll: t.scrollWidth, client: t.clientWidth, theme: document.documentElement.dataset.theme, shown: names.map((e) => e.textContent), cut: names.filter((e) => e.getClientRects().length !== 1 || e.getBoundingClientRect().right > t.getBoundingClientRect().right + 0.5 || textWidth(e) > e.getBoundingClientRect().width + 0.5).map((e) => e.textContent) };
   });
   assert.equal(fit.theme, 'minimal');
   assert.equal(fit.scroll, fit.client, 'the row does not scroll sideways');
+  assert.ok(fit.beside, 'every count stays beside its name, on the name\'s line');
+  assert.ok(fit.lit.every((d) => d <= 1), `each label copied under the marker has its own button's box (${fit.lit.map((d) => d.toFixed(1))})`);
   assert.deepEqual(fit.cut, [], `every tab name shows whole on one line (${fit.shown})`);
   await c.context.close();
 });

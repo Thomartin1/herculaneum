@@ -131,7 +131,7 @@ age -d -i /var/backups/restore/age.key /var/backups/restore/copy.tar.gz.age | ta
 # then copy the unpacked folder in and restore as above
 rm -rf /var/backups/restore
 ```
-Use the `<stamp>` of the copy you want from `rclone lsf "$REMOTE/daily/"`. Remove the key file and the unpacked copy as soon as the restore is done.
+Use the `<stamp>` of the copy you want from `rclone --config /etc/herc-backup/rclone.conf lsf "$REMOTE/daily/"` (after `. /etc/herc-backup/target`). Remove the key file and the unpacked copy as soon as the restore is done.
 
 ## Upgrades
 
@@ -169,11 +169,23 @@ sudo systemctl daemon-reload && sudo systemctl enable --now herc-update.timer
 
 To try the rollback once, add `HEALTH_PATH=/assets/rollback-check` to `conf` and run the service: the new image starts, the check fails after 90 seconds and the previous image comes back, with a mail. Any path under `/assets/` that is not one of its files answers 404; other unknown paths redirect to the sign-in page and would pass. Then remove the line and the `skip` file in the update's state folder (`/var/lib/herc-update`) so the next run installs the release.
 
-A release that changes the database is installed like any other; the database upgrades itself at start and keeps `herculaneum.db.before-v<N>`. An older version refuses a newer database, so if a rollback finds the previous version unhealthy too, the mail says so: restore the backup taken just before the update (Backups and restore).
+A release that changes the database is installed like any other; the database upgrades itself at start and keeps `herculaneum.db.before-v<N>`. An older version refuses a newer database, so if a rollback finds the previous version unhealthy too, the mail says so: restore the backup taken just before the update (Backups and restore). For going back from a release that started healthy, see "Going back by hand" below.
+
+### Going back by hand
+
+For a release that started healthy, so the update kept it, but misbehaves. (One that failed `/health` is already rolled back and mailed.) A patch release stays the usual fix: going back is for the time it takes to make one. Run these on the server, in the folder holding `compose.cloud.yaml` and `.env`.
+
+1. **Hold the timer.** `sudo touch /var/lib/herc-update/hold`. While the file exists every run of `herc-update.sh` does nothing and logs one line (`herc-update: held, … nothing done`, in `journalctl -u herc-update`), with no mail; the timer itself keeps running. If an update is running when you create the hold, wait until `systemctl is-active herc-update.service` says `inactive`.
+2. **Find the previous image.** `grep '^HERC_IMAGE=' .env` is the running one. The update kept one other image of the repository: `docker image ls --no-trunc --format '{{.Repository}}@{{.Digest}}' ghcr.io/thomartin1/herculaneum` lists both, and `docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' <ref>` gives each one's version. Pick the other one.
+3. **Put the previous image back.** Edit `.env` so that the single line `HERC_IMAGE=<the previous reference>` names it.
+4. **Restart the app.** `docker compose -f compose.cloud.yaml up -d --no-build --pull never app`.
+5. **Check `/health`.** `docker compose -f compose.cloud.yaml exec -T app node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/health').then(r=>console.log(r.status))"` prints 200, then `curl -fsS https://<the server's address>/health` from outside, and `docker inspect --format '{{.Image}}' $(docker compose -f compose.cloud.yaml ps -q app)` names the previous image. If `/health` fails and `docker compose -f compose.cloud.yaml logs app` says `was written by a newer version of Herculaneum`, the database moved forward: the release you left upgraded it and an older version refuses it. Go on with step 6. Any other failure is not a database problem; read the logs.
+6. **When the database moved forward, restore the backup the update took first.** (A `herculaneum.db.before-v<N>` file in `/data` can only support this: it stays from any earlier upgrade, so it does not tell you the database moved now.) The update ran `herc-backup.sh` just before installing, and that script keeps no clear copy on the server: the copy is the encrypted one in the bucket, `$REMOTE/daily/<stamp>.tar.gz.age`, where `<stamp>` is in UTC. Run `. /etc/herc-backup/target`, then take the newest stamp from `rclone --config /etc/herc-backup/rclone.conf lsf "$REMOTE/daily/"` that is earlier than the update's `installed` line in `journalctl -u herc-update --utc`. Bring it in, decrypt it and copy the unpacked folder into `/data/backups`, as under "To restore a nightly copy on the alpha server" (Backups and restore), then `docker compose -f compose.cloud.yaml stop app` and `docker compose -f compose.cloud.yaml run --rm app node src/admin.js restore /data/backups/<folder> --yes`, which runs on the previous image set in step 3. Repeat steps 4 and 5. What people wrote after the update is lost with the restore, so tell the people concerned.
+7. **Remove the hold once a fixed release is out.** The release that is held back is still the newest tag, so as soon as the hold goes the timer would install it again. Publish the fixed release (a higher version), then `sudo rm /var/lib/herc-update/hold`: the next run installs the fixed one. Remove `/var/lib/herc-update/skip` only if you want the timer to retry a digest it skipped.
 
 ### Upgrading by hand
 
-On a server that follows releases, stop the timer first (`sudo systemctl disable --now herc-update.timer`): `HERC_IMAGE` in `.env` pins the image and `--build` would not replace it, and a local build carries no version, so within 5 minutes the timer would replace it with the newest release. Remove the `HERC_IMAGE` line, upgrade, and enable the timer again afterwards.
+On a server that follows releases, stop the timer first (`sudo systemctl disable --now herc-update.timer`; or hold it with the file of "Going back by hand"): `HERC_IMAGE` in `.env` pins the image and `--build` would not replace it, and a local build carries no version, so within 5 minutes the timer would replace it with the newest release. Remove the `HERC_IMAGE` line, upgrade, and enable the timer again afterwards (or remove the hold file, if you held it instead).
 
 The cloud setup (`compose.cloud.yaml`) runs the app on a read-only root filesystem with no capabilities and a memory limit
 (`HERC_APP_MEM`, `HERC_CADDY_MEM`, see `.env.example`). Only `/data` and `/tmp` (in memory) are writable; `SQLITE_TMPDIR`

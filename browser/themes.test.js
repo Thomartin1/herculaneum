@@ -189,16 +189,28 @@ test('keyboard focus shows a ring in every theme, on the header too', async () =
     const { page, context } = await open(scratch.base, theme, 'desktop', scheme, 'owner@bench.test');
     try {
       await page.goto(`${scratch.base}/account`);
+      await page.waitForSelector('html.glide'); // the ring listens once the page has hydrated; a Tab pressed before that shows the browser's own outline
       const seen = [];
       for (let i = 0; i < 6; i++) {
         await page.keyboard.press('Tab');
-        // The ring glides to the control, so it is read once it has arrived; a ring that never does is reported by the assertions below with its readings.
-        await page.waitForFunction(() => { const e = document.activeElement, g = document.querySelector('.ring'); if (e.tagName === 'BODY') return true; const r = g.getBoundingClientRect(), b = e.getBoundingClientRect(); return getComputedStyle(g).opacity === '1' && Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) < 1; }, null, { timeout: 5000 }).catch(() => {});
-        seen.push(await page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); let behind = null; for (let n = e; n && !behind; n = n.parentElement) { const bg = getComputedStyle(n).backgroundColor; if (bg !== 'rgba(0, 0, 0, 0)') behind = bg; } return { tag: e.tagName, w: s.outlineWidth, st: s.outlineStyle, c: s.outlineColor, ring: (() => { const g = document.querySelector('.ring'), r = g.getBoundingClientRect(), b = e.getBoundingClientRect(); return { c: getComputedStyle(g).borderTopColor, o: getComputedStyle(g).opacity, fit: Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) }; })(), behind: behind ?? getComputedStyle(document.documentElement).backgroundColor }; }));
+        // The ring glides to the control and its spring overshoots, so it is read once it has stayed on the control for 10 frames in a row; a ring that never does is reported by the assertions below with its readings.
+        await page.evaluate(() => new Promise((ok) => {
+          const t0 = performance.now(); let still = 0;
+          const tick = () => {
+            const e = document.activeElement, g = document.querySelector('.ring');
+            if (e.tagName === 'BODY') return ok();
+            const r = g.getBoundingClientRect(), b = e.getBoundingClientRect();
+            const on = getComputedStyle(g).opacity === '1' && Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) < 1;
+            still = on ? still + 1 : 0;
+            if (still >= 10 || performance.now() - t0 > 5000) ok(); else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }));
+        seen.push(await page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); let behind = null; for (let n = e; n && !behind; n = n.parentElement) { const bg = getComputedStyle(n).backgroundColor; if (bg !== 'rgba(0, 0, 0, 0)') behind = bg; } return { tag: e.tagName, what: `${e.className}|${e.textContent.slice(0, 16)}|${JSON.stringify(e.getBoundingClientRect())}|${JSON.stringify(document.querySelector('.ring').getBoundingClientRect())}`, w: s.outlineWidth, st: s.outlineStyle, c: s.outlineColor, ring: (() => { const g = document.querySelector('.ring'), r = g.getBoundingClientRect(), b = e.getBoundingClientRect(); return { c: getComputedStyle(g).borderTopColor, o: getComputedStyle(g).opacity, fit: Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) }; })(), behind: behind ?? getComputedStyle(document.documentElement).backgroundColor }; }));
       }
       assert.ok(seen.filter((x) => x.tag !== 'BODY').length >= 5, `${theme} ${scheme}: Tab reached controls`);
       for (const f of seen.filter((x) => x.tag !== 'BODY')) { assert.equal(f.st, 'solid', `${theme} ${scheme}: ${f.tag} outline`); assert.equal(f.w, '2px'); // The page's moving ring draws the focus, and the browser's own outline is kept at the same size but made transparent while it runs.
-        assert.equal(f.ring.o, '1', `${theme} ${scheme}: ${f.tag} has the gliding ring`); assert.ok(f.ring.fit < 1.5, `${theme} ${scheme}: ${f.tag} the ring sits ${f.ring.fit}px off its control`);
+        assert.equal(f.ring.o, '1', `${theme} ${scheme}: ${f.tag} has the gliding ring`); assert.ok(f.ring.fit < 1.5, `${theme} ${scheme}: ${f.tag} the ring sits ${f.ring.fit}px off its control ${f.what}`);
         assert.notEqual(f.ring.c, f.behind, `${theme} ${scheme}: ${f.tag} ring is not the colour behind it`); }
     } finally { await context.close(); }
   }

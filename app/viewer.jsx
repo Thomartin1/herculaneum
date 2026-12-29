@@ -8,11 +8,30 @@ import { NOTICE } from '../src/shared.js';
 import { tagged } from './comments.js';
 import { Frames } from './frames.jsx';
 import { Tabs } from './tabs.jsx';
-import { Roll, Skeleton } from './small.jsx';
+import { Answer, Roll, Skeleton } from './small.jsx';
 import { useOverlays } from './overlay.jsx';
 import { useCommands, usePalette } from './palette.jsx';
 import { take } from './prefetch.js';
 import { IN, REST, leave, move, spring, useMedia } from './motion.js';
+import { caretPoint, grow } from './field.js';
+
+// The blocks a revision changed, as the History tab outlines them.
+const idsOf = (b) => (b.changes || []).flatMap((c) => [c.block].concat(c.added || [], (c.absorbed || []).map((a) => a.id))).filter(Boolean);
+// The last revision this person opened, per document, in this browser: what changed since then glows when the document opens.
+const seenKey = (doc) => `herc.seen.${doc}`;
+const lastSeen = (doc) => { try { return Number(localStorage.getItem(seenKey(doc))) || 0; } catch { return 0; } };
+const keepSeen = (doc, rev) => { try { localStorage.setItem(seenKey(doc), String(rev)); } catch { /* storage is off: nothing glows next time */ } };
+/** What the poll brought that someone else did, in a few words, and the tab that shows it. */
+function newsOf(prev, next) {
+  const you = next.mb.you, who = (id) => (next.nm && next.nm[id]) || id;
+  const oldP = new Set(prev.ps.map((p) => p.id)), ps = next.ps.filter((p) => !oldP.has(p.id) && p.author !== you);
+  if (ps.length) return { tab: 'proposals', text: ps.length === 1 ? `${who(ps[0].author)} proposed an edit` : `${ps.length} new proposals` };
+  const msgs = (d) => d.cs.flatMap((t) => [t, ...t.replies]), oldC = new Set(msgs(prev).map((c) => c.id)), cs = msgs(next).filter((c) => !oldC.has(c.id) && c.author !== you);
+  if (cs.length) return { tab: 'comments', text: cs.length === 1 ? `${who(cs[0].author)} commented` : `${cs.length} new comments` };
+  const last = next.h[next.h.length - 1];
+  if (next.h.length > prev.h.length && last && last.author !== you) return { tab: 'history', text: `${who(last.author)} added rev ${last.rev}` };
+  return null;
+}
 
 const ROLES = ['viewer', 'commenter', 'editor', 'owner'];
 const SAY = { viewer: 'view it', commenter: 'comment on it', editor: 'edit it' };
@@ -54,6 +73,23 @@ function CodeLines({ r }) {
   });
 }
 
+/** The header's Live pill: it says Live, and when the poll brings what someone else did it grows to say so, then shrinks back; pressing it opens where that is. */
+function Live({ news, onOpen }) {
+  // The first paint is the plain pill: the server's markup carries no style attribute, and a move needs the page to be running.
+  const [on, setOn] = useState(false);
+  useEffect(() => setOn(true), []);
+  if (!on) return <span className="live" role="status" aria-live="polite"><i className="dot" aria-hidden="true" />Live</span>;
+  return (
+    <m.span layout style={{ borderRadius: 999 }} className={news ? 'live news' : 'live'} role="status" aria-live="polite">
+      <i className="dot" aria-hidden="true" />
+      <AnimatePresence initial={false}>
+        <m.span key={news ? news.text : 'live'} className="livetext" initial={{ opacity: 0, filter: 'blur(2px)' }} animate={{ opacity: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, filter: 'blur(2px)' }}>
+          {news ? <button onClick={() => onOpen(news)}>{news.text}</button> : 'Live'}</m.span>
+      </AnimatePresence>
+    </m.span>
+  );
+}
+
 function CollectionCard({ D, DOC, api, refresh, refuse, busy }) {
   const [v, setV] = useState(D.mb.collection || '');
   if (!['editor', 'owner'].includes(D.mb.role)) return D.mb.collection ? <div className="card"><b>Collection</b><p>{D.mb.collection}</p></div> : null;
@@ -66,9 +102,12 @@ function CollectionCard({ D, DOC, api, refresh, refuse, busy }) {
 
 function DeleteCard({ D, onDelete }) {
   const [t, setT] = useState(''), [err, setErr] = useState('');
+  // The button fills with the share of the title typed so far and arms at all of it; the server still checks the title.
+  const title = D.mb.title; let hit = 0; while (hit < t.length && hit < title.length && t[hit] === title[hit]) hit++;
+  const armed = t === title && title !== '', share = armed ? 1 : Math.min(hit / Math.max(1, title.length), 0.98);
   return (
     <div className="card"><b>Delete this document</b><p><small>It disappears for everyone and its read-only link stops working. Whoever runs this server can bring it back until it is erased for good, on request or to free space. To confirm, type its title:</small></p>
-      <form onSubmit={(ev) => onDelete(ev, t, setErr)}><p><input id="dt" autoComplete="off" aria-label="Document title" placeholder={D.mb.title} value={t} onChange={(ev) => setT(ev.target.value)} /></p><p><button className="danger">Delete document</button></p><p id="dterr" className="bad" role="alert">{err}</p></form></div>
+      <form onSubmit={(ev) => onDelete(ev, t, setErr)}><p><input id="dt" autoComplete="off" aria-label="Document title" placeholder={D.mb.title} value={t} onChange={(ev) => setT(ev.target.value)} /></p><p><button className={armed ? 'danger delete armed' : 'danger delete'}><m.i className="fill" aria-hidden="true" initial={false} animate={{ scaleX: share }} /><span>Delete document</span></button><span className="sr" role="status">{armed ? 'Delete is ready' : ''}</span></p><p id="dterr" className="bad" role="alert">{err}</p></form></div>
   );
 }
 
@@ -77,7 +116,7 @@ function ShareCard({ people, refresh, blur }) {
   const [email, setEmail] = useState(''), [role, setRole] = useState('commenter');
   return (
     <div className="card"><b>Share with someone</b><p><input id="pe" type="email" placeholder="Email address" value={email} onChange={(ev) => setEmail(ev.target.value)} /></p>
-      <p><select id="pr" value={role} onChange={(ev) => setRole(ev.target.value)}>{ROLES.map((x) => <option key={x}>{x}</option>)}</select>{' '}<button className="primary" onClick={async () => { const u = email.trim(); if (!u) return; const r = await people({ user: u, role }); if (r.status !== 200) return notify(String(r.body.error || r.body.message || r.body.reason), { bad: true }); blur(); setEmail(''); await refresh(); }}>Share</button></p><small>No email is sent. If they have no account yet, access starts when they first sign in with this address.</small></div>
+      <p><select id="pr" value={role} onChange={(ev) => setRole(ev.target.value)}>{ROLES.map((x) => <option key={x}>{x}</option>)}</select>{' '}<Answer className="primary" answer="Shared" onPress={async () => { const u = email.trim(); if (!u) return false; const r = await people({ user: u, role }); if (r.status !== 200) { notify(String(r.body.error || r.body.message || r.body.reason), { bad: true }); return false; } blur(); setEmail(''); await refresh(); }}>Share</Answer></p><small>No email is sent. If they have no account yet, access starts when they first sign in with this address.</small></div>
   );
 }
 
@@ -95,7 +134,7 @@ const LEAF = {
 const nextFrame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
 
 export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = null }) {
-  const { notify, confirm: sure, prompt: ask } = useOverlays();
+  const { notify, confirm: sure, prompt: ask, undo } = useOverlays();
   const [D, setD] = useState(null);
   const [tab, setTab] = useState('proposals');
   const [tabDir, setTabDir] = useState(1);
@@ -122,8 +161,10 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const [pend, setPend] = useState([]);
   const [pendR, setPendR] = useState({});
   const [scrub, setScrub] = useState(null);
+  const [news, setNews] = useState(null);
+  const newsTimer = useRef(0);
   const frames = useRef(null);
-  const sugBox = useRef(null), sideRef = useRef(null), asideW = useRef(360), touched = useRef(false);
+  const sugShown = useRef(false), sugBox = useRef(null), sideRef = useRef(null), asideW = useRef(360), touched = useRef(false);
   const alias = useRef({}), scrubTimer = useRef(0), pidN = useRef(0);
   const S = useRef({ headRev: 0, mode: { kind: 'head' }, tab: 'proposals', sel: null, D: null, drawn: '', picks: {}, done: null, sug: null, after: null });
   const st = S.current;
@@ -139,13 +180,22 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
 
   const markBlocks = useCallback((ids, scroll) => frames.current && frames.current.mark(ids, scroll), []);
   const loadHead = useCallback(async () => {
-    const d = (await api(`/api/docs/${DOC}`)).body; st.headRev = d.rev; setRev(d.rev); setBanner(null); frames.current.show(`/frame/${DOC}?head=${d.rev}`, { pos: d.rev });
+    const d = (await api(`/api/docs/${DOC}`)).body, prev = st.headRev; st.headRev = d.rev; setRev(d.rev); setBanner(null); frames.current.show(`/frame/${DOC}?head=${d.rev}`, { pos: d.rev });
+    // A revision that arrived while reading: its changed blocks glow once the new frame is in.
+    if (prev && d.rev > prev) glowSince(prev, d.rev);
+    keepSeen(DOC, d.rev);
   }, [DOC, st]);
+  const glowSince = useCallback(async (from, to) => {
+    const ids = new Set();
+    const got = await Promise.all(Array.from({ length: to - Math.max(from + 1, to - 9) + 1 }, (_, i) => api(`/api/docs/${DOC}/revision/${Math.max(from + 1, to - 9) + i}`)));
+    for (const r of got) if (r.status === 200) idsOf(r.body).forEach((i) => ids.add(i));
+    if (ids.size && frames.current) frames.current.fresh([...ids]);
+  }, [DOC]);
   const backToHead = useCallback(async () => { setMode({ kind: 'head' }); st.mode = { kind: 'head' }; setScrub(null); await loadHead(); await refresh(); }, []);
   const load = useCallback(async () => {
-    const [ps, h, cs, mb, nm, pp] = await Promise.all(['proposals', 'history', 'comments', 'members', 'names', 'people'].map((x) => api(`/api/docs/${DOC}/${x}`)));
+    const [ps, h, cs, mb, nm, pp, nt] = await Promise.all([...['proposals', 'history', 'comments', 'members', 'names', 'people'].map((x) => api(`/api/docs/${DOC}/${x}`)), api('/api/notifications')]);
     if (ps.status === 404) { location.href = '/'; return new Promise(() => {}); }
-    const next = { ps: ps.body, h: h.body, cs: cs.body, mb: mb.body, nm: nm.body, pp: Array.isArray(pp.body) ? pp.body : [] };
+    const next = { ps: ps.body, h: h.body, cs: cs.body, mb: mb.body, nm: nm.body, pp: Array.isArray(pp.body) ? pp.body : [], un: Array.isArray(nt.body) ? nt.body.filter((n) => n.docId !== DOC).length : 0 };
     st.D = next;
     const last = next.h.length ? next.h[next.h.length - 1].rev : 0;
     if (st.mode.kind === 'head' && last !== st.headRev) await loadHead();
@@ -192,16 +242,29 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     let alive = true, timer;
     (async () => {
       // The server knows the head's revision already, so the document's frame starts at once instead of after the panel's reads.
-      if (doc.rev && frames.current) { st.headRev = doc.rev; setRev(doc.rev); frames.current.show(`/frame/${DOC}?head=${doc.rev}`, { pos: doc.rev }); }
+      if (doc.rev && frames.current) {
+        st.headRev = doc.rev; setRev(doc.rev); frames.current.show(`/frame/${DOC}?head=${doc.rev}`, { pos: doc.rev });
+        const seen = lastSeen(DOC); if (seen && seen < doc.rev) glowSince(seen, doc.rev);
+        keepSeen(DOC, doc.rev);
+      }
       await refresh();
       if (!alive) return;
       const c = new URLSearchParams(location.search).get('c');
       if (c) openThread(c);
-      timer = setInterval(async () => { if (busy()) return; const next = await load(); if (!busy() && JSON.stringify(next) !== st.drawn) { st.drawn = JSON.stringify(next); setD(next); } }, 4000);
+      timer = setInterval(async () => {
+        if (busy()) return;
+        const before = st.D, next = await load();
+        if (busy() || JSON.stringify(next) === st.drawn) return;
+        st.drawn = JSON.stringify(next); setD(next);
+        const n = before && newsOf(before, next);
+        if (n) { setNews(n); clearTimeout(newsTimer.current); newsTimer.current = setTimeout(() => setNews(null), 6000); }
+      }, 4000);
     })();
-    return () => { alive = false; clearInterval(timer); };
+    return () => { alive = false; clearInterval(timer); clearTimeout(newsTimer.current); };
   }, []);
 
+  // The New comment box follows its text.
+  useLayoutEffect(() => { const el = document.getElementById('nc'); if (el) grow(el); }, [drafts.nc, tab, D]);
   useLayoutEffect(() => { if (st.after) { const f = st.after; st.after = null; f(); } });
 
   // ---- focus mode, and the phone's sheet ----
@@ -286,31 +349,37 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   // A sent comment shows at once. The text first sits in the box as a bubble, then the same bubble is the new card in the thread: Motion carries it
   // across by the shared layoutId. When the server answers, the real thread takes over that id, so nothing is added twice.
   async function addComment() {
-    const t = (drafts.nc || '').trim(); if (!t) return;
+    const t = (drafts.nc || '').trim(); if (!t) return false;
     const pid = `p${++pidN.current}`, anchor = sel;
     setSending({ pid, text: t }); sent('nc'); setSel(null);
     await nextFrame();
     setSending(null); setPend((l) => [...l, { pid, body: t, anchor }]);
     const r = await api(`/api/docs/${DOC}/comments`, 'POST', { body: t, blockId: anchor && anchor.id, quote: (anchor && anchor.quote) || null, people: st.picks.nc || [] });
-    if (r.status !== 201) { toast(r, 'comment'); setPend((l) => l.filter((x) => x.pid !== pid)); setDrafts((d) => ({ ...d, nc: t })); setSel(anchor); return; }
+    if (r.status !== 201) { toast(r, 'comment'); setPend((l) => l.filter((x) => x.pid !== pid)); setDrafts((d) => ({ ...d, nc: t })); setSel(anchor); return false; }
     alias.current[r.body.comment.threadId] = pid;
     await refresh(); setPend((l) => l.filter((x) => x.pid !== pid));
   }
   async function reply(id) {
-    const f = `rp-${id}`; const t = drafts[f] || ''; if (!t.trim()) return;
+    const f = `rp-${id}`; const t = drafts[f] || ''; if (!t.trim()) return false;
     setPendR((x) => ({ ...x, [id]: [...(x[id] || []), t] })); sent(f);
     const r = await api(`/api/docs/${DOC}/comments`, 'POST', { body: t, threadId: id, people: st.picks[f] || [] });
-    if (r.status !== 201) { toast(r, 'reply'); setDrafts((d) => ({ ...d, [f]: t })); }
+    let ok = true;
+    if (r.status !== 201) { toast(r, 'reply'); setDrafts((d) => ({ ...d, [f]: t })); ok = false; }
     else await refresh();
     setPendR((x) => { const n = { ...x }; delete n[id]; return n; });
+    return ok;
   }
   const sent = (id) => { setDrafts((d) => { const n = { ...d }; delete n[id]; return n; }); delete st.picks[id]; };
-  async function resolve(id, on) { setHow('resolve'); await api(`/api/docs/${DOC}/comments/${id}/${on ? 'resolve' : 'reopen'}`, 'POST'); await refresh(); }
+  async function resolve(id, on, back = false) {
+    setHow('resolve'); const r = await api(`/api/docs/${DOC}/comments/${id}/${on ? 'resolve' : 'reopen'}`, 'POST', back ? { undo: true } : undefined); await refresh();
+    if (r.body.ok === false || r.status >= 400) { toast(r, 'resolve'); return; }
+    if (on) undo('Thread resolved', () => resolve(id, false, true));
+  }
   const show = (id) => markBlocks([id], true);
   async function viewRev(n) {
     const r = await api(`/api/docs/${DOC}/revision/${n}`);
     if (r.status !== 200) return notify('no such revision', { bad: true });
-    const ids = (r.body.changes || []).flatMap((c) => [c.block].concat(c.added || [], (c.absorbed || []).map((a) => a.id))).filter(Boolean);
+    const ids = idsOf(r.body);
     setMode({ kind: 'rev', n }); st.mode = { kind: 'rev', n }; setBanner({ kind: 'rev', n });
     frames.current.show(`/frame/${DOC}?rev=${n}`, { pos: n, mark: ids, scroll: true });
   }
@@ -379,10 +448,14 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   }
   useLayoutEffect(() => {
     const box = sugBox.current; if (!box) return;
-    if (!sug) { box.removeAttribute('style'); return; }
-    const b = sug.el.getBoundingClientRect(), h = box.offsetHeight;
-    box.style.left = `${Math.max(4, Math.min(b.left, innerWidth - box.offsetWidth - 4))}px`;
-    box.style.top = `${b.bottom + h + 4 > innerHeight ? Math.max(4, b.top - h - 2) : b.bottom + 2}px`;
+    if (!sug) { box.removeAttribute('style'); sugShown.current = false; return; }
+    // At the @ the person typed, not under the whole field; it grows from that corner, and opens above the line when there is no room below.
+    const c = caretPoint(sug.el, sug.at), h = box.offsetHeight, above = c.y + c.h + h + 6 > innerHeight && c.y - h - 4 > 4;
+    box.style.left = `${Math.max(4, Math.min(c.x, innerWidth - box.offsetWidth - 4))}px`;
+    box.style.top = `${above ? c.y - h - 4 : c.y + c.h + 4}px`;
+    box.style.transformOrigin = `${above ? 'bottom' : 'top'} left`;
+    if (!sugShown.current) move(box, { opacity: [0, 1], scale: [0.94, 1] });
+    sugShown.current = true;
     sug.el.setAttribute('aria-activedescendant', `sg-${sug.i}`);
     const x = box.children[sug.i]; if (x && x.scrollIntoView) x.scrollIntoView({ block: 'nearest' });
   }, [sug]);
@@ -432,7 +505,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
         {orphan ? <div className="warn"><small>{`Its block was deleted in rev ${t.anchorState.deletedRev}.${t.anchorState.lastText ? ` It said: “${String(t.anchorState.lastText).slice(0, 120)}”` : ''}`}</small></div> : null}</div>
         {msg(t)}{t.replies.map((r) => <div className="reply" key={r.id}>{msg(r)}</div>)}
         {(pendR[t.id] || []).map((x, i) => <m.div className="reply pending" key={`pr${i}`} initial={{ opacity: 0, y: IN / 2 }} animate={REST}><div><b>{nm(D.mb.you)}</b>{' '}<small>sending…</small><div>{x}</div></div></m.div>)}
-        <div className="rrow"><div className="rline"><input id={field} autoComplete="off" aria-autocomplete="list" aria-label="Reply" placeholder="Reply (@ to tag someone)" value={drafts[field] || ''} onChange={changeField} />{' '}<button onClick={() => reply(t.id)}>Send</button></div>
+        <div className="rrow"><div className="rline"><input id={field} autoComplete="off" aria-autocomplete="list" aria-label="Reply" placeholder="Reply (@ to tag someone)" value={drafts[field] || ''} onChange={changeField} />{' '}<Answer answer="Sent" onPress={() => reply(t.id)}>Send</Answer></div>
           <button className={s === 'addressed' ? 'primary' : undefined} onClick={() => resolve(t.id, s !== 'resolved')}>{s === 'resolved' ? 'Reopen' : 'Resolve'}</button>
           {t.addressed && s !== 'open' ? <>{' '}<button onClick={() => openRev(t.addressed.rev)}>{`View revision ${t.addressed.rev}`}</button></> : null}
           {t.anchorState && t.anchorState.blockId && !orphan ? <>{' '}<button onClick={() => show(t.anchorState.blockId)}>Show</button></> : null}</div></Leaf>
@@ -468,7 +541,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     return (
       <LayoutGroup><div className="card" id="ncbox" ref={ncBox}><b>New comment</b><div><small>{sel ? <>on <code>{sel.id}</code>{sel.quote ? ` · “${sel.quote}”` : ''}</> : 'Click a block in the document to anchor it, or leave it as a document comment.'}</small></div>
         {sending ? <m.div layoutId={`say-${sending.pid}`} className="ghost">{sending.text}</m.div> : null}
-        <textarea id="nc" rows={2} aria-autocomplete="list" aria-label="New comment" placeholder="Write a comment… (@ to tag someone)" value={drafts.nc || ''} onChange={changeField} /><p><button className="primary" onClick={addComment}>Comment</button>{sel ? <>{' '}<button onClick={() => setSel(null)}>Clear anchor</button></> : null}</p></div>
+        <textarea id="nc" rows={2} aria-autocomplete="list" aria-label="New comment" placeholder="Write a comment… (@ to tag someone)" value={drafts.nc || ''} onChange={changeField} /><p><Answer className="primary" answer="Sent" onPress={addComment}>Comment</Answer>{sel ? <>{' '}<button onClick={() => setSel(null)}>Clear anchor</button></> : null}</p></div>
         {D.cs.length || pend.length ? <>{sect('Open', by3.open, 'Nothing open.', true)}{by3.addressed.length ? sect('Addressed', by3.addressed, '') : null}
           <details id="resolved" open={resolvedOpen}><summary onClick={(ev) => { ev.preventDefault(); setResolvedOpen(!resolvedOpen); }}>Resolved · <Roll value={by3.resolved.length} /></summary>{list(by3.resolved)}{by3.resolved.length ? null : <p><small>Nothing resolved yet.</small></p>}</details></> : <p>No comments yet.</p>}</LayoutGroup>
     );
@@ -492,7 +565,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     if (!own) return <div className="card"><b>General access</b><p>{a.company ? `Everyone in ${W.name} can ${SAY[a.company]}.` : 'Only the people listed here can open this document.'}</p></div>;
     const opts = [['', 'No access'], ['viewer', 'Can view'], ['commenter', 'Can comment'], ['editor', 'Can edit']];
     const link = a.linksAllowed === false ? <p className="warn"><small>Read-only links are turned off.</small></p> : a.link
-      ? <><p><label>Read-only link<br /><input id="lk" readOnly value={a.link} onFocus={(ev) => ev.target.select()} /></label></p><p><button className="primary" onClick={async (ev) => { const b = ev.currentTarget; const x = document.getElementById('lk'); try { await navigator.clipboard.writeText(x.value); b.textContent = 'Copied'; } catch { x.focus(); x.select(); } }}>Copy link</button>{' '}<button onClick={async () => { if (await sure('Turn off this link? It stops working at once, and turning link access on again makes a different link.', { ok: 'Turn off', danger: true })) await setAccess({ link: false }); }}>Turn off</button></p><small>Anyone holding this link can view the document without signing in. Turning it off kills this link for good.</small></>
+      ? <><p><label>Read-only link<br /><input id="lk" readOnly value={a.link} onFocus={(ev) => ev.target.select()} /></label></p><p><Answer className="primary" answer="Copied" onPress={async () => { const x = document.getElementById('lk'); try { await navigator.clipboard.writeText(x.value); return true; } catch { x.focus(); x.select(); return false; } }}>Copy link</Answer>{' '}<button onClick={async () => { if (await sure('Turn off this link? It stops working at once, and turning link access on again makes a different link.', { ok: 'Turn off', danger: true })) await setAccess({ link: false }); }}>Turn off</button></p><small>Anyone holding this link can view the document without signing in. Turning it off kills this link for good.</small></>
       : <><p><button onClick={() => setAccess({ link: true })}>Create a read-only link</button></p><small>Anyone holding the link will be able to view the document without signing in.</small></>;
     return (
       <div className="card"><b>General access</b><p><label>{`Everyone in ${W.name}`}<br /><select value={a.company || ''} disabled={a.companyAllowed === false} onChange={(ev) => setAccess({ company: ev.target.value || null })}>{opts.map((o) => <option key={o[0]} value={o[0]}>{o[1]}</option>)}</select></label></p>
@@ -508,7 +581,11 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
         {D.mb.members.map((m) => (
           <div className="card" key={m.id}><b>{m.name}</b>{m.you ? <>{' '}<small>(you)</small></> : null}{m.agent ? <>{' '}<span className="badge">agent</span></> : null}{m.email ? <><br /><small>{m.email}</small></> : null}
             <p>{own && !m.you ? <select value={m.role} onChange={async (ev) => { const s = ev.target; const r = await people({ user: m.id, role: s.value, agent: m.agent }); refuse(r); s.blur(); await refresh(); }}>{ROLES.map((x) => <option key={x}>{x}</option>)}</select> : m.role}
-              {own && !m.you ? <>{' '}<button onClick={async () => { if (!(await sure(`Remove ${m.name} from this document?`, { ok: 'Remove', danger: true }))) return; await people({ user: m.id }, '/remove'); await refresh(); }}>Remove</button></> : null}</p></div>
+              {own && !m.you ? <>{' '}<button onClick={async () => {
+                // Access ends at once. Undo shares again by address, with the same role (an agent has no address: its id).
+                const r = await people({ user: m.id }, '/remove'); refuse(r); await refresh();
+                if (r.status === 200) undo(`${m.name} removed from this document`, async () => { refuse(await people({ user: m.email || m.id, role: m.role, agent: m.agent })); await refresh(); });
+              }}>Remove</button></> : null}</p></div>
         ))}
         {D.mb.invites.map((v) => <div className="card" key={v.id}><b>{v.email}</b>{' '}<span className="badge">invited</span><p>{v.role}{' '}<button onClick={async () => { await people({ invite: v.id }, '/remove'); await refresh(); }}>Cancel</button></p></div>)}</>
     );
@@ -534,7 +611,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   return (
     <>
       <header><a href="/">←</a><b className="doctitle">{doc.title}</b><small>{doc.id}</small>
-        <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{unread ? <a href="/">{`${unread} unread`}</a> : null}
+        <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{(D ? D.un : unread) ? <a href="/" id="unread"><Roll value={D ? D.un : unread} />{' unread'}</a> : null}<Live news={news} onOpen={(n) => { setNews(null); onTab(n.tab); }} />
         <button id="focusbtn" className="focusbtn" aria-pressed={focus} onClick={toggleFocus}>Focus</button><Account who={who} theme={theme} /></header>
       <m.div className="split" animate={touched.current && !phone ? { '--aside-w': focus ? '0px' : `${asideW.current}px` } : undefined}>
         <ViewTransition name={`doc-${doc.id}`} default="none" share="herc-morph">

@@ -189,3 +189,16 @@ test('the regenerator is given each item with its own edits and which items are 
   await o.e.settle();
   assert.deepEqual(seen[0], [[0], [3, 2]]);
 });
+
+// HERC-91 option s: Undo after Resolve clears only the resolution; Reopen as a person presses it still clears Addressed too.
+test('undoing a resolve keeps the Addressed record and its revision; reopening does not', () => {
+  const o = orbit();
+  const a = o.e.accept(propose(o).proposal.id, 'thomas', { items: [1] });
+  assert.ok(a.ok);
+  assert.ok(o.e.resolveThread(o.options, 'thomas', true).ok);
+  assert.ok(o.e.resolveThread(o.options, 'thomas', false, { undo: true }).ok);
+  assert.equal(state(o, o.options).status, 'open');
+  assert.equal(state(o, o.options).addressed.rev, a.revision, 'still addressed by that revision');
+  o.e.resolveThread(o.options, 'thomas', true); o.e.resolveThread(o.options, 'thomas', false);
+  assert.equal(state(o, o.options).addressed, undefined, 'a plain reopen clears it');
+});

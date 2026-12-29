@@ -158,21 +158,23 @@ test('the menu in the header and on Account saves the theme in a cookie, the pag
   try {
     await page.goto(`${scratch.base}/`);
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'auto', 'no choice yet is Automatic');
-    const menu = page.getByLabel('Theme').first();
-    assert.deepEqual(await menu.locator('option').allInnerTexts(), ['Automatic', 'Fresco light', 'Fresco dark', 'Minimal']);
-    await menu.selectOption('fresco-dark');
+    const menu = page.locator('button.thm').first();
+    await menu.click();
+    assert.deepEqual(await page.getByRole('menuitemradio').allInnerTexts(), ['Automatic', 'Fresco light', 'Fresco dark', 'Minimal']);
+    await page.getByRole('menuitemradio', { name: 'Fresco dark' }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT); // the new theme spreads in as a circle, so it lands a frame later
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'fresco-dark');
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), BG['fresco-dark']);
     assert.equal((await context.cookies()).find((c) => c.name === 'herc_theme')?.value, 'fresco-dark');
     await page.goto(`${scratch.base}/account`);
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'fresco-dark', 'the next page');
-    const both = page.getByLabel('Theme');
+    const both = page.locator('button.thm');
     assert.equal(await both.count(), 2, 'the header and Account');
-    assert.equal(await both.nth(1).inputValue(), 'fresco-dark');
-    await both.nth(1).selectOption('minimal');
+    assert.equal(await both.nth(1).getAttribute('aria-label'), 'Theme: Fresco dark');
+    await both.nth(1).click();
+    await page.getByRole('menuitemradio', { name: 'Minimal' }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'minimal', null, WAIT);
-    assert.equal(await both.first().inputValue(), 'minimal', 'the two menus agree');
+    await page.waitForFunction(() => document.querySelector('button.thm').getAttribute('aria-label') === 'Theme: Minimal', null, WAIT);
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'minimal');
     // A cookie holding anything else is Automatic.
@@ -187,13 +189,29 @@ test('keyboard focus shows a ring in every theme, on the header too', async () =
     const { page, context } = await open(scratch.base, theme, 'desktop', scheme, 'owner@bench.test');
     try {
       await page.goto(`${scratch.base}/account`);
+      await page.waitForSelector('html.glide'); // the ring listens once the page has hydrated; a Tab pressed before that shows the browser's own outline
       const seen = [];
       for (let i = 0; i < 6; i++) {
         await page.keyboard.press('Tab');
-        seen.push(await page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); let behind = null; for (let n = e; n && !behind; n = n.parentElement) { const bg = getComputedStyle(n).backgroundColor; if (bg !== 'rgba(0, 0, 0, 0)') behind = bg; } return { tag: e.tagName, w: s.outlineWidth, st: s.outlineStyle, c: s.outlineColor, behind: behind ?? getComputedStyle(document.documentElement).backgroundColor }; }));
+        // The ring glides to the control and its spring overshoots, so it is read once it has stayed on the control for 10 frames in a row; a ring that never does is reported by the assertions below with its readings.
+        await page.evaluate(() => new Promise((ok) => {
+          const t0 = performance.now(); let still = 0;
+          const tick = () => {
+            const e = document.activeElement, g = document.querySelector('.ring');
+            if (e.tagName === 'BODY') return ok();
+            const r = g.getBoundingClientRect(), b = e.getBoundingClientRect();
+            const on = getComputedStyle(g).opacity === '1' && Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) < 1;
+            still = on ? still + 1 : 0;
+            if (still >= 10 || performance.now() - t0 > 5000) ok(); else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }));
+        seen.push(await page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); let behind = null; for (let n = e; n && !behind; n = n.parentElement) { const bg = getComputedStyle(n).backgroundColor; if (bg !== 'rgba(0, 0, 0, 0)') behind = bg; } return { tag: e.tagName, what: `${e.className}|${e.textContent.slice(0, 16)}|${JSON.stringify(e.getBoundingClientRect())}|${JSON.stringify(document.querySelector('.ring').getBoundingClientRect())}`, w: s.outlineWidth, st: s.outlineStyle, c: s.outlineColor, ring: (() => { const g = document.querySelector('.ring'), r = g.getBoundingClientRect(), b = e.getBoundingClientRect(); return { c: getComputedStyle(g).borderTopColor, o: getComputedStyle(g).opacity, fit: Math.max(Math.abs(r.left - (b.left - 3)), Math.abs(r.top - (b.top - 3)), Math.abs(r.width - (b.width + 6)), Math.abs(r.height - (b.height + 6))) }; })(), behind: behind ?? getComputedStyle(document.documentElement).backgroundColor }; }));
       }
       assert.ok(seen.filter((x) => x.tag !== 'BODY').length >= 5, `${theme} ${scheme}: Tab reached controls`);
-      for (const f of seen.filter((x) => x.tag !== 'BODY')) { assert.equal(f.st, 'solid', `${theme} ${scheme}: ${f.tag} outline`); assert.equal(f.w, '2px'); assert.notEqual(f.c, f.behind, `${theme} ${scheme}: ${f.tag} ring is not the colour behind it`); }
+      for (const f of seen.filter((x) => x.tag !== 'BODY')) { assert.equal(f.st, 'solid', `${theme} ${scheme}: ${f.tag} outline`); assert.equal(f.w, '2px'); // The page's moving ring draws the focus, and the browser's own outline is kept at the same size but made transparent while it runs.
+        assert.equal(f.ring.o, '1', `${theme} ${scheme}: ${f.tag} has the gliding ring`); assert.ok(f.ring.fit < 1.5, `${theme} ${scheme}: ${f.tag} the ring sits ${f.ring.fit}px off its control ${f.what}`);
+        assert.notEqual(f.ring.c, f.behind, `${theme} ${scheme}: ${f.tag} ring is not the colour behind it`); }
     } finally { await context.close(); }
   }
 });

@@ -13,7 +13,10 @@ const domainOf = (email) => String(email ?? '').split('@')[1]?.toLowerCase() ?? 
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const no = (reason, message) => ({ ok: false, reason, message });
 
+/** How long after a removal an admin may take it back: the app's Undo lasts 5 s, the rest is for the round trip. */
+const RESTORE_MS = 15000;
 export class Workspaces {
+  _removals = new Map();
   constructor(store, { mode = 'single', admins = [], maxOwned = 0, now = () => Date.now() } = {}) {
     if (!['single', 'multi'].includes(mode)) throw new Error('HERC_WORKSPACES must be "single" or "multi"');
     Object.assign(this, { store, mode, admins: new Set(admins), maxOwned, now });
@@ -162,6 +165,16 @@ export class Workspaces {
     const admins = this.store.workspaceMembers(ws).filter((m) => m.role === 'admin');
     return admins.length === 1 && admins[0].id === user;
   }
+  /** An admin takes back their own removal of someone else, made less than `RESTORE_MS` ago (the app's Undo), at the role the person had. Leaving, declining an offer and erasing an account are never undone here: those people must be invited and accept. */
+  restore(ws, { user }, by) {
+    if (!this._isAdmin(ws, by)) return no('forbidden');
+    const key = `${ws}\n${user}`, made = this._removals.get(key);
+    const u = this.store.getUser(String(user ?? ''));
+    if (!made || made.by !== by || this.now() - made.at > RESTORE_MS || this.store.workspaceRemovedAt(ws, user) !== made.at || !u || u.erased_at) return no('invalid', 'too late to undo: invite them again');
+    this._removals.delete(key);
+    this.store.tx(() => { this.store.putWorkspaceMember(ws, user, made.role, this.now()); this._log(ws, by, 'workspace.restore', { user, role: made.role }); });
+    return { ok: true };
+  }
   /** Admins remove anyone; anyone can leave. */
   remove(ws, { user = null, invite = null }, by) {
     if (invite !== null) {
@@ -173,7 +186,10 @@ export class Workspaces {
     if (!this._isAdmin(ws, by) && user !== by) return no('forbidden');
     if (!this.store.workspaceRole(ws, user)) return no('invalid', 'not a member');
     if (this._lastAdmin(ws, user)) return no('last-owner', 'a workspace needs at least one admin');
-    this.store.tx(() => { this.store.putWorkspaceMember(ws, user, 'removed', this.now()); this._log(ws, by, 'workspace.remove', { user }); });
+    const role = this.store.workspaceRole(ws, user), at = this.now();
+    this.store.tx(() => { this.store.putWorkspaceMember(ws, user, 'removed', at); this._log(ws, by, 'workspace.remove', { user }); });
+    // Only an admin's removal of someone else can be undone, and only from this process's memory: a restart ends the window.
+    if (user !== by) this._removals.set(`${ws}\n${user}`, { by, role, at }); else this._removals.delete(`${ws}\n${user}`);
     return { ok: true };
   }
 }

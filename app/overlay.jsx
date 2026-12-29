@@ -2,7 +2,7 @@
 // A dialog asks through a promise, so a caller reads `if (!(await confirm('…'))) return;` where it used to read `if (!confirm('…')) return;`.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { enter, leave, REST } from './motion.js';
+import { enter, leave, REST, reduced } from './motion.js';
 
 const Ctx = createContext(null);
 export const useOverlays = () => useContext(Ctx);
@@ -38,12 +38,21 @@ function Dialog({ d, close }) {
   );
 }
 
+/** The bar drains over the time left to undo. With reduced motion there is no bar: the time left is said in words instead, once a second. */
+function Drain({ ms }) {
+  const calm = reduced();
+  const [left, setLeft] = useState(Math.ceil(ms / 1000));
+  useEffect(() => { if (!calm) return; const t = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000); return () => clearInterval(t); }, [calm]);
+  return calm ? <small className="count">{`${left} s left`}</small> : <m.i className="drain" aria-hidden="true" initial={{ scaleX: 1 }} animate={{ scaleX: 0 }} transition={{ duration: ms / 1000, ease: 'linear' }} />;
+}
+
 function Notices({ list, drop }) {
   return (
     <div className="notices" role="region" aria-label="Notices">
       <AnimatePresence initial={false}>{list.map((n) => (
         <m.div key={n.id} layout role={n.bad ? 'alert' : 'status'} className={n.bad ? 'notice bad' : 'notice'} initial={enter(1, 0)} animate={REST} exit={leave(1, 0)}>
-          <span>{n.text}</span><button aria-label="Dismiss" onClick={() => drop(n.id)}>×</button></m.div>
+          <span>{n.text}</span>
+          {n.undo ? <><button className="undo" onClick={() => { drop(n.id); n.undo.run(); }}>Undo</button><Drain ms={n.undo.ms} /></> : <button aria-label="Dismiss" onClick={() => drop(n.id)}>×</button>}</m.div>
       ))}</AnimatePresence>
     </div>
   );
@@ -58,6 +67,8 @@ export function Overlays({ children }) {
   const drop = useCallback((id) => setNotices((l) => l.filter((x) => x.id !== id)), []);
   const api = useMemo(() => ({
     notify: (text, { bad = false } = {}) => { const id = ++n.current; setNotices((l) => [...l.slice(-3), { id, text, bad }]); setTimeout(() => drop(id), 7000); },
+    /** The thing is already done; `run` takes it back if the person presses Undo within `ms`. */
+    undo: (text, run, ms = 5000) => { const id = ++n.current; setNotices((l) => [...l.slice(-3), { id, text, undo: { run, ms } }]); setTimeout(() => drop(id), ms); },
     confirm: (message, { ok = 'OK', danger = false } = {}) => ask({ kind: 'confirm', title: 'Confirm', message, ok, danger }),
     prompt: (message, { ok = 'Send' } = {}) => ask({ kind: 'ask', title: message, message, ok }),
   }), [ask, drop]);

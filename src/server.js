@@ -380,7 +380,8 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         else if (!isEmail(email)) return send(res, 400, { error: 'add people by email address' });
         else if (!auth.allowed(email)) return send(res, 400, { error: 'this email domain is not allowed here' });
         else out = workspaces.add(ws, { email, role: b.role }, user);
-      } else if (sub === 'members' && act === 'remove') out = workspaces.remove(ws, b.invite ? { invite: Number(b.invite) } : { user: String(b.user ?? '') }, user);
+      } else if (sub === 'members' && act === 'restore') out = workspaces.restore(ws, { user: String(b.user ?? '') }, user);
+      else if (sub === 'members' && act === 'remove') out = workspaces.remove(ws, b.invite ? { invite: Number(b.invite) } : { user: String(b.user ?? '') }, user);
       else return send(res, 404, { error: 'not found' });
       return send(res, wsCode(out), out);
     }
@@ -544,7 +545,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       }
       if (req.method === 'POST' && sub === 'comments' && a3 && a4 === 'edit') { const b = await readBody(req); return reply(engine.editComment(a3, user, b.body, ids(b.people))); }
       if (req.method === 'POST' && sub === 'comments' && a3 && a4 === 'delete') return reply(engine.deleteComment(a3, user));
-      if (req.method === 'POST' && sub === 'comments' && a3 && (a4 === 'resolve' || a4 === 'reopen')) return terminal ? inBrowser(d.id) : reply(engine.resolveThread(a3, user, a4 === 'resolve'));
+      if (req.method === 'POST' && sub === 'comments' && a3 && (a4 === 'resolve' || a4 === 'reopen')) return terminal ? inBrowser(d.id) : reply(engine.resolveThread(a3, user, a4 === 'resolve', { undo: a4 === 'reopen' && (await readBody(req)).undo === true }));
     }
 
     if ((r = m(/^\/api\/proposals\/(\w+)(?:\/(\w+))?$/))) {

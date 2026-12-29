@@ -30,9 +30,9 @@ for (const [name, type] of [['Firefox', firefox], ['WebKit', webkit]]) {
     process.exit(1);
   }
 }
-let code = (await runNode(['--test', 'browser/launch.test.js', 'browser/journeys.test.js', 'browser/motions.test.js', 'browser/signup.test.js', 'browser/themes.test.js'])).code;
+let code = (await runNode(['--test', 'browser/launch.test.js', 'browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/signup.test.js', 'browser/themes.test.js'])).code;
 for (const engine of ['firefox', 'webkit']) {
   console.log(`\njourneys in ${engine}`);
-  code = (await runNode(['--test', 'browser/journeys.test.js', 'browser/motions.test.js'], { env: { HERC_BROWSER: engine } })).code || code;
+  code = (await runNode(['--test', 'browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'], { env: { HERC_BROWSER: engine } })).code || code;
 }
 process.exit(code);

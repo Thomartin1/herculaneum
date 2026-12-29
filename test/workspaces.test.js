@@ -179,3 +179,57 @@ test('what was pushed before anyone signed in, and its workspace, go to the firs
     assert.equal((await a.get('/api/workspaces/w1')).body.members.length, 1);
   } finally { s.close(); }
 });
+
+// The viewer's Undo after removing someone from a workspace (HERC-91 option s): the removal is immediate, and a restore is open only for a short while, to the admin who removed them, at the role the person had.
+test('an admin can undo their removal of someone within seconds, at the role it had; nobody else, nothing else', async () => {
+  const s = await boot();
+  try {
+    const a = await s.signIn('a@acme.com'); const b = await s.signIn('b@acme.com'); const c = await s.signIn('c@acme.com');
+    assert.equal((await a.post('/api/workspaces/w1/members', { user: b.id, role: 'admin' })).status, 200);
+    assert.equal((await a.post('/api/workspaces/w1/members/remove', { user: b.id })).status, 200);
+    assert.deepEqual(await spaces(b), []);
+    assert.equal((await c.post('/api/workspaces/w1/members/restore', { user: b.id })).status, 403, 'a member is not an admin');
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: c.id })).status, 400, 'a person who was never removed is not restored');
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id, role: 'member' })).status, 200, 'a role named in the request is ignored');
+    assert.deepEqual(await spaces(b), [{ id: 'w1', name: 'Everyone', role: 'admin' }], 'the role is the one recorded at removal');
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id })).status, 400, 'already back');
+    // A person who left on their own is not brought back, whatever role the caller names.
+    assert.equal((await c.post('/api/workspaces/w1/members/remove', { user: c.id })).status, 200);
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: c.id, role: 'admin' })).status, 400, 'someone who left must be invited again');
+    assert.deepEqual(await spaces(c), []);
+  } finally { s.close(); }
+});
+
+async function unit() {
+  const { openStore } = await import('../src/migrate.js');
+  const { Workspaces } = await import('../src/workspaces.js');
+  const t = { now: 1_000_000 };
+  const store = openStore(':memory:');
+  const w = new Workspaces(store, { now: () => t.now });
+  for (const u of ['a', 'b']) store.ensureUser(u);
+  store.putWorkspaceMember('w1', 'a', 'admin', t.now); store.putWorkspaceMember('w1', 'b', 'member', t.now);
+  return { t, store, w };
+}
+
+test('a removal older than the undo window cannot be restored', async () => {
+  const { t, w } = await unit();
+  assert.equal(w.remove('w1', { user: 'b' }, 'a').ok, true);
+  t.now += 14_000;
+  assert.equal(w.restore('w1', { user: 'b' }, 'a').ok, true, 'inside the window');
+  w.remove('w1', { user: 'b' }, 'a');
+  t.now += 16_000;
+  assert.equal(w.restore('w1', { user: 'b' }, 'a').ok, false, 'after it');
+});
+
+test('an offer someone declined, and an account erased inside the window, are not brought back by restore', async () => {
+  const { t, store, w } = await unit();
+  store.putWorkspaceInvite({ workspaceId: 'w1', email: 'd@acme.com', role: 'member', by: 'a', at: t.now });
+  store.ensureUser('d');
+  assert.equal(w.decline('d', 'd@acme.com', 'w1').ok, true);
+  assert.equal(w.restore('w1', { user: 'd' }, 'a').ok, false, 'a declined offer was never a membership');
+  assert.equal(w.remove('w1', { user: 'b' }, 'a').ok, true);
+  t.now += 1000;
+  store.eraseUser('b', t.now); // erasing marks the account; the workspace row of someone already removed is left as it was
+  assert.equal(w.restore('w1', { user: 'b' }, 'a').ok, false, 'an erased account stays out');
+  assert.equal(store.workspaceRole('w1', 'b'), null, 'and has no role');
+});

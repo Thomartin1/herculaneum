@@ -2,6 +2,7 @@
 // (Playwright's builds, HERC_BROWSER=firefox or webkit), where a document's own scripts are turned off, so the journeys that need them are skipped there.
 // Each journey comes from a README promise and works on its own document (a copy of examples/review.html unless it needs
 // another), shared by the owner with the editor, the commenter and the viewer. Chrome starts with a fresh temporary profile and closes with it.
+import { said, waitSaid } from './said.js';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -158,7 +159,7 @@ test('a revision shows one checkmark per comment, previews the ticked ones, and 
 
   await card.getByRole('button', { name: 'Accept 1 of 2' }).click();
   await page.getByText('not applied').waitFor({ state: 'detached', ...WAIT });
-  await page.waitForFunction(() => document.querySelector('#rev').innerText === 'rev 2', null, WAIT); // the old number rolls out for a moment
+  await waitSaid(page, '#rev', 'rev 2'); // the old number rolls out for a moment
   const html = (await owner.get(`/api/docs/${doc}`)).body.html;
   assert.ok(html.includes('Add a comet') && !html.includes('--a: #ffd400'));
 
@@ -168,7 +169,7 @@ test('a revision shows one checkmark per comment, previews the ticked ones, and 
   assert.equal(await page.getByText('AI-addressed').count(), 0, 'a person wrote this revision');
   await page.getByText('Open · 1').waitFor(WAIT);
   await page.getByText('Addressed · 1').waitFor(WAIT);
-  assert.equal(await page.getByRole('button', { name: /^comments/ }).locator('.cnt').innerText(), '2');
+  await waitSaid(page, '.tabs button:nth-of-type(2) .cnt', '2');
   await done.getByText('Addressed · revision 2').click();
   await page.getByText('Viewing rev 2', { exact: false }).waitFor(WAIT);
   await frame.locator('#comet.herc-hl').waitFor(WAIT);
@@ -194,16 +195,16 @@ test('an agent\'s revision reads AI-addressed, a person resolves it, and resolve
   assert.equal((await as.post(`/api/docs/${doc}/comments/${made.body.proposal.itemViews[0].threadId}/resolve`, {})).status, 403);
 
   await colours.getByRole('button', { name: 'Resolve' }).click();
-  await page.getByText('Resolved · 1').waitFor(WAIT);
+  await waitSaid(page, '#resolved summary', 'Resolved · 1');
   await page.getByText('Addressed · 1').waitFor(WAIT);
-  assert.equal(await page.getByRole('button', { name: /^comments/ }).locator('.cnt').innerText(), '1');
+  assert.equal(await said(page, '.tabs button:nth-of-type(2) .cnt'), '1');
   assert.equal(await page.locator('#resolved').getAttribute('open'), null, 'the Resolved section starts closed');
   assert.equal(await page.locator('#resolved .card:visible').count(), 0);
   await page.locator('#resolved summary').click();
   await page.locator('#resolved .card', { hasText: COMMENT_COLOURS }).getByRole('button', { name: 'Reopen' }).waitFor(WAIT);
   await page.locator('#resolved .card', { hasText: COMMENT_COLOURS }).getByLabel('Reply').fill('Still too dark');
   await page.locator('#resolved .card', { hasText: COMMENT_COLOURS }).getByRole('button', { name: 'Send' }).click();
-  await page.getByText('Resolved · 0').waitFor(WAIT);
+  await waitSaid(page, '#resolved summary', 'Resolved · 0');
   await page.getByText('Open · 1').waitFor(WAIT);
   await context.close();
 });

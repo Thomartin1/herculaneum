@@ -10,13 +10,13 @@
 import { parse, serializeOuter } from 'parse5';
 import { assetUrl } from './web.js';
 import { THEMES, THEME_NAMES, NOTICE } from './shared.js';
-import { renderApp, surroundRule, tileRules, parseRgb } from '../dist/ssr.mjs';
+import { renderApp, surroundRule, parseRgb } from '../dist/ssr.mjs';
 import { headBackground } from './docbg.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const frameCsp = (scriptSrc) => `default-src 'none'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'`;
-const FRAME_STYLE = '[data-b]:hover{outline:1px dashed #8a2f1d88;outline-offset:2px}.herc-hl{outline:2px solid #d97706!important;outline-offset:2px;background-image:linear-gradient(#fbbf2422,#fbbf2422)}.herc-glow{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677!important;transition:box-shadow .26s cubic-bezier(.3,1.3,.5,1)}@media(prefers-reduced-motion:reduce){.herc-glow{transition:none}}';
+const FRAME_STYLE = '[data-b]:hover{outline:1px dashed #8a2f1d88;outline-offset:2px}.herc-hl{outline:2px solid #d97706!important;outline-offset:2px;background-image:linear-gradient(#fbbf2422,#fbbf2422)}.herc-glow{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677!important;transition:box-shadow .26s cubic-bezier(.3,1.3,.5,1)}@media(prefers-reduced-motion:reduce){.herc-glow{transition:none}}.herc-fresh{animation:herc-fresh 2.52s both}@keyframes herc-fresh{0%{box-shadow:0 0 0 0 #d9770600,0 0 0 0 #d9770600}10.3%,89.7%{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677}100%{box-shadow:0 0 0 0 #d9770600,0 0 0 0 #d9770600}}@keyframes herc-still{from{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677}to{box-shadow:0 0 0 0 #d9770600,0 0 0 0 #d9770600}}@media(prefers-reduced-motion:reduce){.herc-fresh{animation:herc-still 2.5s step-end both}}';
 // The only channel out of the frame: which block was clicked, what text is selected, the page's computed background colour (the app accepts it only as rgb(n, n, n)), that Cmd or Ctrl+K was pressed (a bare true), and what to highlight or light up.
 const BRIDGE_JS = String.raw`(function(){function blk(n){while(n&&n.nodeType!==1)n=n.parentNode;return n&&n.closest&&n.closest("[data-b]")}
 document.addEventListener("click",function(ev){var b=blk(ev.target);if(!b)return;var s=String(getSelection()||"").trim();parent.postMessage({herc:1,block:b.getAttribute("data-b"),quote:s.slice(0,300)},"*")},true);
@@ -24,7 +24,7 @@ var last,wait=0;function bg(){wait=0;var c=null;for(var el of [document.document
 function soon(){if(!wait)wait=setTimeout(bg,250)}
 bg();addEventListener("load",bg);try{var mo=new MutationObserver(soon);mo.observe(document.documentElement,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.body&&mo.observe(document.body,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.addEventListener("transitionend",soon,true);document.addEventListener("animationend",soon,true)}catch(x){}
 addEventListener("keydown",function(ev){if((ev.metaKey||ev.ctrlKey)&&!ev.altKey&&!ev.shiftKey&&String(ev.key).toLowerCase()==="k"){ev.preventDefault();parent.postMessage({herc:1,palette:true},"*")}},true);
-addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;if(d.glow){document.querySelectorAll(".herc-glow").forEach(function(x){x.classList.remove("herc-glow")});d.glow.forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x)x.classList.add("herc-glow")});return}document.querySelectorAll(".herc-hl").forEach(function(x){x.classList.remove("herc-hl")});(d.mark||[]).forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x){x.classList.add("herc-hl");if(d.scroll&&x.scrollIntoView)x.scrollIntoView({block:"center"})}})});})();`;
+addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;if(Array.isArray(d.fresh))d.fresh.forEach(function(id){if(typeof id!=="string"||!/^[\w-]{1,40}$/.test(id))return;var x=document.querySelector('[data-b="'+id+'"]');if(!x)return;x.classList.remove("herc-fresh");void x.offsetWidth;x.classList.add("herc-fresh");x.addEventListener("animationend",function f(e){if(e.target!==x||e.animationName.indexOf("herc-")!==0)return;x.classList.remove("herc-fresh");x.removeEventListener("animationend",f)})});if(d.glow){document.querySelectorAll(".herc-glow").forEach(function(x){x.classList.remove("herc-glow")});d.glow.forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x)x.classList.add("herc-glow")});return}if(!("mark"in d))return;document.querySelectorAll(".herc-hl").forEach(function(x){x.classList.remove("herc-hl")});(d.mark||[]).forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x){x.classList.add("herc-hl");if(d.scroll&&x.scrollIntoView)x.scrollIntoView({block:"center"})}})});})();`;
 
 /** Chrome 152 and later enforce Connection-Allowlist, which is what closes WebRTC, dns-prefetch and preconnect for a document's own scripts.
  * Only a Chromium brand at that version in Sec-CH-UA counts; a request without the hint (plain HTTP away from localhost, any other browser) is sealed. */
@@ -250,14 +250,14 @@ export function renderLegal(body, { operator, contact, address = '', phone = '',
 // ---- the signed-in pages: React, rendered here and hydrated by dist/app.js ----
 const dataJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 /** The page shell around a React page: the server's rendering inside #root, its props for the browser as inert JSON, then the two scripts under the nonce. `bg` is the document's own background from the server's reading, as three integers. */
-function reactPage(title, props, { nonce = '', theme = 'auto', bg = null, tiles = '' } = {}) {
+function reactPage(title, props, { nonce = '', theme = 'auto', bg = null } = {}) {
   const t = THEMES.includes(theme) ? theme : 'auto';
   return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ' class="docbg"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}${tiles ? `<style>${tiles}</style>` : ''}
+<title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}
 <div id="root">${renderApp({ ...props, theme: t })}</div><script type="application/json" id="herc-props">${dataJson({ ...props, theme: t })}</script><script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script src="${assetUrl('app.js')}" nonce="${nonce}"></script>`;
 }
 
-export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme, tiles: tileRules((data.docs || []).map((d) => d.bg)) });
+export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme });
 export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, tokens = false, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable, tokens }, { nonce, theme });
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });

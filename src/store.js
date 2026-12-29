@@ -269,6 +269,11 @@ export class SqliteStore {
     const r = this.q('SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?').get(ws, user)?.role ?? null;
     return r === 'removed' && !removed ? null : r;
   }
+  /** When a person was removed from a workspace, or null if they are not in the removed state. */
+  workspaceRemovedAt(ws, user) {
+    const r = this.q('SELECT role, at FROM workspace_members WHERE workspace_id = ? AND user_id = ?').get(ws, user);
+    return r && r.role === 'removed' ? Number(r.at) : null;
+  }
   workspacesOf(user) {
     return this.q("SELECT w.id, w.name, m.role FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? AND m.role <> 'removed' ORDER BY m.at, w.id").all(user).map((r) => ({ ...r }));
   }

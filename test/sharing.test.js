@@ -179,3 +179,20 @@ test('a person who shares an agent\'s first name: the agent id calls the agent, 
   assert.deepEqual(e.addComment({ docId: d.id, user: 't', body: '@Claude look' }).comment.people, []);
   await e.settle(); assert.deepEqual(calls, ['@Claude look']);
 });
+
+// HERC-91 option s: the viewer's Undo after removing a person shares again; that must not tell them a second time, and a new share still does.
+test('sharing again right after removing someone is an undo and sends no new notice', async () => {
+  const { server, thomas, marie } = await boot();
+  try {
+    const count = async () => (await marie.get('/api/notifications?all=1')).body.filter((n) => n.kind === 'share').length;
+    const share = (role) => thomas.post('/api/docs/d1/members', { user: 'marie@example.com', role });
+    await share('commenter');
+    assert.equal(await count(), 1, 'a first share tells them');
+    await thomas.post('/api/docs/d1/members/remove', { user: marie.id });
+    await share('commenter');
+    assert.equal(await count(), 1, 'the undo adds no second notice');
+    await thomas.post('/api/docs/d1/members/remove', { user: marie.id });
+    await share('viewer');
+    assert.equal(await count(), 1, 'nor does a later removal and undo');
+  } finally { server.close(); }
+});

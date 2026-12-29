@@ -1,3 +1,4 @@
+import { Answer } from './small.jsx';
 import { useEffect, useState } from 'react';
 import { Header } from './shell.jsx';
 import { dayText } from '../src/shared.js';
@@ -19,15 +20,16 @@ export function Device({ who, theme, ends = 0 }) {
     setAgent(m ? m[1] : null);
   }
   async function go(what) {
-    const c = code.trim(); if (!c) return;
+    const c = code.trim(); if (!c) return false;
     const a = await fetch(`/api/auth/device?user_code=${encodeURIComponent(c)}`);
     let b = await a.json().catch(() => ({}));
     if (a.ok) {
       const r = await fetch(`/api/auth/device/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userCode: c }) });
       b = await r.json().catch(() => ({}));
-      if (r.ok) { setMsg(what === 'approve' ? 'Connected. You can go back to the terminal.' : 'Denied.'); return; }
+      if (r.ok) { setMsg(what === 'approve' ? 'Connected. You can go back to the terminal.' : 'Denied.'); return true; }
     }
     setMsg(b.error_description || b.message || 'That code did not work.');
+    return false;
   }
   useEffect(() => { const c = new URLSearchParams(location.search).get('user_code') || ''; if (c) { setCode(c); look(c); } }, []);
   return (
@@ -41,7 +43,7 @@ export function Device({ who, theme, ends = 0 }) {
           : ORDINARY(me)}</div>
         <p id="ends">{`This sign-in is a token that ends on ${dayText(ends)} and is not renewed by use. You can see it, and revoke it at any time, under Account.`}</p>
         <p className="warn">Only approve a code you requested yourself.</p>
-        <p><button className="primary" onClick={() => go('approve')}>Approve</button>{' '}<button onClick={() => go('deny')}>Deny</button></p><p id="msg" role="status">{msg}</p></main>
+        <p><Answer className="primary" answer="Approved" onPress={() => go('approve')}>Approve</Answer>{' '}<button onClick={() => go('deny')}>Deny</button></p><p id="msg" role="status">{msg}</p></main>
     </>
   );
 }

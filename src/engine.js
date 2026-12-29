@@ -213,6 +213,7 @@ export class Engine {
 
   _isLastOwner(doc, user) { return doc.members[user]?.role === 'owner' && Object.values(doc.members).filter((m) => m.role === 'owner').length === 1; }
 
+  _removals = new Map();
   /** Owner-only member changes, as a person makes them: a document always keeps an owner. */
   setMember(docId, user, role, { agent = false, by }) {
     const doc = this._doc(docId);
@@ -221,7 +222,10 @@ export class Engine {
     if (role !== 'owner' && this._isLastOwner(doc, user)) return { ok: false, reason: 'last-owner', message: 'a document needs at least one owner' };
     const isNew = !doc.members[user];
     this.addMember(docId, user, role, { agent, by });
-    if (isNew && !agent) this._notify(doc, user, 'share', by);
+    // Sharing again within moments of this owner's own removal is the app's Undo: the person is not told a second time.
+    const undone = this._removals.get(`${docId}\n${user}`);
+    if (undone && undone.by === by && this.now() - undone.at <= 15000) this._removals.delete(`${docId}\n${user}`);
+    else if (isNew && !agent) this._notify(doc, user, 'share', by);
     return { ok: true };
   }
   /** Owners remove anyone; anyone can leave. */
@@ -236,6 +240,7 @@ export class Engine {
       this.store.saveDoc(doc);
       this._audit(docId, by, 'member.remove', { user });
     });
+    if (user !== by) this._removals.set(`${docId}\n${user}`, { by, at: this.now() });
     for (const [k, l] of Object.entries(this.locks)) if (l.user === user && k.startsWith(`${docId}:`)) delete this.locks[k];
     return { ok: true };
   }
@@ -1290,14 +1295,15 @@ export class Engine {
     return { ok: true };
   }
 
-  resolveThread(threadId, user, resolved = true) {
+  /** `undo` takes back a resolve only: it clears the resolution and leaves the thread's Addressed record and revision link alone. */
+  resolveThread(threadId, user, resolved = true, { undo = false } = {}) {
     const root = this.store.getComment(threadId);
     if (!root || root.id !== root.threadId) return { ok: false, reason: 'invalid', message: 'no such thread' };
     const doc = this._doc(root.docId);
     if (!this._atLeast(doc, user, root.author === user ? 'commenter' : 'editor')) return { ok: false, reason: 'forbidden' };
     this._tx(() => {
       root.status = resolved ? 'resolved' : 'open';
-      if (resolved) root.resolved = { at: this.now(), by: user }; else { delete root.resolved; delete root.addressed; }
+      if (resolved) root.resolved = { at: this.now(), by: user }; else { delete root.resolved; if (!undo) delete root.addressed; }
       this.store.saveComment(root);
       this._audit(root.docId, user, resolved ? 'comment.resolve' : 'comment.reopen', { id: root.id });
     });

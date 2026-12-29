@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
+import { clickInFrame, pointInFrame } from './frame-click.js';
 import { startScratch } from '../scripts/try.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -201,8 +202,9 @@ test('e: a sent comment shows at once and settles in the thread, resolving moves
   await loaded(c);
   await c.page.getByRole('button', { name: /^comments/ }).click();
   // Clicking a block anchors the New comment box to it and rings the box once, then it rests.
-  await c.page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))); // a click in the frame is lost until the page has drawn
-  const rung = await watch(c.page, 'boxShadow', '#ncbox', () => c.frame.locator('[data-b]:not(style):not(script)').first().click(), 1100);
+  const block = c.frame.locator('[data-b]:not(style):not(script)').first();
+  await pointInFrame(c.page, block); // the readings start before the click, so the pointer reaches the document first
+  const rung = await watch(c.page, 'boxShadow', '#ncbox', () => clickInFrame(c.page, block), 1100);
   const spread = (s) => { const px = (s || '').match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? Number(px[3].replace('px', '')) : 0; };
   assert.ok(rung.some((s) => spread(s) >= 2), `the New comment box rings when a block is clicked (${JSON.stringify([...new Set(rung)])})`);
   assert.ok(spread(rung.at(-1)) < 0.5, 'and rests again afterwards');
@@ -305,7 +307,7 @@ test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, al
   await pal.waitFor(WAIT);
   await c.page.keyboard.press('Escape');
   await pal.waitFor({ state: 'detached', ...WAIT });
-  await c.frame.locator('[data-b]:not(style):not(script)').first().click({ position: { x: 4, y: 4 } }); // focus is now inside the document's frame
+  await clickInFrame(c.page, c.frame.locator('[data-b]:not(style):not(script)').first(), { position: { x: 4, y: 4 } }); // focus is now inside the document's frame
   await c.page.keyboard.press('ControlOrMeta+k');
   await pal.waitFor(WAIT);
   await pal.getByRole('combobox').fill('history');

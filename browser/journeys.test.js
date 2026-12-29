@@ -15,6 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome, launchChromeProfile } from './launch.js';
+import { clickInFrame, pointInFrame } from './frame-click.js';
 import { startScratch, signIn } from '../scripts/try.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
@@ -26,26 +27,6 @@ import { ORBIT, orbitIds, orbitItems, COMMENT_COLOURS, COMMENT_OPTIONS } from '.
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REVIEW = fs.readFileSync(path.join(ROOT, 'examples', 'review.html'), 'utf8');
 const WAIT = { timeout: 10000 };
-/** Two frames of the app's own page: a click lands in a document frame only once the page has drawn a frame that shows it, and a page that has nothing to animate draws none by itself. */
-/** A click into a sandboxed frame is lost until the frame itself has drawn twice, as well as its page. */
-const framePainted = (frame) => frame.locator('html').evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
-const painted = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
-/** Clicks `target`, an element inside a document's frame, once Chrome sends the pointer there. The frame runs in its own process, and until Chrome's
- * input routing has the frame's drawn content, a click at its place reaches the app's page instead: its mousedown lands on the iframe element and
- * the document never sees it (12 of 40 clicks sent as soon as the link showed, in Chrome for Testing 161). Drawn frames on either side made that rare,
- * not impossible. So the pointer moves over the target until the document receives one move, and only then is the single click sent. */
-async function clickInFrame(page, target) {
-  await target.waitFor(WAIT);
-  await target.evaluate(() => { window.pointerArrived = false; addEventListener('mousemove', () => { window.pointerArrived = true; }, { capture: true, once: true }); });
-  const until = Date.now() + WAIT.timeout;
-  // Alternate by one pixel so that every move is a real move.
-  for (let nudge = 0; !(await target.evaluate(() => window.pointerArrived)); nudge = 1 - nudge) {
-    if (Date.now() > until) throw new Error(`no pointer move reached the document's frame in ${WAIT.timeout} ms`);
-    const box = await target.boundingBox();
-    await page.mouse.move(box.x + box.width / 2 + nudge, box.y + box.height / 2);
-  }
-  await target.click(WAIT);
-}
 let scratch, browser, owner;
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
 const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
@@ -103,8 +84,7 @@ test('clicking a block opens a comment on it, and the posted comment shows on th
   const block = firstBlock(frame);
   await block.waitFor(WAIT);
   const blockId = await block.getAttribute('data-b');
-  await painted(page);
-  await block.click();
+  await clickInFrame(page, block);
   await page.getByRole('button', { name: 'comments' }).waitFor(WAIT);
   await page.getByText(`on ${blockId}`, { exact: false }).first().waitFor(WAIT);
   await page.getByLabel('New comment').fill('Is this still true after the last review?');
@@ -401,7 +381,7 @@ for (const [name, v] of Object.entries(LEAVING)) {
     const doc = await newDoc(`journey: leave by ${name}`, v.html);
     const { page, frame, context, outside } = await openWatched(doc);
     await page.waitForTimeout(800);
-    if (v.click) { await frame.locator(v.click).waitFor(WAIT).catch(() => {}); await page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); await painted(page); await framePainted(frame); await frame.locator(v.click).click({ timeout: 3000 }).catch(() => {}); }
+    if (v.click) await clickInFrame(page, frame.locator(v.click));
     await page.waitForTimeout(1200);
     assert.deepEqual(outside, []);
     await context.close();
@@ -414,7 +394,7 @@ test('the same leaving attempts do reach the outside when the page policy and th
     const doc = await newDoc(`journey: control ${name}`, LEAVING[name].html);
     const { page, frame, context, outside } = await openWatched(doc, { dropPolicy: true });
     await page.waitForTimeout(800);
-    if (LEAVING[name].click) await frame.locator(LEAVING[name].click).click({ timeout: 3000 }).catch(() => {});
+    if (LEAVING[name].click) await clickInFrame(page, frame.locator(LEAVING[name].click));
     await page.waitForTimeout(1200);
     reached[name] = outside.length;
     await context.close();
@@ -449,7 +429,7 @@ test('a read-only link page sends no request outside either, and shows the notic
     const doc = await newDoc(`journey: shared, leave by ${name}`, LEAVING[name].html);
     const { page, frame, context, outside, policy } = await openWatched(doc, { shared: true });
     await page.waitForTimeout(800);
-    if (LEAVING[name].click) await frame.locator(LEAVING[name].click).click({ timeout: 3000 }).catch(() => {});
+    if (LEAVING[name].click) await clickInFrame(page, frame.locator(LEAVING[name].click));
     await page.waitForTimeout(1200);
     assert.deepEqual(outside, [], name);
     if (name === 'clicked link' || (SCRIPTS_RUN && name === 'script navigation')) await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
@@ -463,8 +443,7 @@ test('a document\'s own handler attributes and scripts still run in the sealed f
   const doc = await newDoc('journey: handlers', '<p id="s">before</p><button id="bad" onclick="}{ not javascript">bad</button><button id="end" onclick="</script>">end</button><button id="b" onclick="this.textContent = \'clicked\'">press</button><script>document.getElementById("s").textContent = "script ran";</script>');
   const { page, frame, context, policy } = await openWatched(doc);
   await frame.getByText('script ran').waitFor(WAIT);
-  await page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); await painted(page); await framePainted(frame); // a click into a frame that has not drawn yet is lost
-  await frame.locator('#b').click();
+  await clickInFrame(page, frame.locator('#b'));
   await frame.getByRole('button', { name: 'clicked' }).waitFor(WAIT); // a handler that cannot be parsed must not take the later ones with it
   assert.deepEqual(policy.filter((m) => !m.startsWith('pageerror')), []);
   await context.close();
@@ -484,7 +463,7 @@ for (const [name, v] of Object.entries(TOP_LEVEL)) {
     await page.goto(`${scratch.base}/frame/${doc}`);
     assert.equal(new URL(page.url()).pathname, `/d/${doc}`, 'sent to the framing page');
     await page.locator('#frame').waitFor(WAIT);
-    if (v.click) await page.frameLocator('#frame').locator(v.click).click({ timeout: 3000 }).catch(() => {});
+    if (v.click) await clickInFrame(page, page.frameLocator('#frame').locator(v.click));
     await page.waitForTimeout(1000);
     assert.deepEqual(outside, [], 'nothing was requested outside');
     assert.equal(new URL(page.url()).origin, scratch.base, 'the page is still Herculaneum');
@@ -514,9 +493,7 @@ document.getElementById('host').innerHTML = '<button id="late" onclick="document
 var s = document.createElement('script'); s.textContent = "document.getElementById('host').dataset.added = 'yes'"; document.body.appendChild(s);
 </script>`);
   const { page, frame, context, outside } = await openWatched(doc);
-  await frame.locator('#late').waitFor(WAIT);
-  await painted(page);
-  await frame.locator('#late').click(WAIT);
+  await clickInFrame(page, frame.locator('#late'));
   await frame.getByText('late handler ran').waitFor(WAIT);
   assert.equal(await frame.locator('#host').getAttribute('data-added'), 'yes');
   assert.deepEqual(outside, []);
@@ -544,8 +521,7 @@ test('sign-in, home, viewer, share link, account and workspaces run with no poli
 
   const frame = page.frameLocator('#frame');
   const block = firstBlock(frame);
-  await block.waitFor(WAIT);
-  await block.click();
+  await clickInFrame(page, block);
   await page.getByLabel('New comment').fill('Policy check comment');
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   await page.getByText('Policy check comment').waitFor(WAIT);
@@ -707,15 +683,15 @@ test('outside Chrome-family browsers a document\'s script, handlers and javascri
   const doc = await newDoc('journey: scripts off', '<p id="s" data-b="x1" onmouseover="this.textContent = \'handler ran\'">text of the document</p><p id="j"><a id="go" href="javascript:document.getElementById(\'j\').textContent = \'link ran\'">js link</a></p><script>document.getElementById("s").textContent = "script ran";</script>');
   const { page, frame, context } = await openWatched(doc);
   await frame.locator('#s').waitFor(WAIT);
-  await frame.locator('#s').hover();
-  await frame.locator('#go').click().catch(() => {});
+  await pointInFrame(page, frame.locator('#s'));
+  await clickInFrame(page, frame.locator('#go'));
   await page.waitForTimeout(800);
   assert.equal(await frame.locator('#s').innerText(), 'text of the document');
   assert.equal(await frame.locator('#j').innerText(), 'js link');
   await page.getByText('This document has scripts. They run here only in Chrome-family browsers.').waitFor(WAIT);
   // The viewer's own click script is the one script that still runs.
   const blockId = await frame.locator('#s').getAttribute('data-b');
-  await frame.locator('#s').click();
+  await clickInFrame(page, frame.locator('#s'));
   await page.getByText(`on ${blockId}`, { exact: false }).first().waitFor(WAIT);
   await page.getByLabel('New comment').waitFor(WAIT);
   await context.close();

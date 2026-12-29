@@ -1043,20 +1043,31 @@ test('the viewer follows a background the document changes while it runs, and re
 // With reduced motion every move is a cut. The viewer has two moves: the side panel's tab fade and the surround's colour change.
 test('with reduced motion the side panel shows at full opacity the moment a tab opens and the surround changes colour with no transition, and without it both move', async () => {
   const doc = await newDoc('journey: calm', PAPER());
-  const tabOpacity = (page) => page.evaluate(() => {
-    const tab = [...document.querySelectorAll('.tabs button')].find((b) => /history/i.test(b.textContent));
-    tab.click(); // React flushes a click's update before click() returns, so this reads the panel as it first appears
-    return getComputedStyle([...document.querySelectorAll('.panes .pane')].at(-1)).opacity;
-  });
+  // The History panel's opacity in each frame from the first one that shows it until it rests at 1 (at most 60 frames).
+  // React commits the click's change in a microtask, so a read in the click's own task gets the panel that is leaving, which a
+  // page still settling from its first load shows partway (a cold WebKit). The new panel enters at Motion's 0.001, and Motion asks
+  // for the frame that moves it when React commits it, so a frame asked for once the panel is in the page runs after that move.
+  const tabOpacity = (page) => page.evaluate(() => new Promise((done) => {
+    const panes = document.querySelector('.panes'), old = new Set(panes.querySelectorAll('.pane')), seen = [];
+    const fresh = () => [...panes.querySelectorAll('.pane')].find((p) => !old.has(p));
+    const sample = () => requestAnimationFrame(() => {
+      seen.push(Number(getComputedStyle(fresh()).opacity));
+      if (seen.at(-1) === 1 || seen.length === 60) done(seen); else sample();
+    });
+    new MutationObserver((_, watch) => { if (fresh()) { watch.disconnect(); sample(); } }).observe(panes, { childList: true });
+    setTimeout(() => done('no History panel within 10 s'), 10000);
+    [...document.querySelectorAll('.tabs button')].find((b) => /history/i.test(b.textContent)).click();
+  }));
   const transition = (page) => page.evaluate(() => getComputedStyle(document.querySelector('header')).transitionDuration);
   const calm = await openAs('owner@bench.test', doc, { reducedMotion: 'reduce' });
   await calm.frame.locator('p').first().waitFor(WAIT);
-  assert.equal(await tabOpacity(calm.page), '1', 'the panel is not faded in');
+  assert.deepEqual(await tabOpacity(calm.page), [1], 'the panel shows at full opacity in the first frame that shows it');
   assert.equal(await transition(calm.page), '0s', 'the colours change at once');
   await calm.context.close();
   const lively = await openAs('owner@bench.test', doc, { reducedMotion: 'no-preference' });
   await lively.frame.locator('p').first().waitFor(WAIT);
-  assert.ok(Number(await tabOpacity(lively.page)) < 1, 'without the preference the panel fades in');
+  const fade = await tabOpacity(lively.page);
+  assert.ok(fade[0] < 1 && fade.some((o) => o > 0.001 && o < 1), `without the preference the panel fades in: ${fade}`);
   assert.notEqual(await transition(lively.page), '0s', 'without the preference the colours glide');
   await lively.context.close();
 });

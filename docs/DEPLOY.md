@@ -66,6 +66,19 @@ Review accounts with `admin users`; `admin suspend <email>` and `admin unsuspend
 - **Mail:** a mailbox at the domain's mail host, sent through `SMTP_URL` (an `smtps://` address with its password, kept in `.env` only). Set `HERC_MAIL_PROVIDER` to the same provider name. `MAIL_REPLY_TO` (optional) names an address a person reads: the mail sent from `MAIL_FROM` then carries it as Reply-To; empty adds none, and takedown mails keep `HERC_CONTACT` as their Reply-To. The backup and update alerts of `deploy/herc-mail.py` go to the operator and carry none.
 - **Backups:** copies go to an EU storage bucket, never to the server itself. Each night `deploy/herc-backup.sh` encrypts the copy with age and uploads it (see Backups and restore); the manual copy under Backups and restore is what you use to restore by hand.
 
+### Mail addresses
+
+Give each job its own address (a contact, support, security reports, abuse reports, postmaster, alerts, DMARC reports) rather than the operator's personal one. Good practice:
+
+- **One inbox the operator owns.** Put the role addresses on one mailbox the operator signs in to with a password only they hold, as aliases. The people who write in keep the same address when the operator changes how mail is read. Keep a second account for the app's sending address, whose password is kept on the server.
+- **No catch-all.** A catch-all takes every misspelling and spam sent to the domain; only the names in use receive mail.
+- **Filter the automated mail.** Alerts (`HERC_NOTIFY`) and DMARC reports go to their own folders, so they do not hide mail from people.
+- **Reply-To, not From.** The app sends from the no-reply address; `MAIL_REPLY_TO` sets a Reply-To that a person reads, so replies reach the operator. Takedown mails keep `HERC_CONTACT` as their Reply-To.
+- **Check the hosting plan.** Mail accounts included with a hosting plan end when that plan ends. Find which service holds the mailbox before cancelling anything.
+- **DMARC reports to a dedicated address** named in the record's `rua`, read by the operator or a folder, never a personal inbox.
+- **Protect what controls the mail.** Turn on two-factor sign-in for the mail provider's account: whoever holds it can reset every mailbox password and the DNS. Turn on two-factor for each mailbox where the provider offers it, and give each mailbox a long, unique password.
+- **Set the addresses in the server's settings.** `HERC_CONTACT` fills the terms, privacy and legal pages; `HERC_NOTIFY` receives alerts; `HERC_SECURITY_CONTACT` is the security contact in `/.well-known/security.txt`. Recreate the app container after changing any of them.
+
 ## Managed platforms
 
 The Dockerfile has a build stage that compiles the React pages (`npm run build`, which needs the development dependencies); the running image keeps only `dist/` and the production dependencies.

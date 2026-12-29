@@ -4,7 +4,8 @@
 # The server holds no GitHub credential: the release list and the image come from the public registry, and the
 # image is used only if its build attestation, checked with cosign against GitHub's token issuer, names this
 # repository's release workflow at the tag of that very version. Order: verify, back up, pull by digest, restart,
-# check /health; a failure puts the previous image back and mails HERC_NOTIFY.
+# check /health; a failure puts the previous image back and mails HERC_NOTIFY. A file named hold in the state folder
+# makes every run do nothing, so an operator going back by hand (docs/DEPLOY.md, Going back by hand) is not undone.
 set -eu
 
 CONF=${HERC_UPDATE_CONF:-/etc/herc-update}
@@ -21,6 +22,13 @@ ENV_FILE=$APP/.env
 COMPOSE="docker compose -f $APP/compose.cloud.yaml"
 umask 077
 mkdir -p "$STATE"
+
+# Checked before the lock: a held timer must not queue behind a backup, and it sends no mail, since the operator who
+# created the hold already knows. The log line is what `journalctl -u herc-update` shows while the hold stays.
+if [ -e "$STATE/hold" ]; then
+  echo "herc-update: held, $STATE/hold exists; nothing done"
+  exit 0
+fi
 
 # One run at a time, and never during the nightly backup: an update restarting the app in the middle of a backup would
 # break the backup's exec and cp, so both take this lock. The backup this script starts is told it already has it.

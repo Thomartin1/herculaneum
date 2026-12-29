@@ -60,12 +60,12 @@ exit 0`);
     const r = spawnSync('/bin/sh', [path.join(scripts, 'herc-update.sh')], {
       env: { PATH: `${bin}:${process.env.PATH}`, HERC_UPDATE_CONF: conf, STATE_DIRECTORY: mk('state'), HERC_LOCK: path.join(root, 'lock'), ...extra }, encoding: 'utf8',
     });
-    return { status: r.status, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [] };
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [] };
   };
   // Moves the last failure back in time, as the passing of an hour would.
   const ageRetry = (seconds) => { const f = path.join(root, 'state', 'retry'); const [d, t] = fs.readFileSync(f, 'utf8').trim().split(' '); fs.writeFileSync(f, `${d} ${Number(t) - seconds}\n`); };
   const envFile = () => fs.readFileSync(path.join(app, '.env'), 'utf8');
-  return { run, ageRetry, envFile, done: () => fs.rmSync(root, { recursive: true, force: true }) };
+  return { root, run, ageRetry, envFile, done: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 const at = (calls, re) => calls.findIndex((c) => re.test(c));
 const count = (calls, re) => calls.filter((c) => re.test(c)).length;
@@ -199,5 +199,23 @@ test('a failing backup stops the update before the pull, is retried hourly and i
     const again = w.run({ FAKE_BACKUP_FAILS: '1' });
     assert.equal(count(again.calls, /^backup /), 2);
     assert.equal(count(again.calls, /^mail /), 1);
+  } finally { w.done(); }
+});
+
+// Intent: the captain's rollback ask (hold file in the update's state folder, honoured by doing nothing, one log line, no mail).
+test('while a hold file exists in the state folder the update does nothing and logs one line, without a mail', () => {
+  const w = world();
+  try {
+    fs.mkdirSync(path.join(w.root, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(w.root, 'state', 'hold'), '');
+    const held = w.run({ FAKE_COSIGN_EXIT: '1' });
+    assert.equal(held.status, 0, held.stderr);
+    assert.deepEqual(held.calls, [], 'no docker, cosign, backup or mail call');
+    assert.match(held.stdout.trim(), /^herc-update: held, .*\/state\/hold exists; nothing done$/);
+    assert.match(w.envFile(), new RegExp(`^HERC_IMAGE=${OLD}$`, 'm'));
+    fs.rmSync(path.join(w.root, 'state', 'hold'));
+    const free = w.run();
+    assert.equal(free.status, 0, free.stderr);
+    assert.match(w.envFile(), new RegExp(`^HERC_IMAGE=${NEW}$`, 'm'), 'removing the hold lets the next run install');
   } finally { w.done(); }
 });

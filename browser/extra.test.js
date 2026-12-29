@@ -199,8 +199,8 @@ test('q: a tab count, the unread count and the revision roll digit by digit and 
   assert.equal(await said(c.page, '.tabs button:nth-of-type(2) .cnt'), '0');
   const same = await c.page.evaluate(() => { const b = document.querySelector('.tabs button:nth-of-type(2)'), t = b.querySelector('.tl').getBoundingClientRect(), n = b.querySelector('.cnt').getBoundingClientRect(); return n.top < t.bottom && n.left >= t.right - 1; });
   assert.ok(same, 'the count sits beside the tab\'s name, not under it');
-  const lit = await c.page.evaluate(() => { const b = document.querySelector('.tabs button.on').getBoundingClientRect(), t = document.querySelector('.tabs .lit .tabcopy').getBoundingClientRect(); return { dx: Math.abs(b.left - t.left) }; });
-  assert.ok(lit.dx < 40, 'the labels copied under the marker line up with the buttons');
+  const lit = await c.page.evaluate(() => [...document.querySelectorAll('.tabs > button')].map((b, i) => { const r = b.getBoundingClientRect(), t = document.querySelectorAll('.tabs .lit .tabcopy')[i].getBoundingClientRect(); return Math.max(Math.abs(r.left - t.left), Math.abs(r.width - t.width)); }));
+  assert.ok(lit.length >= 3 && lit.every((d) => d <= 1), `each label copied under the marker lines up with its own button (${lit.map((d) => d.toFixed(1))})`);
   const rolled = watch(c.page, 'rolling', '.tabs button:nth-of-type(2) .cnt', async () => {
     await editor.post(`/api/docs/${doc}/comments`, { body: 'One.' });
     await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '1', 12000);
@@ -218,6 +218,21 @@ test('q: a tab count, the unread count and the revision roll digit by digit and 
   await waitSaid(home.page, '#upcount', '3 of 3 uploaded', 15000);
   await noPolicyErrors(home.page);
   await finish(home, 'q-uploads');
+});
+
+test('q: the tabs fit a 390 px phone in Minimal with two-digit counts, names shrinking before the row scrolls', async () => {
+  const doc = await newDoc('extra q: narrow tabs');
+  for (let i = 0; i < 10; i++) await editor.post(`/api/docs/${doc}/comments`, { body: `Note ${i}.` });
+  const c = await openAs('owner@bench.test', `/d/${doc}`, { viewport: { width: 390, height: 800 } });
+  await c.context.addCookies([{ name: 'herc_theme', value: 'minimal', url: scratch.base }]);
+  await c.page.reload();
+  await loaded(c);
+  await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '10', 12000);
+  const fit = await c.page.evaluate(() => { const t = document.querySelector('.tabs'); return { scroll: t.scrollWidth, client: t.clientWidth, theme: document.documentElement.dataset.theme, beside: [...t.querySelectorAll(':scope > button')].every((b) => !b.querySelector('.cnt') || b.querySelector('.cnt').getBoundingClientRect().top < b.querySelector('.tl').getBoundingClientRect().bottom) }; });
+  assert.equal(fit.theme, 'minimal');
+  assert.equal(fit.scroll, fit.client, 'the row does not scroll sideways');
+  assert.ok(fit.beside, 'every count stays beside its name');
+  await c.context.close();
 });
 
 // ---- r. buttons answer in their label ----

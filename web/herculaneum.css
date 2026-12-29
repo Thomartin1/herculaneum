@@ -178,4 +178,4 @@ html.glide :focus-visible{outline-color:transparent}
 .delete .fill{position:absolute;inset:0;z-index:0;background:color-mix(in srgb,var(--bad) 30%,transparent);transform-origin:left}.delete.armed .fill{background:color-mix(in srgb,var(--bad) 55%,transparent)}
 .delete.armed{border-color:var(--bad)}
 #results{min-height:40px}
-.tabs button,.tabs .tabcopy{white-space:nowrap}
+.tabs button,.tabs .tabcopy{display:inline-flex;align-items:baseline;min-width:0;white-space:nowrap}.tabs .tl{min-width:0;overflow:hidden;text-overflow:ellipsis}.tabs .cnt{flex:none}

@@ -190,7 +190,7 @@ test('an admin can undo their removal of someone within seconds, at the role it 
     assert.deepEqual(await spaces(b), []);
     assert.equal((await c.post('/api/workspaces/w1/members/restore', { user: b.id })).status, 403, 'a member is not an admin');
     assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: c.id })).status, 400, 'a person who was never removed is not restored');
-    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id, role: 'admin' })).status, 200);
+    assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id, role: 'member' })).status, 200, 'a role named in the request is ignored');
     assert.deepEqual(await spaces(b), [{ id: 'w1', name: 'Everyone', role: 'admin' }], 'the role is the one recorded at removal');
     assert.equal((await a.post('/api/workspaces/w1/members/restore', { user: b.id })).status, 400, 'already back');
     // A person who left on their own is not brought back, whatever role the caller names.

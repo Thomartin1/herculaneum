@@ -19,18 +19,19 @@ const Check = () => (
 );
 /** A button that answers in its own label: pressed, it says `answer` with a drawn check for a moment and then goes back. `onPress` returns false when nothing happened, which gets no answer. */
 export function Answer({ children, answer, onPress, ...rest }) {
-  const [done, setDone] = useState(false), timer = useRef(0);
+  // Until first pressed the label is plain: server markup carries no style attribute, and a Motion element writes one.
+  const [done, setDone] = useState(false), [used, setUsed] = useState(false), timer = useRef(0);
   const press = async (ev) => {
     if ((await onPress(ev)) === false) return;
-    setDone(true); clearTimeout(timer.current); timer.current = setTimeout(() => setDone(false), 1600);
+    setUsed(true); setDone(true); clearTimeout(timer.current); timer.current = setTimeout(() => setDone(false), 1600);
   };
   return (
     <button {...rest} onClick={press}>
-      <span className="ans" aria-live="polite">
-        <AnimatePresence initial={false}>
+      {!used ? <span className="ans" aria-live="polite">{children}</span> : <span className="ans" aria-live="polite">
+        <AnimatePresence>
           <m.span key={done ? 'a' : 'q'} initial={{ opacity: 0, y: 8, filter: 'blur(2px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -3, filter: 'blur(2px)' }}>{done ? <><Check />{' '}{answer}</> : children}</m.span>
         </AnimatePresence>
-      </span>
+      </span>}
     </button>
   );
 }

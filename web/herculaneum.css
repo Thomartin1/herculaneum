@@ -147,7 +147,7 @@ html.reveal::view-transition-new(root){z-index:2;clip-path:circle(calc(var(--rev
 .kbtn,.focusbtn{font-size:12px}.kbtn{font-family:ui-monospace,monospace}
 
 .panes{position:relative}.pane>.card:last-child{margin-bottom:0}
-.roll{display:inline-block;position:relative;font-variant-numeric:tabular-nums}.roll>span{display:inline-block}
+.roll{display:inline-block;position:relative;font-variant-numeric:tabular-nums}
 .ghost,.card.pending{opacity:.78}.ghost{margin:6px 0;padding:6px 10px;border:1px solid var(--line2);border-radius:var(--r);background:var(--surface);overflow-wrap:anywhere}
 .scrubber input[type=range]{width:100%;accent-color:var(--acc);padding:0}
 .skel i,.skel-line{display:block;height:11px;border-radius:6px;margin:8px 0;background:linear-gradient(100deg,color-mix(in srgb,var(--ink) 9%,transparent) 30%,color-mix(in srgb,var(--ink) 18%,transparent) 50%,color-mix(in srgb,var(--ink) 9%,transparent) 70%) 0 0/300% 100%}

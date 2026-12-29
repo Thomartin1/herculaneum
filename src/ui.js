@@ -10,7 +10,7 @@
 import { parse, serializeOuter } from 'parse5';
 import { assetUrl } from './web.js';
 import { THEMES, THEME_NAMES, NOTICE } from './shared.js';
-import { renderApp, surroundRule, tileRules, parseRgb } from '../dist/ssr.mjs';
+import { renderApp, surroundRule, parseRgb } from '../dist/ssr.mjs';
 import { headBackground } from './docbg.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -250,14 +250,14 @@ export function renderLegal(body, { operator, contact, address = '', phone = '',
 // ---- the signed-in pages: React, rendered here and hydrated by dist/app.js ----
 const dataJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 /** The page shell around a React page: the server's rendering inside #root, its props for the browser as inert JSON, then the two scripts under the nonce. `bg` is the document's own background from the server's reading, as three integers. */
-function reactPage(title, props, { nonce = '', theme = 'auto', bg = null, tiles = '' } = {}) {
+function reactPage(title, props, { nonce = '', theme = 'auto', bg = null } = {}) {
   const t = THEMES.includes(theme) ? theme : 'auto';
   return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ' class="docbg"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}${tiles ? `<style>${tiles}</style>` : ''}
+<title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}
 <div id="root">${renderApp({ ...props, theme: t })}</div><script type="application/json" id="herc-props">${dataJson({ ...props, theme: t })}</script><script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script src="${assetUrl('app.js')}" nonce="${nonce}"></script>`;
 }
 
-export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme, tiles: tileRules((data.docs || []).map((d) => d.bg)) });
+export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme });
 export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, tokens = false, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable, tokens }, { nonce, theme });
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });

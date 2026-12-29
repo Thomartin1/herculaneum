@@ -54,6 +54,7 @@ async function openAs(email, url, { reducedMotion = 'no-preference', viewport = 
   await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
   const page = await context.newPage();
   await page.addInitScript(() => {
+    window.__vt = 0; if (document.startViewTransition) { const f = document.startViewTransition.bind(document); document.startViewTransition = (...a) => { window.__vt++; return f(...a); }; }
     window.__violations = [];
     document.addEventListener('securitypolicyviolation', (e) => window.__violations.push(`${e.violatedDirective} ${e.blockedURI}`));
   });
@@ -108,8 +109,6 @@ test('o: a revision that arrives while reading makes its changed blocks glow for
   const doc = await newDoc('extra o: glow');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
-  const watching = (async () => { await new Promise((ok) => setTimeout(ok, 300)); return null; })();
-  await watching;
   const block = await revise(doc, 'A paragraph that changed while you read.');
   const seen = await glowOver(c.page, block, 9000);
   const lit = seen.filter((s) => s.fresh);
@@ -226,11 +225,10 @@ test('r: Copy link becomes Copied with a drawn check and returns, and Comment sa
   await c.page.getByRole('button', { name: /^people/ }).click();
   const copy = c.page.locator('button', { hasText: /^Copy link$/ });
   await copy.waitFor(WAIT);
-  const texts = watch(c.page, 'rect', '.ans', () => copy.click(), 700);
+  await copy.click();
   await c.page.locator('button .ans', { hasText: 'Copied' }).waitFor({ timeout: 3000 });
   assert.equal(await c.page.locator('button .ans svg.check').count(), 1, 'a check is drawn beside it');
   if (CHROME) assert.equal(await c.page.evaluate(() => navigator.clipboard.readText()), (await owner.get(`/api/docs/${doc}/members`)).body.access.link, 'and the link is on the clipboard');
-  await texts;
   await c.page.locator('button .ans', { hasText: 'Copy link' }).waitFor({ timeout: 4000 });
   await c.page.locator('button .ans svg.check').waitFor({ state: 'detached', timeout: 3000 }); // the label has gone back and the check has left
   await c.page.getByRole('button', { name: /^comments/ }).click();
@@ -373,6 +371,7 @@ test('v: while a search works the old results dim, then the new ones take their 
   await c.page.locator('.tile', { hasText: 'Ddd budget' }).waitFor(WAIT);
   const before = await c.page.locator('.tile', { hasText: 'Ddd budget' }).evaluate((e) => e.getBoundingClientRect().toJSON());
   const search = c.page.getByLabel('Search documents');
+  const vt0 = await c.page.evaluate(() => window.__vt);
   const run = watch(c.page, 'opacity', '#results', async () => { await search.fill('budget'); await search.press('Enter'); }, 2600);
   await c.page.waitForFunction(() => document.getElementById('results').getAttribute('aria-busy') === 'true', null, WAIT);
   await c.page.waitForFunction(() => Number(getComputedStyle(document.getElementById('results')).opacity) < 0.9, null, { timeout: 1500 }); // the old results are dimmed while it works
@@ -383,6 +382,7 @@ test('v: while a search works the old results dim, then the new ones take their 
   assert.ok(shown.includes('Bbb budget') && shown.includes('Ddd budget') && !shown.includes('Aaa plan') && !shown.includes('Ccc notes'), `only the matches stay (${shown})`);
   assert.match(c.page.url(), /\?q=budget/);
   assert.ok(slide.length > 0 && slide.some((r) => r !== slide[0] && r !== slide.at(-1)), `the survivor slides through places in between (${[...new Set(slide)].join(' | ')})`);
+  assert.equal(await c.page.evaluate(() => window.__vt), vt0, 'a search starts no view transition, so Motion alone moves the tiles');
   const after = await c.page.locator('.tile', { hasText: 'Ddd budget' }).evaluate((e) => e.getBoundingClientRect().toJSON());
   assert.ok(after.left !== before.left || after.top !== before.top, 'the survivor moved to a new place');
   await search.fill('zzzqqq'); await search.press('Enter');

@@ -187,7 +187,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   }, [DOC, st]);
   const glowSince = useCallback(async (from, to) => {
     const ids = new Set();
-    for (let n = Math.max(from + 1, to - 9); n <= to; n++) { const r = await api(`/api/docs/${DOC}/revision/${n}`); if (r.status === 200) idsOf(r.body).forEach((i) => ids.add(i)); }
+    const got = await Promise.all(Array.from({ length: to - Math.max(from + 1, to - 9) + 1 }, (_, i) => api(`/api/docs/${DOC}/revision/${Math.max(from + 1, to - 9) + i}`)));
+    for (const r of got) if (r.status === 200) idsOf(r.body).forEach((i) => ids.add(i));
     if (ids.size && frames.current) frames.current.fresh([...ids]);
   }, [DOC]);
   const backToHead = useCallback(async () => { setMode({ kind: 'head' }); st.mode = { kind: 'head' }; setScrub(null); await loadHead(); await refresh(); }, []);

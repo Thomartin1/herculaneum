@@ -23,8 +23,8 @@ COMPOSE="docker compose -f $APP/compose.cloud.yaml"
 umask 077
 mkdir -p "$STATE"
 
-# Checked before the lock: a held timer must not queue behind a backup, and it sends no mail, since the operator who
-# created the hold already knows. The log line is what `journalctl -u herc-update` shows while the hold stays.
+# No mail: the operator who created the hold already knows. The log line is what `journalctl -u herc-update` shows
+# while the hold stays.
 if [ -e "$STATE/hold" ]; then
   echo "herc-update: held, $STATE/hold exists; nothing done"
   exit 0

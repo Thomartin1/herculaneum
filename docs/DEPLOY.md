@@ -51,7 +51,7 @@ The alpha server runs in a data centre in Paris, France, in the EU zone read fro
 - Password hashing is Argon2id (`node:crypto`, Node 24.7 or later; the image runs Node 26). It starts at 19 MiB and 2 passes. Time it on the server itself, then raise `HERC_ARGON2_MEMORY_KIB` or `HERC_ARGON2_PASSES` in `.env` until it takes about 100 ms: `docker compose exec app node src/admin.js argon2-time`. Raising it never locks anyone out; hashes are rewritten at the next sign-in. The alpha server was timed on 28 Dec 2026 and runs at 32 MiB and 3 passes (`HERC_ARGON2_MEMORY_KIB=32768`, `HERC_ARGON2_PASSES=3`), about 111 ms per hash.
 - Existing accounts that have no password choose one by asking for a link at `/login` ("No password yet, or forgot it?"); their open sessions keep working until then. `admin users` shows who has one. To end every session of someone suspected of a mailbox takeover, `admin reset-password` (needs `HERC_PASSWORD=1`, see above) or have them choose a new password through the link.
 - Personal tokens (README, Authentication): the first start of this version ends every terminal and agent sign-in made before it (they ran as sessions); each person runs `pherc login` again. Tokens are rows in `auth.db`: only the SHA-256 of a secret, its last four characters, dates, and the last caller address, so a backup holds no usable secret. `admin reset-password`, `suspend`, `deny` and `erase-user` end a person's tokens along with their sessions; a person revokes their own under Account.
-- `HERC_METRICS_TOKEN`, and point a monitor at `https://<domain>/health` and `/metrics`. Outside `/api/auth/`, every address that answers GET answers HEAD with the same status and headers and no body, so a monitor may use either.
+- `HERC_METRICS_TOKEN`, and point a monitor at `https://<domain>/health` and `/metrics` (the repository's own outside check is under Monitoring). Outside `/api/auth/`, every address that answers GET answers HEAD with the same status and headers and no body, so a monitor may use either.
 - Reports of a page (the Report link on every document and share page) are mailed to `HERC_NOTIFY` and listed by `admin reports`; `admin takedown <doc> <reason>` also emails the owners the reason and how to contest it. Read the reports, or turn links off with `HERC_PUBLIC_LINKS=0`.
 - Cloudflare Turnstile on the sign-up and sign-in forms: create a widget for your domain, then set `HERC_TURNSTILE_SITE_KEY` and `HERC_TURNSTILE_SECRET`. The server warns at start when it is missing.
 - `HERC_MAX_ACCOUNTS` caps the accounts (0, the default, is no cap), and `HERC_NOTIFY` is the address that gets one mail per new account.
@@ -204,6 +204,20 @@ docker compose exec app node src/admin.js check       # every document replays t
 After any change to `compose.cloud.yaml` or `deploy/caddy-config.sh`, run `docker compose -f compose.cloud.yaml up -d --force-recreate caddy`. Compose does not restart Caddy when only the script changes, and the script is read only at start, so an edit reaches the running proxy only through this command.
 The database upgrades itself at start and keeps a copy (`herculaneum.db.before-v<N>`, delete it once satisfied: it
 takes as much space as the database). An older version refuses a newer database, so going back means restoring.
+
+## Monitoring
+
+Two checks tell the operator within about half an hour when the server stops answering or its nightly backup stops. Neither needs a secret or a hosted service.
+
+**From outside.** `.github/workflows/monitor.yml` runs every 15 minutes on GitHub Actions with a read-only token. It reads `<address>/health` and fails when two reads a minute apart both miss. GitHub mails the repository owner about a failed scheduled run, so that mail is the alert. The address is not in the repository: set the repository variable `HERC_MONITOR_URL` to the server's `https://` address (Settings, Secrets and variables, Actions, Variables). While it is unset, or not https, the run fails on purpose, so a monitor that checks nothing is not mistaken for a quiet server. Check that the owner's GitHub notification settings send mail for failed Actions runs. GitHub turns scheduled workflows off after 60 days without repository activity; a push, or the Enable button on the workflow's page, turns it back on. Try it from the Actions tab with "Run workflow".
+
+**On the server.** `herc-backup.sh` writes the time of each successful backup to `/var/lib/herc-backup/last-success`. `herc-heartbeat.sh`, run hourly by `herc-heartbeat.timer`, mails `HERC_NOTIFY` once when that time is older than 26 hours, and once when a backup succeeds again. A server with no recorded success is measured from the first run of the check. A mail that could not be sent is tried again the next hour. It runs on its own timer, apart from the update timer, so a broken update does not silence it. Install it (after the backup's own set-up, which gives it `herc-mail.py`):
+```
+sudo install -m 755 deploy/herc-backup.sh deploy/herc-heartbeat.sh /usr/local/sbin/
+sudo install -m 644 deploy/herc-heartbeat.service deploy/herc-heartbeat.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now herc-heartbeat.timer
+```
+`herc-backup.sh` must be the new version first, or no success time is ever written and the check mails after 26 hours. To try the mail, move the time back: `echo 0 | sudo tee /var/lib/herc-backup/last-success`, run `sudo systemctl start herc-heartbeat.service`, then run the backup (`sudo systemctl start herc-backup.service`) and the check again for the recovery mail.
 
 ## Capacity
 

@@ -52,17 +52,21 @@ function Tokens({ onError }) {
 const SHOWS = [['first', 'First name'], ['full', 'Full name (first, then last)'], ['username', 'Username']];
 
 /** How others read this person everywhere: header, comments, history, proposals, people lists and notices. Nothing changes until it is saved. */
-function YourName({ fields, onError, onSaved }) {
+function YourName({ fields }) {
   const [first, setFirst] = useState(fields.first ?? '');
   const [last, setLast] = useState(fields.last ?? '');
   const [username, setUsername] = useState(fields.username ?? '');
   const [show, setShow] = useState(fields.show ?? '');
   const [bad, setBad] = useState('');
+  const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
+  useEffect(() => { if (sessionStorage.getItem('name-saved')) { sessionStorage.removeItem('name-saved'); setOk('Your name is saved.'); } }, []);
   async function save(ev) {
-    ev.preventDefault(); onError(''); setBad('');
+    ev.preventDefault(); setErr(''); setOk(''); setBad('');
     const r = await postJson('/api/account/name', { first, last, username, show });
-    if (!r.ok) { setBad(r.b.field ?? ''); return onError(r.b.message || r.b.error || 'Could not save your name.'); }
-    onSaved(r.b);
+    if (!r.ok) { setBad(r.b.field ?? ''); return setErr(r.b.message || r.b.error || 'Could not save your name.'); }
+    // The header reads the name from the server's copy of the session, so the page loads again to show the saved one.
+    sessionStorage.setItem('name-saved', '1'); location.reload();
   }
   const flag = (f) => (bad === f ? { 'aria-invalid': true } : {});
   return (
@@ -74,9 +78,10 @@ function YourName({ fields, onError, onSaved }) {
         <p><label>Username <input id="username" autoComplete="username" maxLength={30} spellCheck={false} autoCapitalize="none" value={username} onChange={(ev) => setUsername(ev.target.value)} {...flag('username')} /></label><br />
           <small>3 to 30 of a to z, 0 to 9, dot, dash and underscore. It is not used to sign in.</small></p>
         <fieldset><legend>Show my name as</legend>
-          {SHOWS.map(([v, label]) => <label key={v} style={{ display: 'block' }}><input type="radio" name="show" value={v} checked={show === v} onChange={() => setShow(v)} /> {label}</label>)}
+          {SHOWS.map(([v, label]) => <label key={v} style={{ display: 'block' }}><input type="radio" name="show" value={v} checked={show === v} onChange={() => setShow(v)} style={{ width: 'auto', display: 'inline', marginRight: '0.5em' }} />{label}</label>)}
         </fieldset>
         <p><button className="primary" id="save-name">Save my name</button></p>
+        <p id="name-err" className="bad" role="alert">{err}</p><p id="name-ok" role="status">{ok}</p>
       </form></section>
   );
 }
@@ -87,7 +92,6 @@ export function Account({ who, theme, nameFields = null, password = false, hasPa
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
-  useEffect(() => { if (sessionStorage.getItem('name-saved')) { sessionStorage.removeItem('name-saved'); setOk('Your name is saved.'); } }, []);
   async function save(ev) {
     ev.preventDefault(); setErr('');
     const r = await postJson('/api/account/password', { password: next, current: hasPassword ? current : '' });
@@ -108,7 +112,7 @@ export function Account({ who, theme, nameFields = null, password = false, hasPa
     <>
       <Header who={who} theme={theme} />
       <main className="mid"><h2>Your account</h2><p>{who.name}<br /><small>{who.email ?? ''}</small></p>
-        {nameFields ? <YourName fields={nameFields} onError={setErr} onSaved={() => { sessionStorage.setItem('name-saved', '1'); location.reload(); }} /> : null}
+        {nameFields ? <YourName fields={nameFields} /> : null}
         <h3>Theme</h3><p><label>Look of the pages in this browser <ThemeMenu theme={theme} /></label></p>
         {password ? <><h3>{hasPassword ? 'Change your password' : 'Set a password'}</h3>
           {!hasPassword && link

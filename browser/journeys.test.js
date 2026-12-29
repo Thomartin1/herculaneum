@@ -114,13 +114,13 @@ test('Account: a person enters first name, last name and username, picks how the
   await page.locator('#username').fill('varro');
   await page.getByLabel('Full name (first, then last)').check();
   await page.getByRole('button', { name: 'Save my name' }).click();
-  await page.locator('#err', { hasText: 'Username is not available.' }).waitFor(WAIT);
+  await page.locator('#name-err', { hasText: 'Username is not available.' }).waitFor(WAIT);
   assert.equal(await page.locator('#username').getAttribute('aria-invalid'), 'true');
   await page.locator('#username').fill('Camille.M');
   const saved = page.waitForResponse((r) => r.url().endsWith('/api/account/name') && r.status() === 200, WAIT);
   await page.getByRole('button', { name: 'Save my name' }).click();
   await saved;
-  await page.getByText('Your name is saved.').waitFor(WAIT);
+  await page.locator('#name-ok', { hasText: 'Your name is saved.' }).waitFor(WAIT);
   assert.match(await page.locator('main.mid > p').first().innerText(), /Camille Moreau/, 'the account page names them by the chosen form');
   assert.equal(await page.locator('#username').inputValue(), 'camille.m');
 

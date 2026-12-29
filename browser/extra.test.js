@@ -240,7 +240,7 @@ test('q: on a desktop in Fresco, with a two-digit count, no tab name is cut shor
   await c.context.close();
 });
 
-test('q: the tabs fit a 390 px phone in Minimal with two-digit counts, names shrinking before the row scrolls', async () => {
+test('q: on a 390 px phone in Minimal every tab name stays whole and the row does not scroll sideways', async () => {
   const doc = await newDoc('extra q: narrow tabs');
   for (let i = 0; i < 10; i++) await editor.post(`/api/docs/${doc}/comments`, { body: `Note ${i}.` });
   const c = await openAs('owner@bench.test', `/d/${doc}`, { viewport: { width: 390, height: 800 } });
@@ -248,12 +248,14 @@ test('q: the tabs fit a 390 px phone in Minimal with two-digit counts, names shr
   await c.page.reload();
   await loaded(c);
   await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '10', 12000);
-  const fit = await c.page.evaluate(() => { const t = document.querySelector('.tabs'); return { scroll: t.scrollWidth, client: t.clientWidth, theme: document.documentElement.dataset.theme, beside: [...t.querySelectorAll(':scope > button')].every((b) => !b.querySelector('.cnt') || b.querySelector('.cnt').getBoundingClientRect().top < b.querySelector('.tl').getBoundingClientRect().bottom) }; });
+  const fit = await c.page.evaluate(() => {
+    const t = document.querySelector('.tabs');
+    const names = [...t.querySelectorAll(':scope > button .tl')];
+    return { scroll: t.scrollWidth, client: t.clientWidth, theme: document.documentElement.dataset.theme, shown: names.map((e) => e.textContent), cut: names.filter((e) => e.scrollWidth > e.clientWidth || e.getClientRects().length !== 1).map((e) => e.textContent) };
+  });
   assert.equal(fit.theme, 'minimal');
   assert.equal(fit.scroll, fit.client, 'the row does not scroll sideways');
-  assert.ok(fit.beside, 'every count stays beside its name');
-  const gap = await c.page.evaluate(() => { const b = document.querySelector('.tabs button:nth-of-type(2)'); return b.querySelector('.cnt').getBoundingClientRect().left - b.querySelector('.tl').getBoundingClientRect().right; });
-  assert.ok(gap >= 3, `Minimal keeps the space before the count's parenthesis (${gap.toFixed(1)} px)`);
+  assert.deepEqual(fit.cut, [], `every tab name shows whole on one line (${fit.shown})`);
   await c.context.close();
 });
 

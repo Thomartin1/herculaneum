@@ -180,7 +180,7 @@ test('p: the Live pill says what the poll brought, shrinks back, and opens it wh
   const grown = watch(c.page, 'width', '.live', () => editor.post(`/api/docs/${doc}/comments`, { body: 'Is this the final figure?' }), 9000);
   await pill.getByRole('button', { name: /commented/ }).waitFor({ timeout: 12000 });
   assert.match(await said(c.page, '.live'), /Editor commented/);
-  assert.ok(await pill.evaluate((e) => e.getBoundingClientRect().width) > before + 40, 'the pill is wider while it speaks');
+  await c.page.waitForFunction((w) => document.querySelector('.live').getBoundingClientRect().width > w + 40, before, WAIT).catch(() => assert.fail('the pill is wider while it speaks'));
   await pill.getByRole('button', { name: /commented/ }).click();
   assert.equal(await c.page.getByRole('button', { name: /^comments/ }).getAttribute('aria-pressed'), 'true', 'pressing it opens the Comments tab');
   const widths = await grown;

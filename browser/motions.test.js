@@ -476,6 +476,8 @@ test('n: on a phone the side panel is a sheet that follows a drag and settles op
   await dragTo(c.page, g.x + g.width / 2, g.y + g.height / 2 - 150, g.y - 400); await c.page.mouse.up();
   await c.page.waitForFunction(() => document.querySelector('#side').getBoundingClientRect().top < 300, null, WAIT);
   assert.equal(await grab.getAttribute('aria-expanded'), 'true');
+  // The sheet crosses 300 px while its spring is still settling; the handle is read once it has stopped, or the press lands beside it.
+  await c.page.evaluate(() => new Promise((ok) => { let last = -1, n = 0; const tick = () => { const t = document.querySelector('#side').getBoundingClientRect().top; n = t === last ? n + 1 : 0; last = t; if (n >= 12) ok(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }));
   const g2 = await grab.boundingBox();
   await c.page.mouse.move(g2.x + g2.width / 2, g2.y + 10); await c.page.mouse.down();
   await dragTo(c.page, g2.x + g2.width / 2, g2.y + 10, g2.y + 500); await c.page.mouse.up();

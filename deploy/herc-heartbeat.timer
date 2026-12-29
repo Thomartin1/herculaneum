@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the age of the last Herculaneum backup every hour
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=1h
+
+[Install]
+WantedBy=timers.target

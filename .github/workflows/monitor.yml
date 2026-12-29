@@ -1,0 +1,23 @@
+# Reads the alpha's /health from outside every 15 minutes (off the quarter hours, when GitHub delays or drops runs) and fails after two misses a minute apart. GitHub mails the
+# person who last changed the schedule or re-enabled the workflow about a failed scheduled run, which is the alert; nothing here sends mail or needs a secret.
+# The address comes from the repository variable HERC_MONITOR_URL (Settings, Secrets and variables, Actions, Variables):
+# decision 0022 keeps the alpha's domain out of the repository. Unset, the run fails on purpose.
+# GitHub switches scheduled workflows off after 60 days without repository activity: a push or the Enable button restores them.
+name: monitor
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/monitor-health.sh
+        env:
+          HERC_MONITOR_URL: ${{ vars.HERC_MONITOR_URL }}

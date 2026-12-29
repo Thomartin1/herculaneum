@@ -1,0 +1,6 @@
+[Unit]
+Description=Herculaneum backup heartbeat: mail when the last backup is too old
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/herc-heartbeat.sh

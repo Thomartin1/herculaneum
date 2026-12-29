@@ -37,7 +37,7 @@ test('a backup that waited for an update names its copy when it gets the lock, s
     stub(bin, 'age', 'for a; do [ "$prev" = -o ] && : > "$a"; prev=$a; done');
     stub(bin, 'rclone', `echo "rclone $*" >> '${log}'`);
     const r = spawnSync('/bin/sh', [path.join(DEPLOY, 'herc-backup.sh')], {
-      env: { PATH: `${bin}:${process.env.PATH}`, HERC_APP: app, HERC_BACKUP_CONF: conf, HERC_STAGING: path.join(root, 'staging'), HERC_LOCK: path.join(root, 'lock') },
+      env: { PATH: `${bin}:${process.env.PATH}`, HERC_APP: app, HERC_BACKUP_CONF: conf, HERC_STAGING: path.join(root, 'staging'), HERC_LOCK: path.join(root, 'lock'), HERC_BACKUP_STATE: path.join(root, 'state') },
       encoding: 'utf8',
     });
     assert.equal(r.status, 0, r.stderr);
@@ -48,4 +48,40 @@ test('a backup that waited for an update names its copy when it gets the lock, s
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Intent: the backup heartbeat (goal part 2, monitoring): herc-heartbeat.sh reads the time of the last success that the
+// backup keeps in its state folder, so a failed run must never refresh it.
+function runBackup({ rcloneExit }) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-backup-state-'));
+  const mk = (p) => { fs.mkdirSync(path.join(root, p), { recursive: true }); return path.join(root, p); };
+  const app = mk('app'); const conf = mk('conf'); const bin = mk('bin'); const state = path.join(root, 'state');
+  fs.writeFileSync(path.join(app, '.env'), 'HERC_NOTIFY=ops@example.org\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(conf, 'target'), 'REMOTE=store:herc-backups\n');
+  stub(bin, 'flock', 'exit 0');
+  stub(bin, 'date', `for a; do f=$a; done; /bin/date -u -r ${STARTED} "$f" 2>/dev/null || /bin/date -u -d "@${STARTED}" "$f"`);
+  stub(bin, 'docker', 'exit 0');
+  stub(bin, 'df', `printf 'Use%%\\n 44%%\\n'`);
+  stub(bin, 'tar', 'exit 0');
+  stub(bin, 'age', 'for a; do [ "$prev" = -o ] && : > "$a"; prev=$a; done');
+  stub(bin, 'rclone', `exit ${rcloneExit}`);
+  stub(bin, 'python3', 'exit 0');
+  fs.mkdirSync(state);
+  fs.writeFileSync(path.join(state, 'last-success'), '1000');
+  const r = spawnSync('/bin/sh', [path.join(DEPLOY, 'herc-backup.sh')], {
+    env: { PATH: `${bin}:${process.env.PATH}`, HERC_APP: app, HERC_BACKUP_CONF: conf, HERC_STAGING: path.join(root, 'staging'), HERC_LOCK: path.join(root, 'lock'), HERC_BACKUP_STATE: state },
+    encoding: 'utf8',
+  });
+  const last = fs.readFileSync(path.join(state, 'last-success'), 'utf8').trim();
+  fs.rmSync(root, { recursive: true, force: true });
+  return { r, last };
+}
+
+test('a successful backup records its time; a failed upload leaves the earlier time', () => {
+  const ok = runBackup({ rcloneExit: 0 });
+  assert.equal(ok.r.status, 0, ok.r.stderr);
+  assert.equal(ok.last, String(STARTED));
+  const bad = runBackup({ rcloneExit: 1 });
+  assert.equal(bad.r.status, 1);
+  assert.equal(bad.last, '1000');
 });

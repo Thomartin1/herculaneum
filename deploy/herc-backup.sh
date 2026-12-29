@@ -11,6 +11,8 @@ CONF=${HERC_BACKUP_CONF:-/etc/herc-backup}
 STAGING=${HERC_STAGING:-/var/backups/herc-staging}
 . "$CONF/target"
 COMPOSE="docker compose -f $APP/compose.cloud.yaml"
+# The time of the last success, read by herc-heartbeat.sh; the update's own backup counts, it is a good copy too.
+STATE=${HERC_BACKUP_STATE:-/var/lib/herc-backup}
 
 mail_alert() {
   python3 -I "$(dirname "$0")/herc-mail.py" "$ENV_FILE" "Herculaneum backup problem" "$1"
@@ -72,4 +74,6 @@ fi
 $RCLONE delete "$REMOTE/daily" --min-age 7d || fail "pruning the daily copies failed"
 $RCLONE delete "$REMOTE/weekly" --min-age 28d || fail "pruning the weekly copies failed"
 
+mkdir -p "$STATE"
+date +%s > "$STATE/last-success.tmp" && mv "$STATE/last-success.tmp" "$STATE/last-success"
 echo "herc-backup: $DAY copy uploaded"

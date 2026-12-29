@@ -232,6 +232,8 @@ test('q: the tabs fit a 390 px phone in Minimal with two-digit counts, names shr
   assert.equal(fit.theme, 'minimal');
   assert.equal(fit.scroll, fit.client, 'the row does not scroll sideways');
   assert.ok(fit.beside, 'every count stays beside its name');
+  const gap = await c.page.evaluate(() => { const b = document.querySelector('.tabs button:nth-of-type(2)'); return b.querySelector('.cnt').getBoundingClientRect().left - b.querySelector('.tl').getBoundingClientRect().right; });
+  assert.ok(gap >= 3, `Minimal keeps the space before the count's parenthesis (${gap.toFixed(1)} px)`);
   await c.context.close();
 });
 

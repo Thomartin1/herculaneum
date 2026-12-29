@@ -42,7 +42,7 @@ aside{overflow:auto;padding:12px;border:1px solid var(--line);border-radius:var(
 .tabs .mark{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:var(--r);pointer-events:none;z-index:0}
 .tabs .lit{position:absolute;inset:0;display:flex;gap:inherit;pointer-events:none;z-index:2;color:var(--acc-ink)}
 .tabs .tabcopy{font:inherit;padding:3px 10px;border:1px solid transparent;border-radius:var(--r);display:inline-block}
-.tabs .cnt::before{content:" ("}.tabs .cnt::after{content:")"}
+.tabs .cnt{margin-left:.25em}.tabs .cnt::before{content:"("}.tabs .cnt::after{content:")"}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:10px;margin:0 0 10px}
 .card.focus{border-color:#d97706;box-shadow:0 0 0 1px #d97706}
 button{font:inherit;padding:3px 10px;border-radius:var(--r);border:1px solid var(--line2);background:transparent;color:inherit;cursor:pointer}

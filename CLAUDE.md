@@ -8,7 +8,7 @@ Several sessions work on this project. None of them sees another's conversation,
 - Never write passwords, keys, tokens or personal details into `docs/agent/`.
 
 ## Before building
-- The backlog is `docs/feature-backlog.md`, tracked in this repo and the only copy. Read it. Agents update it there and nowhere else.
+- The backlog is `docs/feature-backlog.md`: gitignored, kept on the local machine only, never committed or pushed. Read it there. Agents update it in place and nowhere else.
 - One feature per building session. Check the code first: a status may be out of date.
 - Run `git status` and `git worktree list`, and re-read the backlog. If there are uncommitted changes you did not make, or another feature is `in progress`, do not work in this folder on `main`: use a worktree.
 - Set your feature to `in progress`.

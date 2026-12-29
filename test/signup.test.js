@@ -3,7 +3,10 @@
 // The world (mail in a list, stand-ins for Turnstile and Have I Been Pwned) is in helpers-signup.js; everything else is the real server over HTTP.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { startServer } from '../src/server.js';
+import { serverSettings } from '../src/settings.js';
 import { TERMS_VERSION } from '../src/settings.js';
 import { run } from '../src/admin.js';
 import { browser } from './helpers.js';
@@ -456,5 +459,33 @@ test('taking a document down emails its owner the reason and how to contest it, 
     await run(['takedown', doc, 'again'], { env, out: (x) => said.push(x), mailer: async () => { throw new Error('smtp down'); } });
     assert.match(said.at(-1), /0 of 1 owners emailed, 1 failed/);
     assert.equal((await fetch(link)).status, 404, 'still down');
+  } finally { w.close(); }
+});
+
+// Reported by the captain: an account made by the old emailed-link sign-in showed as its account ID. That sign-in saved the name "".
+test('an account whose saved name is empty shows the part of its address before @, never its ID; a restart repairs both databases', async () => {
+  const w = await world();
+  try {
+    const ann = await w.join('ann.lefevre@example.org');
+    const doc = (await ann.b.post('/api/docs', { title: 'Plan du trimestre', html: HTML })).body.id;
+    const bob = await w.join('bob.durand@example.org');
+    await ann.b.post(`/api/docs/${doc}/members`, { user: 'bob.durand@example.org', role: 'editor' });
+    const db = w.authDb(); db.prepare(`UPDATE "user" SET name = '' WHERE id = ?`).run(bob.id); db.close();
+    const me = await bob.b.get('/api/me');
+    assert.equal(me.body.name, 'bob.durand');
+    assert.equal((await ann.b.get(`/api/docs/${doc}/names`)).body[bob.id], 'bob.durand');
+    const bobRow = (await ann.b.get(`/api/docs/${doc}/members`)).body.members.find((m) => m.id === bob.id);
+    assert.equal(bobRow.name, 'bob.durand');
+
+    // Someone who never signs in again: both copies hold "" until the next start.
+    w.engine.store.q('UPDATE users SET display_name = ? WHERE id = ?').run('', bob.id);
+    w.engine.store.setDisplayName(bob.id, '   ');
+    assert.equal(w.engine.store.getUser(bob.id).display_name, '', 'a blank name is ignored');
+    const db2 = w.authDb(); db2.prepare(`UPDATE "user" SET name = '' WHERE id = ?`).run(bob.id); db2.close();
+    const again = await startServer({ port: 0, dataDir: w.dir, dbFile: path.join(w.dir, 'herculaneum.db'), config: w.config, settings: serverSettings({ HERC_WORKSPACES: 'multi' }), mailer: async () => {} });
+    try {
+      assert.equal(again.engine.store.getUser(bob.id).display_name, 'bob.durand');
+      const db3 = w.authDb(); assert.equal(db3.prepare('SELECT name FROM "user" WHERE id = ?').get(bob.id).name, 'bob.durand'); db3.close();
+    } finally { again.server.close(); }
   } finally { w.close(); }
 });

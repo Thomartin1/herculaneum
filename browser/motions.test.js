@@ -141,6 +141,7 @@ test('a: hovering a Home tile prepares the viewer and its data, and pressing it 
 
 // ---- b. two sealed frames ----
 // The move starts when the new frame has loaded, which on a slow machine comes after the sampled span; the frame is removed when the move ends.
+const oneFrameLeft = (page, why) => page.waitForFunction(() => document.querySelectorAll('iframe[data-frame]').length === 1, null, WAIT).catch((e) => { if (e.name !== 'TimeoutError') throw e; throw new assert.AssertionError({ message: `only one frame is left: ${why}` }); });
 const oneFrameLeft = (page, why) => page.waitForFunction(() => document.querySelectorAll('iframe[data-frame]').length === 1, null, WAIT).catch(() => { throw new assert.AssertionError({ message: `only one frame is left: ${why}` }); });
 test('b: a revision loads in a second sealed frame that comes in from the older side or the newer side, and the old frame is removed', needsClicks, async () => {
   const doc = await threeRevisions('motion b: swap');

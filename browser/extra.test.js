@@ -240,10 +240,10 @@ test('q: on a desktop in Fresco, with a two-digit count, no tab name is cut shor
   await c.context.close();
 });
 
-test('q: on a 390 px phone in Minimal every tab name and its count stay whole on one line and the row does not scroll sideways', async () => {
+for (const width of [360, 375, 390]) test(`q: on a ${width} px phone in Minimal every tab name and its count stay whole on one line and the row does not scroll sideways`, async () => {
   const doc = await newDoc('extra q: narrow tabs');
   for (let i = 0; i < 10; i++) await editor.post(`/api/docs/${doc}/comments`, { body: `Note ${i}.` });
-  const c = await openAs('owner@bench.test', `/d/${doc}`, { viewport: { width: 390, height: 800 } });
+  const c = await openAs('owner@bench.test', `/d/${doc}`, { viewport: { width, height: 800 } });
   await c.context.addCookies([{ name: 'herc_theme', value: 'minimal', url: scratch.base }]);
   await c.page.reload();
   await loaded(c);

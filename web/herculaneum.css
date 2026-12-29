@@ -96,7 +96,7 @@ h3{font-size:15px;margin:22px 0 4px}
 :root:not([data-theme=minimal]) .list a{text-decoration:none;font-weight:500}
 :root:not([data-theme=minimal]) .list a:hover{color:var(--acc-t)}
 :root:not([data-theme=minimal]) .tabs{gap:2px;border-bottom:1px solid var(--line);margin-bottom:12px}
-:root:not([data-theme=minimal]) .tabs button,:root:not([data-theme=minimal]) .tabs .tabcopy{border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 9px 7px;margin-bottom:-1px;background:none;color:var(--muted);font-size:13.5px}
+:root:not([data-theme=minimal]) .tabs button,:root:not([data-theme=minimal]) .tabs .tabcopy{border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 7px 7px;margin-bottom:-1px;background:none;color:var(--muted);font-size:13.5px}
 :root:not([data-theme=minimal]) .tabs .lit{color:var(--ink)}:root:not([data-theme=minimal]) .tabs .tabcopy{color:inherit}
 :root:not([data-theme=minimal]) .tabs .mark{top:auto;bottom:-1px;height:2px;background:var(--acc-t);border-radius:0}
 :root:not([data-theme=minimal]) .tabs .tl{text-transform:capitalize}

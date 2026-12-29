@@ -220,6 +220,19 @@ test('q: a tab count, the unread count and the revision roll digit by digit and 
   await finish(home, 'q-uploads');
 });
 
+test('q: on a desktop in Fresco, with a two-digit count, no tab name is cut short', async () => {
+  const doc = await newDoc('extra q: wide tabs');
+  for (let i = 0; i < 12; i++) await editor.post(`/api/docs/${doc}/comments`, { body: `Note ${i}.` });
+  const c = await openAs('owner@bench.test', `/d/${doc}`);
+  await c.context.addCookies([{ name: 'herc_theme', value: 'fresco-light', url: scratch.base }]);
+  await c.page.reload();
+  await loaded(c);
+  await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '12', 12000);
+  const cut = await c.page.evaluate(() => [...document.querySelectorAll('.tabs > button .tl')].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+  assert.deepEqual(cut, [], 'every tab name shows whole');
+  await c.context.close();
+});
+
 test('q: the tabs fit a 390 px phone in Minimal with two-digit counts, names shrinking before the row scrolls', async () => {
   const doc = await newDoc('extra q: narrow tabs');
   for (let i = 0; i < 10; i++) await editor.post(`/api/docs/${doc}/comments`, { body: `Note ${i}.` });

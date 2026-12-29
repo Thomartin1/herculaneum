@@ -140,6 +140,8 @@ test('a: hovering a Home tile prepares the viewer and its data, and pressing it 
 });
 
 // ---- b. two sealed frames ----
+// The move starts when the new frame has loaded, which on a slow machine comes after the sampled span; the frame is removed when the move ends.
+const oneFrameLeft = (page, why) => page.waitForFunction(() => document.querySelectorAll('iframe[data-frame]').length === 1, null, WAIT).catch(() => { throw new assert.AssertionError({ message: `only one frame is left: ${why}` }); });
 test('b: a revision loads in a second sealed frame that comes in from the older side or the newer side, and the old frame is removed', needsClicks, async () => {
   const doc = await threeRevisions('motion b: swap');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
@@ -151,11 +153,11 @@ test('b: a revision loads in a second sealed frame that comes in from the older 
   assert.ok(both.length >= 2, 'for a while two frames are in the page');
   for (const fs of both) for (const f of fs) assert.deepEqual([f.sandbox, f.referrer], ['allow-scripts', 'no-referrer'], 'both frames are sealed alike');
   assert.ok(both.some((fs) => fs.some((f) => f.left < 0)), 'the older revision comes in from the left');
-  assert.equal(older.at(-1).length, 1, 'only one frame is left');
+  await oneFrameLeft(c.page, 'the old frame is removed once the revision has loaded and its move has ended');
   assert.equal(await c.frame.getByText('Third revision text.').count(), 0, 'the frame that is left shows the older revision');
   const newer = await watch(c.page, 'frames', null, () => c.page.getByRole('button', { name: 'Back to current' }).click(), 1100);
   assert.ok(newer.some((fs) => fs.length === 2 && fs.some((f) => f.left > 40)), 'the newer revision comes in from the right');
-  assert.equal(newer.at(-1).length, 1);
+  await oneFrameLeft(c.page, 'the old frame is removed once the revision has loaded and its move has ended');
   await c.frame.getByText('Third revision text.').waitFor(WAIT);
   await noPolicyErrors(c.page);
   await finish(c, 'b-revision-swap');

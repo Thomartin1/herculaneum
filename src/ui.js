@@ -225,11 +225,12 @@ ${legal ? `<p><small>By signing in you accept the <a href="/terms">terms</a> (ve
 export function renderLinkPassword(link, { token = '', nonce = '', theme = 'auto' } = {}) {
   const body = link
     ? `<main class="narrow">${wordmark('h1')}<p>Choose a password for <b>${esc(link.email)}</b>.</p><form${on('submit', 'choose')}>
+<p><label>First name (optional) <input id="first-name" autocomplete="given-name" maxlength="40"></label></p><p><label>Last name (optional) <input id="last-name" autocomplete="family-name" maxlength="40"></label></p>
 <p><label>Password (15 to 128 characters) <input id="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" required autofocus></label></p>${wide('Save and sign in')}</form>
-<p><small>Any characters, spaces included: a few ordinary words make a good one. This ends every other session of this account.</small></p><p id="err" class="bad" role="alert"></p></main>`
+<p><small>Any characters, spaces included: a few ordinary words make a good one. This ends every other session of this account. The names above are used only if this makes a new account.</small></p><p id="err" class="bad" role="alert"></p></main>`
     : `<main class="narrow">${wordmark('h1')}<p>That link was already used or has expired.</p><p><a href="/login">Ask for a new one</a></p></main>`;
   return page('Choose a password · Herculaneum', body, `${POST}
-ACT.choose=async(el,ev)=>{ev.preventDefault();err('');const r=await post('/api/auth/herc/link/complete',{token:${jsString(token)},password:document.getElementById('password').value});
+ACT.choose=async(el,ev)=>{ev.preventDefault();err('');const r=await post('/api/auth/herc/link/complete',{token:${jsString(token)},password:document.getElementById('password').value,firstName:document.getElementById('first-name').value,lastName:document.getElementById('last-name').value});
   r.ok?location.href='/':err(r.b.message||'Could not save the password.')};`, nonce, '', '', theme);
 }
 
@@ -258,7 +259,7 @@ function reactPage(title, props, { nonce = '', theme = 'auto', bg = null } = {})
 }
 
 export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme });
-export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, tokens = false, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable, tokens }, { nonce, theme });
+export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, tokens = false, nameFields = null, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable, tokens, nameFields }, { nonce, theme });
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });
 export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto' } = {}) {

@@ -178,6 +178,8 @@ export class SqliteStore {
   /** A random name for this database, so a client can tell it from another one at the same address. */
   dbId() { let v = this.getSetting('db.id'); if (!v) { v = randomBytes(9).toString('base64url'); this.setSetting('db.id', v); } return v; }
   setDisplayName(id, name) { if (typeof name !== 'string' || !name.trim()) return; this.q('UPDATE users SET display_name = ? WHERE id = ? AND display_name <> ? AND erased_at IS NULL').run(name, id, name); }
+  /** Ids of the programs that hold a place in some document: their names are theirs, not a person's to take. */
+  agentIds() { return this.q("SELECT id FROM users WHERE kind = 'agent'").all().map((r) => r.id); }
   getUser(id) { return this.q('SELECT * FROM users WHERE id = ?').get(id) ?? null; }
   /** Pseudonymize a person: ids in the audit trail stay, the name behind them goes. */
   eraseUser(id, at = Date.now()) {

@@ -235,7 +235,7 @@ test('q: on a desktop in Fresco, with a two-digit count, no tab name is cut shor
   await c.page.reload();
   await loaded(c);
   await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '12', 12000);
-  const cut = await c.page.evaluate(() => [...document.querySelectorAll('.tabs > button .tl')].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+  const cut = await c.page.evaluate(() => { const row = document.querySelector('.tabs').getBoundingClientRect(); const textWidth = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; }; return [...document.querySelectorAll('.tabs > button .tl')].filter((e) => e.getClientRects().length !== 1 || e.getBoundingClientRect().right > row.right + 0.5 || textWidth(e) > e.getBoundingClientRect().width + 0.5).map((e) => e.textContent); });
   assert.deepEqual(cut, [], 'every tab name shows whole');
   await c.context.close();
 });
@@ -250,8 +250,9 @@ test('q: on a 390 px phone in Minimal every tab name stays whole and the row doe
   await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '10', 12000);
   const fit = await c.page.evaluate(() => {
     const t = document.querySelector('.tabs');
+    const textWidth = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
     const names = [...t.querySelectorAll(':scope > button .tl')];
-    return { scroll: t.scrollWidth, client: t.clientWidth, theme: document.documentElement.dataset.theme, shown: names.map((e) => e.textContent), cut: names.filter((e) => e.scrollWidth > e.clientWidth || e.getClientRects().length !== 1).map((e) => e.textContent) };
+    return { scroll: t.scrollWidth, client: t.clientWidth, theme: document.documentElement.dataset.theme, shown: names.map((e) => e.textContent), cut: names.filter((e) => e.getClientRects().length !== 1 || e.getBoundingClientRect().right > t.getBoundingClientRect().right + 0.5 || textWidth(e) > e.getBoundingClientRect().width + 0.5).map((e) => e.textContent) };
   });
   assert.equal(fit.theme, 'minimal');
   assert.equal(fit.scroll, fit.client, 'the row does not scroll sideways');

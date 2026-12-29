@@ -78,7 +78,7 @@ function YourName({ fields }) {
         <p><label>Username <input id="username" autoComplete="username" maxLength={30} spellCheck={false} autoCapitalize="none" value={username} onChange={(ev) => setUsername(ev.target.value)} {...flag('username')} /></label><br />
           <small>3 to 30 of a to z, 0 to 9, dot, dash and underscore. It is not used to sign in.</small></p>
         <fieldset><legend>Show my name as</legend>
-          {SHOWS.map(([v, label]) => <label key={v} style={{ display: 'block' }}><input type="radio" name="show" value={v} checked={show === v} onChange={() => setShow(v)} style={{ width: 'auto', display: 'inline', marginRight: '0.5em' }} />{label}</label>)}
+          {SHOWS.map(([v, label]) => <label key={v} className="choice"><input type="radio" name="show" value={v} checked={show === v} onChange={() => setShow(v)} />{label}</label>)}
         </fieldset>
         <p><button className="primary" id="save-name">Save my name</button></p>
         <p id="name-err" className="bad" role="alert">{err}</p><p id="name-ok" role="status">{ok}</p>

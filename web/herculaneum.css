@@ -52,7 +52,8 @@ button.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink
 button.danger{border-color:var(--bad);color:var(--bad)}
 button.wide{width:100%;padding:8px}
 textarea,input{font:inherit;width:100%;box-sizing:border-box;background:var(--input-bg);color:inherit;border:1px solid var(--line2);border-radius:var(--r);padding:4px 6px}
-input[type=checkbox]{width:auto;accent-color:var(--acc)}
+input[type=checkbox],input[type=radio]{width:auto;accent-color:var(--acc)}
+.choice{display:block}.choice input{margin-right:.5em}
 select{font:inherit;background:var(--input-bg);color:inherit;border:1px solid var(--line2);border-radius:var(--r);padding:3px 6px}
 :focus-visible{outline:2px solid var(--acc-t);outline-offset:1px}
 del{background:var(--del-bg);color:var(--del-ink);text-decoration:line-through}ins{background:var(--ins-bg);color:var(--ins-ink);text-decoration:none}

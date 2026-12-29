@@ -36,5 +36,5 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci
       # The version is the one in package-lock.json, so the builds match the playwright-core that npm ci installed.
-      - run: npx playwright-core install --with-deps chromium firefox webkit
+      - run: npx playwright-core install --with-deps --no-shell chromium firefox webkit
       - run: npm run test:browser

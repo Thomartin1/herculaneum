@@ -8,7 +8,18 @@ export function FocusRing() {
   const ring = useRef(null);
   useEffect(() => {
     const el = ring.current; let cur = null;
-    const hide = () => { cur = null; animate(el, { opacity: 0 }, spring()); };
+    const hide = () => { cur = null; cancelAnimationFrame(frame); animate(el, { opacity: 0 }, spring()); };
+    let frame = 0;
+    // A control that moves after it took focus (a dialog entering, a header that widens) is followed on each frame while the ring shows.
+    const track = () => {
+      if (!cur) return;
+      if (!cur.isConnected) return hide();
+      const now = key(cur);
+      if (now !== last) { last = now; place(true); }
+      frame = requestAnimationFrame(track);
+    };
+    const key = (e) => { const r = e.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}`; };
+    let last = '';
     const place = (jump) => {
       if (!cur || !cur.isConnected) return hide();
       const r = cur.getBoundingClientRect(), to = { x: r.left - 3, y: r.top - 3, width: r.width + 6, height: r.height + 6 };
@@ -18,7 +29,7 @@ export function FocusRing() {
     const onIn = (ev) => {
       const t = ev.target;
       if (!(t instanceof Element) || !t.matches(':focus-visible')) { if (cur) hide(); return; }
-      cur = t; place(false);
+      cur = t; last = key(t); place(false); cancelAnimationFrame(frame); frame = requestAnimationFrame(track);
     };
     const onOut = (ev) => { if (!ev.relatedTarget && cur) hide(); };
     const follow = () => place(true);

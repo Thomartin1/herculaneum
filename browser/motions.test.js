@@ -488,6 +488,7 @@ test('n: on a phone the side panel is a sheet that follows a drag and settles op
 test('reduced motion: every move is a cut, the shimmer stops, and no animation is running after each press', async () => {
   const doc = await threeRevisions('motion reduced');
   await proposal(doc, 'Say it differently', 'Something different.');
+  assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);
   const c = await openAs('owner@bench.test', `/d/${doc}`, { reducedMotion: 'reduce' });
   await c.page.route('**/api/docs/*/comments', async (r) => { await new Promise((ok) => setTimeout(ok, 500)); await r.continue(); });
   await c.page.reload();
@@ -514,7 +515,9 @@ test('reduced motion: every move is a cut, the shimmer stops, and no animation i
   await c.page.getByRole('button', { name: 'Back to current' }).click(); await after('going back to current');
   await c.page.getByRole('button', { name: /^people/ }).click();
   await c.page.locator('.card', { hasText: 'commenter@bench.test' }).getByRole('button', { name: 'Remove' }).click(); await after('removing someone, which offers Undo');
-  await c.page.keyboard.press('Escape'); await after('pressing Escape');
+  await c.page.getByRole('button', { name: 'Turn off', exact: true }).focus(); await c.page.keyboard.press('Enter');
+  await c.page.getByRole('dialog', { name: 'Confirm' }).waitFor(WAIT); await after('opening the Turn off confirmation');
+  await c.page.keyboard.press('Escape'); await c.page.getByRole('dialog').waitFor({ state: 'detached', ...WAIT }); await after('pressing Escape');
   await c.page.locator('button.thm').first().click(); await after('opening the theme menu');
   await c.page.getByRole('menuitemradio', { name: 'Minimal' }).click(); await after('changing the theme');
   assert.equal(await c.page.evaluate(() => document.documentElement.dataset.theme), 'minimal');

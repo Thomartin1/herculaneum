@@ -21,7 +21,7 @@ function Tile({ d, wsName }) {
   const { openDoc } = useNav();
   const go = (ev) => { if (!openDoc || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return; ev.preventDefault(); openDoc(d.id); };
   return (
-    <m.li layout="position" initial={false} exit={{ opacity: 0 }}><ViewTransition name={`doc-${d.id}`} default="none" share="herc-morph">
+    <m.li layout="position" layoutId={`tile-${d.id}`} initial={false} exit={{ opacity: 0 }}><ViewTransition name={`doc-${d.id}`} default="none" share="herc-morph">
       <a className="tile" href={`/d/${d.id}`} data-tile={tileKey(d.bg) || undefined} onClick={go} onPointerEnter={() => prepare(d.id)} onFocus={() => prepare(d.id)}>
         <b>{d.title}</b>{d.via === 'company' ? <span className="badge">shared with everyone</span> : null}
         <small>{`${wsName.size > 1 && wsName.has(d.workspace) ? `${wsName.get(d.workspace)} · ` : ''}${d.role} · rev ${d.rev}${d.updatedAt ? ` · updated ${day(d.updatedAt)}` : ''}`}</small>
@@ -141,7 +141,7 @@ export function Home({ docs: first = [], q: askedFirst = '', templates = [], not
     } catch { if (n === seq.current) location.href = `/?q=${encodeURIComponent(value)}`; }
     finally { if (n === seq.current) setPending(false); }
   };
-  useEffect(() => () => clearTimeout(later.current), []);
+  useEffect(() => () => { clearTimeout(later.current); seq.current++; }, []);
   const wsName = new Map(workspaces.map((w) => [w.id, w.name]));
   return (
     <>

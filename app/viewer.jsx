@@ -369,9 +369,10 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     return ok;
   }
   const sent = (id) => { setDrafts((d) => { const n = { ...d }; delete n[id]; return n; }); delete st.picks[id]; };
-  async function resolve(id, on) {
-    setHow('resolve'); await api(`/api/docs/${DOC}/comments/${id}/${on ? 'resolve' : 'reopen'}`, 'POST'); await refresh();
-    if (on) undo('Thread resolved', () => resolve(id, false));
+  async function resolve(id, on, back = false) {
+    setHow('resolve'); const r = await api(`/api/docs/${DOC}/comments/${id}/${on ? 'resolve' : 'reopen'}`, 'POST', back ? { undo: true } : undefined); await refresh();
+    if (r.body.ok === false || r.status >= 400) { toast(r, 'resolve'); return; }
+    if (on) undo('Thread resolved', () => resolve(id, false, true));
   }
   const show = (id) => markBlocks([id], true);
   async function viewRev(n) {

@@ -132,6 +132,9 @@ const passwordEndpoint = () => ({
  *   suspended(userId)  true while the operator has suspended the person
  *   signedIn(userId)   called each time a session starts
  */
+/** A blank name (the old emailed-link sign-in saved "") reads as the part of the address before @, the default every other sign-up route saves. */
+const shownName = (u) => String(u.name ?? '').trim() || String(u.email).split('@')[0];
+
 export async function createAuth({ config = authConfig(), dataDir = null, baseUrl, mailer = null, gate = {}, now = () => Date.now() }) {
   const url = config.publicUrl || baseUrl;
   const host = new URL(url).hostname;
@@ -458,6 +461,9 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   // Before personal tokens a terminal signed in with a session of its own, recorded in herc_device_session. Those end at this deploy: terminals sign in again with pherc login.
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'herc_device_session'").get()) db.exec('DELETE FROM session WHERE token IN (SELECT token FROM herc_device_session); DROP TABLE herc_device_session');
   const ctx = await auth.$context;
+  // Repair once at start: names saved blank get the default, and `repaired` lets the server fix the copy it keeps for people who never sign in again.
+  const repaired = db.prepare(`SELECT id, email FROM "user" WHERE trim(name) = ''`).all().map((u) => ({ id: u.id, name: shownName(u) }));
+  for (const r of repaired) db.prepare('UPDATE "user" SET name = ? WHERE id = ?').run(r.name, r.id);
 
   const internal = ctx.internalAdapter;
   const credential = async (userId) => (await internal.findAccounts(userId)).find((a) => a.providerId === 'credential');
@@ -473,7 +479,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
 
   const sameKey = (given) => { const a = Buffer.from(given); const b = Buffer.from(localKey); return a.length === b.length && timingSafeEqual(a, b); };
   return {
-    url, local: config.local, localKey, now,
+    url, local: config.local, localKey, now, repaired,
     methods: { captcha: config.turnstile && !config.local ? config.turnstile.siteKey : null, google: !!config.google, claude: !!config.claude, oidc: config.oidc?.name ?? null, link: !!send, password: passwordSignIn, local: config.local },
     /** Can a stranger create an account here? A company provider decides for itself who it knows. */
     open,
@@ -493,13 +499,13 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         const row = secret ? tokens.find(secret, req.headers['x-forwarded-for']) : null;
         const u = row ? await internal.findUserById(row.user_id) : null;
         return u && u.emailVerified && allowed(u.email)
-          ? { id: u.id, email: cleanEmail(u.email), name: u.name, terminal: true, agent: row.kind === 'agent' ? row.name : null, token: { id: row.id, kind: row.kind, name: row.name, ends: row.ends } } : null;
+          ? { id: u.id, email: cleanEmail(u.email), name: shownName(u), terminal: true, agent: row.kind === 'agent' ? row.name : null, token: { id: row.id, kind: row.kind, name: row.name, ends: row.ends } } : null;
       }
       const s = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
-      return s && s.user.emailVerified && allowed(s.user.email) ? { id: s.user.id, email: cleanEmail(s.user.email), name: s.user.name, signedInAt: new Date(s.session.createdAt).getTime(), sessionId: s.session.id, terminal: false, agent: null } : null;
+      return s && s.user.emailVerified && allowed(s.user.email) ? { id: s.user.id, email: cleanEmail(s.user.email), name: shownName(s.user), signedInAt: new Date(s.session.createdAt).getTime(), sessionId: s.session.id, terminal: false, agent: null } : null;
     },
-    async findByEmail(email) { const u = (await ctx.internalAdapter.findUserByEmail(cleanEmail(email)))?.user; return u ? { id: u.id, email: u.email, name: u.name } : null; },
-    async findById(id) { const u = await ctx.internalAdapter.findUserById(id); return u ? { id: u.id, email: u.email, name: u.name } : null; },
+    async findByEmail(email) { const u = (await ctx.internalAdapter.findUserByEmail(cleanEmail(email)))?.user; return u ? { id: u.id, email: u.email, name: shownName(u) } : null; },
+    async findById(id) { const u = await ctx.internalAdapter.findUserById(id); return u ? { id: u.id, email: u.email, name: shownName(u) } : null; },
     allowed, close: () => { clearInterval(purger); db.close(); },
 
     // ---------- accounts and passwords ----------
@@ -591,7 +597,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     listUsers() {
       const withPassword = new Set(db.prepare("SELECT userId FROM account WHERE providerId = 'credential'").all().map((r) => r.userId));
       return db.prepare('SELECT id, email, name, emailVerified, createdAt FROM "user" ORDER BY createdAt, id').all()
-        .map((u) => ({ id: u.id, email: u.email, name: u.name, confirmed: !!u.emailVerified, password: withPassword.has(u.id), createdAt: new Date(u.createdAt).getTime() }));
+        .map((u) => ({ id: u.id, email: u.email, name: shownName(u), confirmed: !!u.emailVerified, password: withPassword.has(u.id), createdAt: new Date(u.createdAt).getTime() }));
     },
     async signOutEverywhere(userId) { await endSessions(userId); },
     async deleteAccount(userId) {

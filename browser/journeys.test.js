@@ -30,6 +30,22 @@ const WAIT = { timeout: 10000 };
 /** A click into a sandboxed frame is lost until the frame itself has drawn twice, as well as its page. */
 const framePainted = (frame) => frame.locator('html').evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
 const painted = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+/** Clicks `target`, an element inside a document's frame, once Chrome sends the pointer there. The frame runs in its own process, and until Chrome's
+ * input routing has the frame's drawn content, a click at its place reaches the app's page instead: its mousedown lands on the iframe element and
+ * the document never sees it (12 of 40 clicks sent as soon as the link showed, in Chrome for Testing 161). Drawn frames on either side made that rare,
+ * not impossible. So the pointer moves over the target until the document receives one move, and only then is the single click sent. */
+async function clickInFrame(page, target) {
+  await target.waitFor(WAIT);
+  await target.evaluate(() => { window.pointerArrived = false; addEventListener('mousemove', () => { window.pointerArrived = true; }, { capture: true, once: true }); });
+  const until = Date.now() + WAIT.timeout;
+  // Alternate by one pixel so that every move is a real move.
+  for (let nudge = 0; !(await target.evaluate(() => window.pointerArrived)); nudge = 1 - nudge) {
+    if (Date.now() > until) throw new Error(`no pointer move reached the document's frame in ${WAIT.timeout} ms`);
+    const box = await target.boundingBox();
+    await page.mouse.move(box.x + box.width / 2 + nudge, box.y + box.height / 2);
+  }
+  await target.click(WAIT);
+}
 let scratch, browser, owner;
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
 const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
@@ -411,7 +427,7 @@ test('when a document tries to leave, the frame shows a Herculaneum notice, not 
   for (const [name, v] of Object.entries(NOTICE_CASES)) {
     const doc = await newDoc(`journey: notice ${name}`, v.html);
     const { page, frame, context } = await openWatched(doc);
-    if (v.click) { await frame.locator(v.click).waitFor(WAIT); await page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); await painted(page); await framePainted(frame); await frame.locator(v.click).click(WAIT); }
+    if (v.click) await clickInFrame(page, frame.locator(v.click));
     await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
     await page.getByText('Herculaneum stopped this document from opening another page.', { exact: true }).first().waitFor(WAIT);
     await page.getByRole('button', { name: 'Back to current' }).click();

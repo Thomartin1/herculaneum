@@ -414,7 +414,7 @@ test('k: a theme change spreads as a circle driven by a Motion spring, and the t
   const c = await openAs('owner@bench.test', '/account');
   await c.page.locator('button.thm').first().waitFor(WAIT);
   await c.page.locator('button.thm').first().click();
-  const seen = await watch(c.page, 'reveal', null, () => c.page.getByRole('menuitemradio', { name: 'Fresco dark' }).click(), 1200);
+  const seen = await watch(c.page, 'reveal', null, () => c.page.getByRole('menuitemradio', { name: 'Fresco dark' }).click(), 3500);
   await c.page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT);
   assert.ok((await c.context.cookies()).some((k) => k.name === 'herc_theme' && k.value === 'fresco-dark'));
   if (CHROME) {

@@ -67,6 +67,13 @@ async function finish(ctx, name) {
   await ctx.context.close();
   if (RECORD && v) fs.renameSync(await v.path(), path.join(RECORD, `${name}.webm`));
 }
+/** Resolves once the side panel and the box in it have stood still for 12 frames in a row: the panel closes an open @ list when it scrolls, so typing while it is still settling can lose the list. */
+const still = (page, sel) => page.evaluate((q) => new Promise((ok) => {
+  const key = () => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.width, r.height, document.getElementById('side').scrollTop].join(); };
+  let last = key(), n = 0;
+  const tick = () => { const k = key(); n = k === last ? n + 1 : 0; last = k; if (n >= 12) ok(); else requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}), sel);
 const loaded = async (ctx) => { await ctx.frame.locator('[data-b]:not(style):not(script)').first().waitFor(WAIT); await ctx.page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); };
 const noPolicyErrors = async (page) => assert.deepEqual(await page.evaluate(() => window.__violations), [], 'the page policy was not violated');
 const distinct = (xs) => new Set(xs.map((x) => JSON.stringify(x))).size;
@@ -369,6 +376,7 @@ test('u: @ suggestions open at the caret, only people with access are offered, a
   const box = c.page.getByLabel('New comment');
   await box.waitFor(WAIT);
   await box.click();
+  await still(c.page, '#nc');
   await c.page.keyboard.type('@Ed');
   await c.page.locator('#sug.open').waitFor(WAIT);
   const at0 = await c.page.locator('#sug').evaluate((e) => e.getBoundingClientRect().toJSON());

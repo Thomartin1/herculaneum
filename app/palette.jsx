@@ -50,7 +50,9 @@ function Sheet({ close, registry }) {
   return (
     <m.div className="scrim top" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(ev) => { if (ev.target === ev.currentTarget) close(); }}>
       <m.div role="dialog" aria-modal="true" aria-label="Command palette" className="palette" onKeyDown={onKeyDown} initial={{ ...enter(0, -1), scale: 0.98 }} animate={{ ...REST, scale: 1 }} exit={{ ...leave(0, -1), scale: 0.99 }}>
-        <input ref={input} role="combobox" aria-expanded="true" aria-controls="pal-list" aria-activedescendant={items[at] ? `pal-${at}` : undefined} aria-label="Search documents and commands" placeholder="Open a document, or run a command" autoComplete="off" value={q} onChange={(ev) => { setQ(ev.target.value); setAt(0); }} />
+        {/* The box is not controlled (no value={q}): WebKit can hand the palette its document list inside the box's own input event, after the
+            text has gone in; a controlled box would then be redrawn with the old empty search before React reads the event, and the text would be lost. */}
+        <input ref={input} role="combobox" aria-expanded="true" aria-controls="pal-list" aria-activedescendant={items[at] ? `pal-${at}` : undefined} aria-label="Search documents and commands" placeholder="Open a document, or run a command" autoComplete="off" onChange={(ev) => { setQ(ev.target.value); setAt(0); }} />
         <div id="pal-list" role="listbox" ref={list} aria-label="Results">
           {items.map((x, i) => (
             <div key={x.id} id={`pal-${i}`} role="option" aria-selected={i === at} onMouseMove={() => setAt(i)} onClick={() => run(x)} className="opt-row">

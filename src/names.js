@@ -24,7 +24,7 @@ export function cleanPart(v, field) {
   return { ok: true, value: s };
 }
 
-/** A username: 3 to 30 of a-z 0-9 . - _, starting with a letter or digit. Upper case is lowered, never refused. `reserved(name)` says whether an agent or a person holds it. */
+/** A username: 3 to 30 of a-z 0-9 . - _, starting with a letter or digit. Upper case is lowered, never refused. `reserved(name)` says whether an agent holds it; a person's username is refused by the unique index. */
 export function cleanUsername(v, reserved = () => false) {
   if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) return { ok: true, value: null };
   if (typeof v !== 'string') return refuse('username', 'must be text');

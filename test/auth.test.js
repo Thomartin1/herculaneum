@@ -194,6 +194,25 @@ test('company sign-in (OIDC): full round trip, and every way it must refuse', as
   } finally { server.close(); idp.server.close(); }
 });
 
+test('company sign-in stores first and last name from given_name and family_name, and leaves out a claim that breaks the name rules (HERC-217 part name-section)', async () => {
+  const idp = await fakeProvider();
+  const env = { OIDC_ISSUER: idp.issuer, OIDC_CLIENT_ID: 'app', OIDC_CLIENT_SECRET: 's', ALLOWED_DOMAINS: 'corp.example' };
+  const { server, port, auth } = await startServer({ port: 0, config: authConfig(env) }); const base = `http://127.0.0.1:${port}`;
+  const signInWith = async (claims) => {
+    idp.claims = claims; const b = browser(base);
+    const s = await b.post('/api/auth/sign-in/social', { provider: 'oidc', callbackURL: '/', errorCallbackURL: '/login' });
+    await b.get((await fetch(s.body.url, { redirect: 'manual' })).headers.get('location'));
+    return (await b.get('/api/me')).body;
+  };
+  try {
+    const ana = await signInWith({ sub: '1', email: 'ana@corp.example', email_verified: true, name: 'Ana Ferreira', given_name: 'Ana', family_name: 'Ferreira' });
+    assert.deepEqual(auth.nameFields(ana.id), { first: 'Ana', last: 'Ferreira', username: null, show: null });
+    assert.equal(ana.name, 'Ana Ferreira', 'the display name stays the provider\'s until the person chooses');
+    const bad = await signInWith({ sub: '2', email: 'bo@corp.example', email_verified: true, name: 'Bo', given_name: 'B\u202Eo', family_name: 'x@y' });
+    assert.deepEqual(auth.nameFields(bad.id), { first: null, last: null, username: null, show: null });
+  } finally { server.close(); idp.server.close(); }
+});
+
 test('unsafe configurations do not start', async () => {
   await assert.rejects(startServer({ port: 0, host: '0.0.0.0' }), /without a sign-in method/);
   await assert.rejects(startServer({ port: 0, config: authConfig({ HERC_PUBLIC_URL: 'https://docs.example.com' }) }), /No sign-in method/);

@@ -4,7 +4,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { browser } from './helpers.js';
 import { world, HTML, PASSWORD } from './helpers-signup.js';
-import { profileNames } from '../src/auth.js';
 import { eraseAccount } from '../src/erase.js';
 
 const save = (p, body) => p.b.post('/api/account/name', body);
@@ -155,7 +154,7 @@ test('the library\'s own rename route is closed, and no sign-up body can set a u
   } finally { w.close(); }
 });
 
-test('the password page asks optional first and last names; they name a new account and no existing one', async () => {
+test('the password page asks optional first and last names; only a new address is asked, and they name that account and no existing one', async () => {
   const w = await world();
   try {
     const c = browser(w.base); const { token } = await w.ask(c, 'eli.nunes@example.org');
@@ -167,13 +166,10 @@ test('the password page asks optional first and last names; they name a new acco
     assert.equal((await c.get('/api/me')).body.name, 'Eli Nunes');
     const again = await w.ask(browser(w.base), 'eli.nunes@example.org');
     const d = browser(w.base);
-    assert.equal((await d.post('/api/auth/herc/link/complete', { token: again.token, password: PASSWORD, firstName: 'Other', lastName: 'Person' })).status, 200);
+    const linkPage = (token) => browser(w.base).get(`/login/link?token=${token}`).then((r) => r.body);
+    assert.doesNotMatch(await linkPage(again.token), /id="first-name"/, 'an address with an account is not asked for names');
+    assert.match(await linkPage((await w.ask(browser(w.base), 'new.person@example.org')).token), /id="first-name"/);
+    assert.equal((await d.post('/api/auth/herc/link/complete', { token: again.token, password: PASSWORD, firstName: 'Ot@her', lastName: 'Person' })).status, 200, 'names typed on a reset are not read, so they cannot block it');
     assert.equal((await d.get('/api/me')).body.name, 'Eli Nunes', 'a password reset keeps the name');
   } finally { w.close(); }
-});
-
-test('Google, Claude and company sign-in fill first and last name from their profile claims', () => {
-  assert.deepEqual(profileNames({ name: 'Ana Ferreira', given_name: 'Ana', family_name: 'Ferreira', email: 'ana@example.org' }), { firstName: 'Ana', lastName: 'Ferreira' });
-  assert.deepEqual(profileNames({ name: 'Cher', given_name: 'Cher' }), { firstName: 'Cher' });
-  assert.deepEqual(profileNames({ given_name: 'A\u202Eb', family_name: 'x@y' }), {}, 'a claim that breaks the rules is left out');
 });

@@ -46,7 +46,7 @@ const LINK_MINUTES = 30;
 /** Failed sign-ins per address typed: this many in a window, then a pause. */
 export const LOCKOUT = { failures: 10, windowMs: 15 * 60_000, pauseMs: 15 * 60_000 };
 /** The sign-in provider's own first and last name, kept only when they pass the same rules as a name typed on the Account page. */
-export const profileNames = (p) => {
+const profileNames = (p) => {
   const a = cleanPart(p?.given_name, 'first'), b = cleanPart(p?.family_name, 'last');
   return { ...(a.ok && a.value ? { firstName: a.value } : {}), ...(b.ok && b.value ? { lastName: b.value } : {}) };
 };
@@ -304,15 +304,16 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       }),
       completeLink: createAuthEndpoint('/herc/link/complete', { method: 'POST', body: z.object({ token: z.string(), password: z.string(), firstName: z.string().optional(), lastName: z.string().optional() }) }, async (c) => {
         const { token, password } = c.body;
-        const given = [cleanPart(c.body.firstName, 'first'), cleanPart(c.body.lastName, 'last')];
-        const bad = given.find((x) => !x.ok);
-        if (bad) throw new APIError('BAD_REQUEST', { message: `${bad.field === 'first' ? 'First name' : 'Last name'} ${bad.reason}.`, field: bad.field });
         if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) throw new APIError('BAD_REQUEST', { message: `A password has ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.` });
         const link = liveLink(token);
         if (!link) throw new APIError('BAD_REQUEST', { code: 'INVALID_TOKEN', message: NO_LINK });
         // Hashing runs the breached-password check: a refused password leaves the link unused.
         const hash = await c.context.password.hash(password);
         const known = await byEmail(link.email);
+        // The names count only when this makes the account; for an existing one they are neither read nor checked.
+        const given = known ? [] : [cleanPart(c.body.firstName, 'first'), cleanPart(c.body.lastName, 'last')];
+        const bad = given.find((x) => !x.ok);
+        if (bad) throw new APIError('BAD_REQUEST', { message: `${bad.field === 'first' ? 'First name' : 'Last name'} ${bad.reason}.`, field: bad.field });
         if (known && gate.suspended?.(known.id)) throw new APIError('FORBIDDEN', { message: 'This account is suspended' });
         if (!known && !allowed(link.email)) throw new APIError('FORBIDDEN', { message: 'This email domain is not allowed here' });
         if (!known && full()) throw new APIError('FORBIDDEN', { message: FULL });
@@ -372,10 +373,11 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     rateLimit: { enabled: !config.local, customStorage: { consume: async (key, { window, max }) => { const ok = counters.ok(key, max, window * 1000); return { allowed: ok, retryAfter: ok ? null : window }; } }, window: 60, max: 100, customRules: { '/sign-in/social': { window: 60, max: 60 }, '/sign-in/email': { window: 60, max: 10 }, '/herc/link': { window: 600, max: 10 }, '/herc/link/complete': { window: 60, max: 20 } } },
     socialProviders: config.google ? { google: { ...config.google, prompt: 'select_account', mapProfileToUser: (p) => profileNames(p) } } : {},
     onAPIError: { errorURL: `${url}/login` },
-    // How a person appears (decision 0033). `input: false` keeps these out of every sign-up and update body: only POST /api/account/name and a provider's own profile write them.
+    // How a person appears (decision 0033). only POST /api/account/name writes the username and the choice; a provider's profile and the new-account password page may write first and last name.
     user: { additionalFields: {
-      firstName: { type: 'string', required: false, input: false },
-      lastName: { type: 'string', required: false, input: false },
+      // Open to a provider's profile (which Better Auth only reads for fields with input on): email sign-up is off and /update-user answers 404, so no request body reaches them.
+      firstName: { type: 'string', required: false },
+      lastName: { type: 'string', required: false },
       username: { type: 'string', required: false, input: false },
       nameShow: { type: 'string', required: false, input: false },
     } },

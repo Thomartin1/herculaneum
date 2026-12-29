@@ -238,7 +238,10 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     }
     // The emailed link opens a page that asks for a password; opening it uses nothing up, so a mail scanner that follows links does no harm.
     if (req.method === 'GET' && url.pathname === '/login/link') {
-      return sendPage(res, (o) => renderLinkPassword(auth.linkInfo(url.searchParams.get('token') ?? ''), { token: url.searchParams.get('token') ?? '', ...o }));
+      const token = url.searchParams.get('token') ?? '';
+      const link = auth.linkInfo(token);
+      const shown = link && { ...link, known: !!(await auth.findByEmail(link.email)) };
+      return sendPage(res, (o) => renderLinkPassword(shown, { token, ...o }));
     }
     if (url.pathname.startsWith('/api/auth/')) {
       if (req.method !== 'GET' && crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });

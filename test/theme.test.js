@@ -137,7 +137,7 @@ for (const [name, p] of Object.entries(palettes)) {
     assert.ok(danger, 'button.danger sets a colour');
     const dangerInk = danger[1].startsWith('var(') ? v(danger[1].slice(4, -1)) : hex(danger[1]);
     pairs['delete button on bg'] = [dangerInk, bg]; pairs['delete button on card'] = [dangerInk, surface]; pairs['delete button on grain'] = [dangerInk, grainBg];
-    // The line above a document that has scripts (they run only in Chrome-family browsers): ink on a grey tint over the page.
+    // The line above a document that has scripts (they run as written in Chrome and in the runner elsewhere): ink on a grey tint over the page.
     const note = css.match(/\.scriptnote\{[^}]*background:#([0-9a-f]{3})([0-9a-f])[;}]/i);
     assert.ok(note, '.scriptnote sets a #rgba background');
     pairs['ink on script note'] = [v('--ink'), mix(hex(`#${note[1]}`), parseInt(note[2], 16) / 15, grainBg)];

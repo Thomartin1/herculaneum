@@ -1,11 +1,12 @@
 # One process, one data folder (/data). Run exactly one container per data folder: the database is SQLite.
 # Node 26 LTS, pinned by digest so the image cannot move under a deploy; move the digest on purpose (docs/DEPLOY.md, Upgrades).
-# The build stage compiles the React pages (npm run build: dist/app.js for browsers, dist/ssr.mjs for the server); the running image keeps only what it serves.
+# The build stage compiles the React pages and the script runner (npm run build: dist/app.js and dist/runner.js for browsers, dist/ssr.mjs for the server); the running image keeps only what it serves.
 FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY app ./app
+COPY runner ./runner
 COPY src/shared.js ./src/shared.js
 COPY scripts/build.js ./scripts/build.js
 RUN node scripts/build.js

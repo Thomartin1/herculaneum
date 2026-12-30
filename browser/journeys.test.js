@@ -1,5 +1,5 @@
 // The viewer's promises, checked against a scratch server (npm run test:browser): in Google Chrome, and again in Firefox and WebKit
-// (Playwright's builds, HERC_BROWSER=firefox or webkit), where a document's own scripts are turned off, so the journeys that need them are skipped there.
+// (Playwright's builds, HERC_BROWSER=firefox or webkit), where the runner runs a document's scripts (browser/runner.test.js), so the journeys that rely on the browser running them natively are skipped there.
 // Each journey comes from a README promise and works on its own document (a copy of examples/review.html unless it needs
 // another), shared by the owner with the editor, the commenter and the viewer. Chrome starts with a fresh temporary profile and closes with it.
 import { said, waitSaid } from './said.js';
@@ -30,9 +30,9 @@ const WAIT = { timeout: 10000 };
 let scratch, browser, owner;
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
 const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
-// A document's own scripts run only in Chrome-family browsers (README, Viewer): the other engines get a sealed policy.
-const SCRIPTS_RUN = ENGINE === 'chrome';
-const needsScripts = { skip: !SCRIPTS_RUN && 'the document\'s own scripts do not run outside Chrome-family browsers' };
+// The browser runs a document's scripts itself only in Chrome-family browsers (README, Viewer): the other engines get a sealed policy and the runner.
+const NATIVE = ENGINE === 'chrome';
+const needsScripts = { skip: !NATIVE && 'the browser runs the document\'s scripts itself only in Chrome-family browsers; the runner\'s journeys are in browser/runner.test.js' };
 
 before(async () => {
   scratch = await startScratch();
@@ -454,9 +454,9 @@ test('a read-only link page sends no request outside either, and shows the notic
     if (LEAVING[name].click) await clickInFrame(page, frame.locator(LEAVING[name].click));
     await page.waitForTimeout(1200);
     assert.deepEqual(outside, [], name);
-    if (name === 'clicked link' || (SCRIPTS_RUN && name === 'script navigation')) await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
+    if (name === 'clicked link' || (NATIVE && name === 'script navigation')) await frame.getByText('Herculaneum stopped this document from opening another page.').waitFor(WAIT);
     // WebKit logs the refusal of the document's own script in the sealed frame: that is the policy working.
-    assert.deepEqual(policy.filter((m) => SCRIPTS_RUN || !/^Refused to execute/.test(m)), [], name);
+    assert.deepEqual(policy.filter((m) => NATIVE || !/^Refused to execute/.test(m)), [], name);
     await context.close();
   }
 });
@@ -672,7 +672,7 @@ test('a document\'s script cannot send data out in the viewer, on its read-only 
   try { await phoningHomeJourney(sc, await sc.signIn('owner@bench.test', 'Owner')); } finally { await sc.stop(); }
 });
 
-// ---- Firefox and WebKit: the document's scripts are off, so nothing leaves ----
+// ---- Firefox and WebKit: the document's scripts run in the runner, so nothing leaves ----
 
 /** Process ids of this run's WebKit processes, by their Playwright install path. */
 const webkitPids = () => new Set(execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => /ms-playwright\/webkit/.test(l)).map((l) => l.trim().split(/\s+/)[0]));
@@ -680,25 +680,7 @@ const webkitPids = () => new Set(execFileSync('/bin/ps', ['-axo', 'pid=,command=
 // Firefox as installed starts speculative DNS and connections (dns-prefetch, preconnect); Playwright turns them off, which would make the check prove nothing.
 const FIREFOX_SPECULATIVE = { 'network.dns.disablePrefetch': false, 'network.dns.disablePrefetchFromHTTPS': false, 'network.http.speculative-parallel-limit': 6, 'network.predictor.enabled': true, 'network.prefetch-next': true };
 
-test('outside Chrome-family browsers a document\'s script, handlers and javascript: links do not run, but its text and the comment click still do', { skip: (SCRIPTS_RUN && 'Chrome keeps document scripts') || needsClicks.skip }, async () => {
-  const doc = await newDoc('journey: scripts off', '<p id="s" data-b="x1" onmouseover="this.textContent = \'handler ran\'">text of the document</p><p id="j"><a id="go" href="javascript:document.getElementById(\'j\').textContent = \'link ran\'">js link</a></p><script>document.getElementById("s").textContent = "script ran";</script>');
-  const { page, frame, context } = await openWatched(doc);
-  await frame.locator('#s').waitFor(WAIT);
-  await pointInFrame(page, frame.locator('#s'));
-  await clickInFrame(page, frame.locator('#go'));
-  await page.waitForTimeout(800);
-  assert.equal(await frame.locator('#s').innerText(), 'text of the document');
-  assert.equal(await frame.locator('#j').innerText(), 'js link');
-  await page.getByText('This document has scripts. They run here only in Chrome-family browsers.').waitFor(WAIT);
-  // The viewer's own click script is the one script that still runs.
-  const blockId = await frame.locator('#s').getAttribute('data-b');
-  await clickInFrame(page, frame.locator('#s'));
-  await page.getByText(`on ${blockId}`, { exact: false }).first().waitFor(WAIT);
-  await page.getByLabel('New comment').waitFor(WAIT);
-  await context.close();
-});
-
-test('outside Chrome-family browsers a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', { skip: SCRIPTS_RUN && 'Chrome has its own journey above' }, async (t) => {
+test('outside Chrome-family browsers a document\'s script runs in the runner and cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', { skip: NATIVE && 'Chrome has its own journey above' }, async (t) => {
   const lan = lanAddress();
   assert.ok(lan, 'this computer needs a network address: Firefox sends WebRTC to a STUN server only from a non-loopback interface, and the document opened outside Herculaneum must reach it');
   const integrity = await bridgeHash(scratch, owner);
@@ -729,14 +711,15 @@ test('outside Chrome-family browsers a document\'s script cannot send data out t
     context = await launch;
     const me = await scratch.signIn('owner@bench.test');
     await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
-    const ran = {};
+    const ran = {}, refused = {};
     for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link]]) {
       const page = await context.newPage();
       await page.goto(url);
       const out = page.frameLocator('iframe').locator('#out');
-      await out.waitFor(WAIT);
+      await out.filter({ hasNotText: 'waiting' }).waitFor(WAIT);
       await page.waitForTimeout(4000); // speculative lookups and connections start a moment after load
       ran[place] = await out.innerText();
+      refused[place] = await page.frames().find((f) => f !== page.mainFrame()).evaluate(() => window.hercRunner.refusals.slice());
     }
     const insideEnds = darwin && logger ? await (async () => { await new Promise((r) => setTimeout(r, 1500)); return fs.statSync(dnsLog).size; })() : 0;
     const wkInside = webkitPids();
@@ -750,7 +733,11 @@ test('outside Chrome-family browsers a document\'s script cannot send data out t
     await context.close();
     context = null;
 
-    for (const place of ['viewer', 'link']) assert.equal(ran[place], 'waiting', `the document's script did not run on the ${place} page, so it made no attempt`);
+    // The engine has no WebRTC, so the script ends at its RTCPeerConnection line, after it asked for its two hint links: the guard refused both.
+    for (const place of ['viewer', 'link']) {
+      assert.equal(ran[place], 'refused: ReferenceError', `the document's script ran on the ${place} page and made every attempt`);
+      assert.deepEqual(refused[place], ['create <link>: refused element', 'create <link>: refused element'], `${place}: the guard refused both hint links the script made`);
+    }
     assert.deepEqual({ viewer: ports.viewer.hits.udp + ports.viewer.hits.tcp, link: ports.link.hits.udp + ports.link.hits.tcp }, { viewer: 0, link: 0 }, 'no WebRTC packet or preconnect connection leaves the viewer or the link page');
     assert.ok(ports.outside.hits.udp > 0 && ports.outside.hits.tcp > 0, 'the same document opened outside Herculaneum reaches both listeners');
     if (ENGINE === 'firefox') {

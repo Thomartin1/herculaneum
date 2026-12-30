@@ -2,14 +2,15 @@
 // (animations, charts) run, but in an opaque origin, so they cannot touch the app, its cookies or its API.
 // The document's own policy header also blocks network access (connect/form/frame); WebRTC, dns-prefetch and preconnect are closed separately (below).
 // The document is served from its own address (/frame/<id>, /s/<token>/frame; on a second domain when HERC_FRAME_DOMAIN is set) with its own policy header, so in Chrome 152 and later its inline scripts and
-// handlers work as written (elsewhere they are refused). The app page that embeds it carries a policy whose frame-src is 'self' (the frame domain's origin when one is set): that is what stops a document's script or
+// handlers work as written (elsewhere the runner runs them, below). The app page that embeds it carries a policy whose frame-src is 'self' (the frame domain's origin when one is set): that is what stops a document's script or
 // link from navigating its frame to an outside address, and the frame then shows a notice.
 // The channels out of the frame are postMessage (which block was clicked, what text is selected, the page's computed background colour, and that Cmd or Ctrl+K was pressed) and, in Chrome 152 and later, nothing else once Connection-Allowlist is enforced.
 // CSP does not govern WebRTC, dns-prefetch or preconnect; FRAME_CONNECTIONS below closes those in Chrome 152 and later. In every other
-// browser the document's own scripts are turned off (sealedHeaderCsp) and its hint links removed.
+// browser the browser never runs the document's scripts: the runner (runner/, decision 0036) runs them inside QuickJS and applies their changes to the page
+// through a guard, and the document's hint links are removed.
 import { parse, serializeOuter } from 'parse5';
 import { assetUrl } from './web.js';
-import { THEMES, THEME_NAMES, NOTICE } from './shared.js';
+import { THEMES, THEME_NAMES, NOTICE, STOPPED_NOTE } from './shared.js';
 import { renderApp, surroundRule, parseRgb } from '../dist/ssr.mjs';
 import { shownBackground, lookOf } from './docbg.js';
 import { LOOK_STYLE, SCHEME_TOKENS, HUE_180, lookFrom } from './look.js';
@@ -61,10 +62,11 @@ export const geckoNative = (headers, { from = GECKO_NATIVE_FROM, secondSite = fa
 /** The Connection-Allowlist header of the document's own response: Chrome 152 and later then refuse every connection the document starts,
  * WebRTC (STUN/TURN), dns-prefetch and preconnect included, which CSP does not govern. Other browsers ignore it. */
 export const FRAME_CONNECTIONS = '()';
-// Elsewhere the document's own scripts do not run at all: script-src admits only the viewer's bridge, by a nonce chosen per response, so inline
-// scripts, handler attributes and javascript: links are refused. A hash would also admit an external script whose integrity attribute carries it
-// (CSP3), which would make every reader's browser contact the author's server. The read-only link frame has no bridge: script-src 'none'.
-// sandbox allow-scripts stays for the bridge.
+// Elsewhere the browser itself runs none of the document's scripts: script-src admits only the viewer's bridge and the runner, by a nonce chosen per
+// response, plus 'wasm-unsafe-eval' so the runner can compile its engine (it permits WebAssembly, never eval of text). Inline scripts, handler attributes
+// and javascript: links stay refused. A hash would also admit an external script whose integrity attribute carries it (CSP3), which would make every
+// reader's browser contact the author's server. The read-only link frame has the runner too, and no bridge.
+// sandbox allow-scripts stays for the bridge and the runner.
 export const FRAME_CSP = frameCsp("'unsafe-inline'");
 /** The policy header of the document's own response: sealed on every side, and framed only by this app. */
 // sandbox gives the response an opaque origin even when it is opened as a page, not only inside the sandboxed iframe.
@@ -72,7 +74,7 @@ export const FRAME_CSP = frameCsp("'unsafe-inline'");
 const frameHeader = (csp, ancestors) => `${csp}; sandbox allow-scripts; frame-ancestors ${ancestors}`;
 export const FRAME_HEADER_CSP = frameHeader(FRAME_CSP, "'self'");
 export const frameHeaderCsp = (ancestors) => frameHeader(FRAME_CSP, ancestors);
-export const sealedHeaderCsp = (nonce, ancestors = "'self'") => frameHeader(frameCsp(nonce ? `'nonce-${nonce}'` : "'none'"), ancestors);
+export const sealedHeaderCsp = (nonce, ancestors = "'self'") => frameHeader(frameCsp(nonce ? `'nonce-${nonce}' 'wasm-unsafe-eval'` : "'none'"), ancestors);
 /** Every response of a document's own address depends on the browser: the policy differs. */
 export const FRAME_VARY = 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest';
 
@@ -112,7 +114,7 @@ export function hasScripts(html) {
 }
 const legalLinks = '<p><small><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a></small></p>';
 
-const SCRIPT_NOTE = '<p class="scriptnote" id="scriptnote">This document has scripts. They run here only in Chrome-family browsers.</p>';
+const SCRIPT_NOTE = '<p class="scriptnote" id="scriptnote">This document has scripts. In Chrome they run as written; in other browsers they run in a contained engine, where a script that runs too long is stopped.</p>';
 
 // A browser honours a doctype only before the first element: the frame's style goes after the document's doctype, or the document
 // renders in quirks mode. Only whitespace and comments may come before a doctype. A plain scan, not a regular expression, so no input
@@ -135,17 +137,20 @@ function doctypeRange(html) {
 }
 
 /** The document as the frame shows it. `bridge` adds the viewer's click and highlight script (not on the read-only link page).
- * `sealed` is for browsers that do not enforce Connection-Allowlist: the hint links are taken out of the markup.
+ * `sealed` is for browsers that do not enforce Connection-Allowlist: the hint links are taken out of the markup, and the runner (loaded by the response's
+ * nonce, which `sealed` needs) runs the document's scripts. The runner comes last so it reads the whole document.
  * `look` ('light' or 'dark') shows it in that tone for display only: its own prefers-color-scheme design first, then a colour invert (src/look.js). */
-export function renderFrame(html, { bridge = false, sealed = false, nonce = '', look = null } = {}) {
+export function renderFrame(html, { bridge = false, sealed = false, nonce = '', look = null, runnerBase = '' } = {}) {
   look = lookFrom(look);
   const base = sealed ? stripHintLinks(html) : html;
   const shown = look ? lookOf(base, look) : null;
   const doc = shown ? shown.html : base;
   const at = afterDoctype(doc);
+  const n = nonce ? ` nonce="${nonce}"` : '';
   // The bridge always gets the invert's style, switched off, so that a look picked in the viewer needs no new page.
-  const invert = bridge || shown?.invert ? `<style id="herc-look"${look ? ` data-look="${look}"` : ''}${shown?.invert ? '' : ' media="not all"'}>${LOOK_STYLE}</style>` : '';
-  return `${doc.slice(0, at)}<style>${FRAME_STYLE}</style>${invert}${doc.slice(at)}${bridge ? `<script${nonce ? ` nonce="${nonce}"` : ''}>${BRIDGE_JS}</script>` : ''}`;
+  const invert = bridge || shown?.invert ? `<style id="herc-look"${sealed ? n : ''}${look ? ` data-look="${look}"` : ''}${shown?.invert ? '' : ' media="not all"'}>${LOOK_STYLE}</style>` : '';
+  // The style carries the nonce too: the runner skips the nodes that carry it when it copies the page for the document, so the frame's own style stays out of it.
+  return `${doc.slice(0, at)}<style${sealed ? n : ''}>${FRAME_STYLE}</style>${invert}${doc.slice(at)}${bridge ? `<script${n}>${BRIDGE_JS}</script>` : ''}${sealed ? `<script${n} src="${runnerBase}${assetUrl('runner.js')}"></script>` : ''}`;
 }
 
 /** The header every HTML page is sent with, with a nonce per response. Only a page that shows a document (`frames`) may frame our own address, or the frame domain's origin when one is set. */
@@ -181,8 +186,13 @@ export function renderShared(d, { token = null, legal = false, nonce = '', theme
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${lookMenu(look)}${themeMenu(theme)}</span></header>
 <div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="${esc(frameOrigin)}/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
 <footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
-` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, shownBackground(d, look), !!look);
+` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null) + STOPPED_JS, nonce, '', '', theme, shownBackground(d, look), !!look);
 }
+
+/** The runner stops a script that runs for over a second and tells the page that holds the frame; the page says so once, above the document. */
+const STOPPED_JS = `
+(function(){const f=document.getElementById('frame');addEventListener('message',function(ev){if(ev.source!==f.contentWindow||!ev.data||ev.data.herc!==1||ev.data.stopped!==true||document.getElementById('scriptstopped'))return;
+  const p=document.createElement('p');p.className='scriptnote';p.id='scriptstopped';p.setAttribute('role','status');p.textContent=${JSON.stringify(STOPPED_NOTE)};f.parentNode.insertBefore(p,f)})})();`;
 
 /** The Report link's behaviour, shared by the share page and the document page: ask why, post it, say what happened. */
 const REPORT_JS = (url) => url ? `

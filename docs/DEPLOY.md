@@ -103,7 +103,7 @@ Give each job its own address (a contact, support, security reports, abuse repor
 
 ## Managed platforms
 
-The Dockerfile has a build stage that compiles the React pages (`npm run build`, which needs the development dependencies); the running image keeps only `dist/` and the production dependencies.
+The Dockerfile has a build stage that compiles the React pages and the script runner (`npm run build`, which needs the development dependencies); the running image keeps only `dist/` and the production dependencies.
 
 Anything that runs this Dockerfile as **one always-on instance with a persistent volume on `/data`** should work
 (for example Fly.io, Render or Railway). None has been tried. Set `HERC_PUBLIC_URL`, and `HERC_TRUST_PROXY=1` when the

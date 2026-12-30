@@ -9,7 +9,7 @@ import { Engine, ROLE_RANK } from './engine.js';
 import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
-import { ASSETS, themeFrom } from './web.js';
+import { ASSETS, PUBLIC_ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
 import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, geckoNative, FRAME_HEADER_CSP, frameHeaderCsp, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY, hasScripts } from './ui.js';
 import { shownBackground } from './docbg.js';
@@ -78,14 +78,14 @@ const sendPageBase = (res, render, { frames = false, captcha = false, indexable 
   send(res, 200, render({ nonce, theme, look: lookFromCookie(res.req?.headers.cookie), ...(frames && frameOrigin ? { frameOrigin } : {}) }), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha, frameOrigin: frames ? frameOrigin : '' }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
 };
 /** A document on its own address: the policy that seals it, and a frame only this app may embed. Chrome 152 and later keep the document's
- * scripts and close its connections with Connection-Allowlist; any other browser gets no document scripts, no DNS prefetch and no hint links, except a Firefox that meets the version gate (GECKO_NATIVE_FROM)
+ * scripts and close its connections with Connection-Allowlist; any other browser gets the runner for the document's scripts, no DNS prefetch and no hint links, except a Firefox that meets the version gate (GECKO_NATIVE_FROM)
  * on a frame from the second domain: it keeps the scripts but still gets no DNS prefetch and no hint links. */
 // `ancestor` is the app's origin when the frame comes from a second domain: a frame on another site is framed by that one origin, and X-Frame-Options (which can
 // only say same origin or nobody) is left out, so frame-ancestors alone decides.
 const sendFrame = (req, res, html, opts, ancestor = null, geckoFrom = undefined) => {
   const chrome = chromeFamily(req.headers);
   const sealed = !chrome && !geckoNative(req.headers, { from: geckoFrom, secondSite: Boolean(ancestor) });
-  const nonce = sealed && opts?.bridge ? randomBytes(16).toString('base64') : '';
+  const nonce = sealed ? randomBytes(16).toString('base64') : '';
   // Firefox's native route opens script-src only: it keeps the hint-link removal and X-DNS-Prefetch-Control, since Firefox 162 with the header on still looks up dns-prefetch names (Mozilla bug 2097582).
   send(res, 200, renderFrame(html, { ...opts, sealed: !chrome, nonce }), 'text/html', {
     'content-security-policy': sealed ? sealedHeaderCsp(nonce, ancestor ?? "'self'") : ancestor ? frameHeaderCsp(ancestor) : FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': ancestor ? null : 'SAMEORIGIN', vary: FRAME_VARY,
@@ -96,7 +96,7 @@ const sendFrame = (req, res, html, opts, ancestor = null, geckoFrom = undefined)
 function sendAsset(res, pathname) {
   const a = ASSETS.get(pathname);
   if (!a) return send(res, 404, { error: 'not found' });
-  res.writeHead(200, { 'content-type': a.type, 'content-length': a.body.length, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'cross-origin-resource-policy': 'same-origin' });
+  res.writeHead(200, { 'content-type': a.type, 'content-length': a.body.length, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', ...(PUBLIC_ASSETS.has(pathname.slice('/assets/'.length)) ? {} : { 'cross-origin-resource-policy': 'same-origin' }) });
   return res.end(a.body);
 }
 

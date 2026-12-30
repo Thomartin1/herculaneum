@@ -32,6 +32,6 @@ jobs:
             rm -rf ~/.cache/mesa_shader_cache*
             echo "AS-CI round $i $(date -u +%T)"
             npm run test:browser -- webkit > round.log 2>&1 || true
-            grep -E '^(WebKit drew|ℹ (pass|fail|duration_ms))' round.log
+            grep -E '^(WebKit drew|ℹ (pass|fail|duration_ms))' round.log || tail -40 round.log
             grep -A12 -E '^  (AssertionError|[A-Za-z]*Error)' round.log | head -60 || true
           done

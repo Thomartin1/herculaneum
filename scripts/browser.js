@@ -10,7 +10,6 @@ import { warmUp } from '../browser/warm-up.js';
 import { guard } from './guard.js';
 import { runNode } from './test.js';
 import { buildApp } from './build.js';
-import { startScratch } from './try.js';
 
 const CHROME_SHARDS = {
   'chrome-a': ['browser/themes.test.js', 'browser/signup.test.js', 'browser/launch.test.js'],
@@ -89,6 +88,8 @@ process.exit(code);
 
 /** A throwaway WebKit, on a scratch server of its own, draws each kind of move once before WebKit's files start (browser/warm-up.js). */
 async function warmWebKit() {
+  // try.js loads the server, which loads the build buildApp makes above, so it is imported only now.
+  const { startScratch } = await import('./try.js');
   const scratch = await startScratch(), browser = await webkit.launch({ headless: true }), t = Date.now();
   try {
     await warmUp(browser, scratch, await scratch.signIn('owner@bench.test'));

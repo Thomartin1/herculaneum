@@ -264,3 +264,17 @@ test('an older revision and a proposal preview follow the switch at once, in eve
   assert.equal((await owner.get(`/api/docs/${id}`)).body.rev, 2, 'no revision was made by looking');
   await ctx.context.close();
 });
+
+test('an older revision opens in the kept look, with no pick made in this page', async () => {
+  const id = (await owner.post('/api/docs', { title: 'kept look', html: read('bench', 'corpus', '01-plain-note', 'doc.html') })).body.id;
+  const block = (await owner.get(`/api/docs/${id}`)).body.html.match(/<(?!style|script)[a-z0-9]+\b[^>]*data-b="(b\d+)"/)[1];
+  const made = await owner.post(`/api/docs/${id}/proposals`, { intent: 'Rewrite', ops: [{ op: 'replace', block, html: 'A rewritten opening paragraph.' }] });
+  assert.equal((await owner.post(`/api/proposals/${made.body.proposal.id}/accept`, { seenVersion: made.body.proposal.version })).status, 200);
+  const ctx = await open(`/d/${id}`, { cookies: [{ name: 'herc_look', value: 'dark' }] });
+  await waitFrame(ctx);
+  await ctx.page.getByRole('button', { name: 'history' }).click();
+  await ctx.page.locator('.card', { hasText: 'rev 1' }).getByRole('button', { name: 'View' }).click();
+  await ctx.page.getByText('Viewing').waitFor(WAIT);
+  await until(() => ctx.page.frames().at(-1).locator('html').evaluate((el) => getComputedStyle(el).filter), (f) => f === FLIP, 'the older revision comes in the kept look');
+  await ctx.context.close();
+});

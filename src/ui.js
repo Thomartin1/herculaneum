@@ -29,7 +29,7 @@ function tone(c){return c&&.2126*lin(c[0])+.7152*lin(c[1])+.0722*lin(c[2])<.179?
 function flip(c){var a=[255-c[0],255-c[1],255-c[2]];return HU.map(function(r){return Math.min(255,Math.max(0,Math.round(r[0]*a[0]+r[1]*a[1]+r[2]*a[2])))})}
 function own(l){var n=0,re=/prefers-color-scheme\s*:\s*(dark|light)|(?:min|max)-width\s*:\s*0\.000([12])px/gi;function fix(q){if(!q)return;var t=q.mediaText,u=t.replace(re,function(m,a,b){var s=a?a.toLowerCase():b==="1"?"dark":"light";return l?TK[s][s===l?0:1]:"prefers-color-scheme: "+s});if(u!==t)q.mediaText=u}function walk(rs){for(var i=0;i<rs.length&&n<20000;i++){n++;var r=rs[i];if(r.media)fix(r.media);if(r.cssRules)walk(r.cssRules)}}for(var i=0;i<document.styleSheets.length;i++){var s=document.styleSheets[i];if(s.ownerNode===LK)continue;fix(s.media);try{walk(s.cssRules)}catch(x){}}}
 var last,wait=0;function raw(){for(var el of [document.documentElement,document.body]){var v=el&&getComputedStyle(el).backgroundColor;if(/^rgb\(\d+, \d+, \d+\)$/.test(v))return v}return null}
-function bg(){wait=0;var c=raw();if(inv())c="rgb("+flip(rgbOf(c)||[255,255,255]).join(", ")+")";if(c!==last){last=c;parent.postMessage({herc:1,bg:c},"*")}}
+function bg(){wait=0;var c=raw(),l=LK&&LK.getAttribute("data-look");if(l){var m=tone(rgbOf(c))!==l?"all":"not all";if(LK.media!==m)LK.media=m}if(inv())c="rgb("+flip(rgbOf(c)||[255,255,255]).join(", ")+")";if(c!==last){last=c;parent.postMessage({herc:1,bg:c},"*")}}
 function put(l){if(!LK)return;LK.media="not all";own(l);if(l){if(tone(rgbOf(raw()))!==l)LK.media="all";LK.setAttribute("data-look",l)}else LK.removeAttribute("data-look");last=void 0;bg()}
 function soon(){if(!wait)wait=setTimeout(bg,250)}
 function again(){var l=LK&&LK.getAttribute("data-look");if(l)put(l)}again();bg();addEventListener("load",function(){again();bg()});try{var mo=new MutationObserver(soon);mo.observe(document.documentElement,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.body&&mo.observe(document.body,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.addEventListener("transitionend",soon,true);document.addEventListener("animationend",soon,true)}catch(x){}
@@ -145,7 +145,7 @@ const LOOK_NAMES = { '': 'As made', light: 'Light', dark: 'Dark' };
 const lookMenu = (look) => `<select class="thm" data-look-menu aria-label="Show the document">${Object.entries(LOOK_NAMES).map(([v, n]) => `<option value="${v}"${v === (look || '') ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
 const themeMenu = (theme) => `<select class="thm" data-theme-menu aria-label="Theme">${THEMES.map((t) => `<option value="${t}"${t === theme ? ' selected' : ''}>${THEME_NAMES[t]}</option>`).join('')}</select>`;
 
-const page = (title, body, script = '', nonce = '', tail = '', head = '', theme = 'auto', bg = null) => `<!doctype html><html lang="en" data-theme="${THEMES.includes(theme) ? theme : 'auto'}"${bg ? ' class="docbg"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const page = (title, body, script = '', nonce = '', tail = '', head = '', theme = 'auto', bg = null, looked = false) => `<!doctype html><html lang="en" data-theme="${THEMES.includes(theme) ? theme : 'auto'}"${bg ? ` class="docbg${looked ? ' looked' : ''}"` : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${head}${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}<link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">
 ${body}<script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script nonce="${nonce}">${DISPATCH}${script}</script>${tail}`;
 
@@ -157,12 +157,11 @@ const brand = `<b class="brand">${wordmark('span')}</b>`;
 /** What someone holding a share link sees: the document alone, read-only, without signing in. */
 export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto', look = null } = {}) {
   look = lookFrom(look);
-  const shownBg = look ? shownBackground(d, look) : null; // the frame element's own colour: a filtered page sits on it
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${lookMenu(look)}${themeMenu(theme)}</span></header>
-<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${shownBg ? ` style="background:${shownBg}"` : ''}${token ? ` src="/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
+<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
 <footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
 document.addEventListener('change',ev=>{if(ev.target.matches&&ev.target.matches('select[data-look-menu]'))location.reload()});
-` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, shownBackground(d, look));
+` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, shownBackground(d, look), !!look);
 }
 
 /** The Report link's behaviour, shared by the share page and the document page: ask why, post it, say what happened. */
@@ -274,9 +273,9 @@ export function renderLegal(body, { operator, contact, address = '', phone = '',
 // ---- the signed-in pages: React, rendered here and hydrated by dist/app.js ----
 const dataJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 /** The page shell around a React page: the server's rendering inside #root, its props for the browser as inert JSON, then the two scripts under the nonce. `bg` is the document's own background from the server's reading, as three integers. */
-function reactPage(title, props, { nonce = '', theme = 'auto', bg = null } = {}) {
+function reactPage(title, props, { nonce = '', theme = 'auto', bg = null, looked = false } = {}) {
   const t = THEMES.includes(theme) ? theme : 'auto';
-  return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ' class="docbg"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ` class="docbg${looked ? ' looked' : ''}"` : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}
 <div id="root">${renderApp({ ...props, theme: t })}</div><script type="application/json" id="herc-props">${dataJson({ ...props, theme: t })}</script><script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script src="${assetUrl('app.js')}" nonce="${nonce}"></script>`;
 }
@@ -287,5 +286,5 @@ export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {})
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });
 export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto', look = null } = {}) {
   look = lookFrom(look);
-  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, look, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: shownBackground(d, look) });
+  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, look, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: shownBackground(d, look), looked: !!look });
 }

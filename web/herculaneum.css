@@ -124,6 +124,7 @@ details>summary{cursor:pointer}.sect{margin:12px 0 6px;font-weight:600}a.badge{t
    copied under --t-* on <html>, which the document's colours never reach, and the panel points the variables back at those copies. */
 :root{--t-bg:var(--bg);--t-surface:var(--surface);--t-ink:var(--ink);--t-muted:var(--muted);--t-line:var(--line);--t-line2:var(--line2);--t-input-bg:var(--input-bg);
 --t-acc-t:var(--acc-t);--t-link:var(--link);--t-warn:var(--warn);--t-bad:var(--bad);--t-ok:var(--ok)}
+html.docbg.looked iframe{background:var(--doc-bg)}
 html.docbg:root{background-color:var(--doc-bg);background-image:none}
 html.docbg body{--bg:var(--doc-bg);--surface:var(--doc-panel);--ink:var(--doc-ink);--muted:var(--doc-muted);--line:var(--doc-line);--line2:var(--doc-line);--input-bg:var(--doc-bg);--head-bg:var(--doc-bg);--head-ink:var(--doc-ink);
 --acc-t:var(--doc-acc-t);--link:var(--doc-acc-t);--warn:var(--doc-warn);--bad:var(--doc-bad);--ok:var(--doc-ok)}

@@ -1,4 +1,4 @@
-// Showing a document light or dark for display only (HERC-226, part doc-display-mode): the captain asked to turn a document dark or light independently of how it
+// Showing a document light or dark for display only: any document can be turned dark or light independently of how it
 // was made, for display. The expected values below are typed, worked out from the filter's definition (invert, then hue-rotate 180deg) or read from the benchmark pages.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -69,10 +69,10 @@ test('benchmark pages: light pages turn dark by invert, dark pages stay as made,
   assert.deepEqual([d01.invert, d01.bg], [true, 'rgb(0, 0, 0)']);
   const d12 = lookOf(BENCH('12-image-onepager'), 'dark');
   assert.equal(d12.invert, true);
-  assert.equal(d12.bg, `rgb(${invertRgb([253, 246, 236]).join(', ')})`);
+  assert.equal(d12.bg, 'rgb(14, 7, 0)');
   assert.deepEqual([lookOf(BENCH('30-orbit-simulation'), 'dark').invert, lookOf(BENCH('30-orbit-simulation'), 'dark').bg], [false, 'rgb(5, 7, 15)']);
   const l30 = lookOf(BENCH('30-orbit-simulation'), 'light');
-  assert.deepEqual([l30.invert, l30.bg], [true, `rgb(${invertRgb([5, 7, 15]).join(', ')})`]);
+  assert.deepEqual([l30.invert, l30.bg], [true, 'rgb(246, 248, 255)']);
   assert.deepEqual([lookOf(BENCH('01-plain-note'), 'light').invert, lookOf(BENCH('01-plain-note'), null).invert], [false, false]);
   const asMade = { id: 'x', rev: 1, html: BENCH('12-image-onepager') };
   assert.equal(shownBackground(asMade, null), 'rgb(253, 246, 236)');

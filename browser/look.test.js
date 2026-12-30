@@ -1,5 +1,5 @@
 // The display switch (As made, Light, Dark) in a real browser: Chrome for Testing, and again in Firefox and WebKit (HERC_BROWSER=firefox or webkit).
-// Intent (HERC-226, part doc-display-mode): any document shows light or dark for display only, in the viewer and on the read-only link page, without a reload and without
+// Intent: any document shows light or dark for display only, in the viewer and on the read-only link page, without a reload and without
 // touching what is stored. HERC_SHOTS=<folder> saves a screenshot of each state.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,6 +52,12 @@ const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map((v) =>
 const cookie = (ctx) => ctx.context.cookies().then((l) => l.find((c) => c.name === 'herc_look')?.value ?? null);
 // The surround's colour change is a short transition; a picture waits for it to end.
 const shot = async (ctx, name) => SHOTS && (await ctx.page.waitForTimeout(900), ctx.page.screenshot({ path: path.join(SHOTS, `${ENGINE}-${name}.png`) }));
+/** One pixel of what is painted over the middle of an element, read back through a canvas on the page itself. */
+const pixel = async (ctx, loc, dx = 0.5, dy = 0.5) => {
+  const box = await loc.boundingBox();
+  const png = await ctx.page.screenshot({ clip: { x: box.x + box.width * dx, y: box.y + box.height * dy, width: 6, height: 6 } });
+  return ctx.page.evaluate(async (b64) => { const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode(); const c = document.createElement('canvas'); c.width = c.height = 6; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return [...g.getImageData(3, 3, 1, 1).data].slice(0, 3); }, png.toString('base64'));
+};
 const waitFrame = async (ctx) => { await ctx.frame.locator('body').waitFor(WAIT); await until(() => ctx.frame.locator('html').evaluate(() => !!document.getElementById('herc-look')), Boolean, 'the bridge style'); };
 
 test('a light document turns dark and back at once, with no reload, and the choice is kept in a cookie', async () => {
@@ -122,6 +128,18 @@ test('smart invert keeps pictures, turns canvas with the page, and the highlight
   await clickInFrame(one.page, one.frame.locator('p[data-b]').first());
   await until(() => one.frame.locator('.herc-hl').count(), (n) => n > 0, 'highlight');
   await until(() => one.frame.locator('.herc-hl').first().evaluate((e) => getComputedStyle(e).outlineColor), (c) => c === 'rgb(209, 111, 0)', 'the highlight is drawn in its counter colour');
+  // The picture is drawn in the middle half of its box, and turned back, so its pixels come out as made, a little paler where a colour is very saturated.
+  const hero = one.frame.locator('img').first();
+  await hero.scrollIntoViewIfNeeded();
+  const asMade = await open(`/d/${ids.onepager}`);
+  await waitFrame(asMade);
+  const heroMade = asMade.frame.locator('img').first();
+  await heroMade.scrollIntoViewIfNeeded();
+  for (const [dx, dy] of [[0.28, 0.1], [0.5, 0.55], [0.45, 0.8]]) {
+    const [p, q] = [await pixel(one, hero, dx, dy), await pixel(asMade, heroMade, dx, dy)];
+    assert.ok(p.every((v, i) => Math.abs(v - q[i]) <= 40), `the hero picture keeps its colours under Dark: ${p} against ${q} as made`);
+  }
+  await asMade.context.close();
   await shot(one, 'viewer-onepager-dark');
   await one.context.close();
   const orbit = await open(`/d/${ids.orbit}`, { cookies: [{ name: 'herc_look', value: 'light' }] });
@@ -177,5 +195,53 @@ test('the read-only link page: the switch sits beside the theme menu and the sea
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'the kept choice shows on the next visit');
   await menu.selectOption('');
   await until(() => shown(ctx), (s) => s.filter === 'none', 'as made');
+  await ctx.context.close();
+});
+
+test('a page whose own design fades in slowly ends with no filter and a dark body', async () => {
+  const html = '<style>body{margin:0;background:#fff;color:#111;transition:background .3s}@media (prefers-color-scheme:dark){body{background:#101418;color:#eee}}</style><p>Slow to turn</p>';
+  const id = (await owner.post('/api/docs', { title: 'fading', html })).body.id;
+  const ctx = await open(`/d/${id}`);
+  await waitFrame(ctx);
+  await ctx.page.getByLabel('Show the document').selectOption('dark');
+  const s = await until(() => shown(ctx), (v) => v.filter === 'none' && lum(v.bg) < 0.05, 'the transition ends dark with no filter');
+  assert.ok(s);
+  await new Promise((r) => setTimeout(r, 800));
+  const later = await shown(ctx);
+  assert.equal(later.filter, 'none');
+  assert.ok(lum(later.bg) < 0.05);
+  await ctx.context.close();
+});
+
+test('an older revision and a proposal preview follow the switch at once, in every frame', async () => {
+  const id = (await owner.post('/api/docs', { title: 'revisions', html: read('bench', 'corpus', '01-plain-note', 'doc.html') })).body.id;
+  const block = (await owner.get(`/api/docs/${id}`)).body.html.match(/<(?!style|script)[a-z0-9]+\b[^>]*data-b="(b\d+)"/)[1];
+  const accepted = await owner.post(`/api/docs/${id}/proposals`, { intent: 'Rewrite', ops: [{ op: 'replace', block, html: 'A rewritten opening paragraph.' }] });
+  assert.equal((await owner.post(`/api/proposals/${accepted.body.proposal.id}/accept`, { seenVersion: accepted.body.proposal.version })).status, 200);
+  const pending = await owner.post(`/api/docs/${id}/proposals`, { intent: 'Again', ops: [{ op: 'replace', block, html: 'Another opening paragraph.' }] });
+  assert.equal(pending.status, 201);
+  const ctx = await open(`/d/${id}`);
+  await waitFrame(ctx);
+  const everyFrame = () => Promise.all(ctx.page.frames().slice(1).map((f) => f.locator('html').evaluate((el) => getComputedStyle(el).filter).catch(() => 'gone')));
+  const picks = (name) => ctx.page.getByLabel('Show the document').selectOption(name);
+  await picks('dark');
+  await until(() => shown(ctx), (s) => s.filter === FLIP, 'the current revision is dark');
+  await ctx.page.getByRole('button', { name: 'history' }).click();
+  await ctx.page.locator('.card', { hasText: 'rev 1' }).getByRole('button', { name: 'View' }).click();
+  await ctx.page.getByText('Viewing').waitFor(WAIT);
+  await until(() => shown(ctx), (s) => s.filter === FLIP, 'an older revision opens dark');
+  await picks('');
+  await until(everyFrame, (l) => l.every((f) => f === 'none' || f === 'gone'), 'as made in every frame of the older revision');
+  await picks('dark');
+  await ctx.page.getByRole('button', { name: 'Back to current' }).click();
+  await until(() => shown(ctx), (s) => s.filter === FLIP, 'back at the current revision, still dark');
+  if (await ctx.page.locator('.grab').isVisible()) await ctx.page.locator('.grab').click();
+  await ctx.page.getByRole('button', { name: /^proposals/ }).click();
+  await ctx.page.getByRole('button', { name: 'Preview' }).click();
+  await ctx.page.getByText('not applied').waitFor(WAIT);
+  await until(() => shown(ctx), (s) => s.filter === FLIP, 'a preview opens dark');
+  await picks('');
+  await until(everyFrame, (l) => l.every((f) => f === 'none' || f === 'gone'), 'as made in every frame of the preview');
+  assert.equal((await owner.get(`/api/docs/${id}`)).body.rev, 2, 'no revision was made by looking');
   await ctx.context.close();
 });

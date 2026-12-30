@@ -234,7 +234,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
       // The palette opens for the Cmd+K the person pressed inside the frame: focus is in the frame and the page holds a fresh user activation.
       // Neither is proof against a document that posts the same message, but together they stop it while the person types elsewhere or is idle.
       if (d.palette === true) { if (document.activeElement && document.activeElement.tagName === 'IFRAME' && (!navigator.userActivation || navigator.userActivation.isActive)) openPalette(); return; }
-      if ('bg' in d) { acceptBackground(d.bg); frames.current.shade(d.bg); }
+      if ('bg' in d) acceptBackground(d.bg);
     };
     window.addEventListener('message', onMsg);
     return () => { document.removeEventListener('securitypolicyviolation', onLeave); window.removeEventListener('message', onMsg); };
@@ -296,9 +296,9 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     };
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
   };
-  // The look kept in the cookie dresses the frame element from the start; the frame itself already comes from the server in that look.
-  useLayoutEffect(() => { frames.current && frames.current.look(look, bg, false); }, []);
-  const pickLook = (v) => { saveLook(v); setLook(v); frames.current && frames.current.look(v, null); };
+  // A filtered page with no background of its own sits on the frame element: the stylesheet gives it the shown colour while a look is picked.
+  useLayoutEffect(() => { document.documentElement.classList.toggle('looked', !!look); }, [look]);
+  const pickLook = (v) => { saveLook(v); setLook(v); frames.current && frames.current.look(v); };
   const toggleFocus = () => { touched.current = true; setFocus((v) => !v); setSheet(false); };
   // A released drag lands on the nearer end, pushed by how fast it was let go; the move is made here because a target that did not change would not move the sheet back. The release also ends the click that follows it, which must not toggle the sheet.
   const settleSheet = (velocity) => {

@@ -1,0 +1,39 @@
+# Temporary: times the WebKit motion journeys on the runner. Removed before the pull request.
+name: probe
+on:
+  push:
+    branches: [inf/webkit-timing-journeys-fail-on-main-and-on-pull-5b49]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [alone, crowded, as-ci]
+    name: ${{ matrix.leg }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npx playwright-core install --with-deps --no-shell webkit
+      - run: node -e "import('./scripts/build.js').then((m) => m.buildApp())"
+      - name: probe alone
+        if: matrix.leg == 'alone'
+        run: HERC_BROWSER=webkit HERC_PROBE_ROUNDS=14 HERC_PROBE_LABEL=alone node --test browser/probe-webkit.test.js
+      - name: probe beside the other WebKit files
+        if: matrix.leg == 'crowded'
+        run: |
+          (while true; do HERC_BROWSER=webkit node --test --test-concurrency=2 browser/journeys.test.js browser/extra.test.js browser/motions.test.js > /dev/null 2>&1; done) &
+          HERC_BROWSER=webkit HERC_PROBE_ROUNDS=14 HERC_PROBE_LABEL=crowded node --test browser/probe-webkit.test.js
+          kill %1 || true
+      - name: the WebKit files as check.yml runs them, six times
+        if: matrix.leg == 'as-ci'
+        run: |
+          for i in 1 2 3 4 5 6; do echo "AS-CI round $i"; npm run test:browser -- webkit 2>&1 | grep -E '^(✖|ℹ (pass|fail))|AssertionError|test at ' || true; done

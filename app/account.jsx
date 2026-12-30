@@ -16,7 +16,9 @@ function Tokens({ onError }) {
   const [secret, setSecret] = useState(null);
   const [max, setMax] = useState(90);
   const load = async () => {
-    const r = await fetch('/api/tokens'); const b = await r.json().catch(() => ({}));
+    // Firefox and WebKit reject this read when the person leaves the page before it answers (Chrome drops it with the page): the list then stays as it was.
+    const r = await fetch('/api/tokens').catch(() => null); if (!r) return;
+    const b = await r.json().catch(() => ({}));
     if (r.ok) { setList(b.tokens); setFresh(b.fresh || !b.hasPassword); setMax(b.days?.max ?? 90); }
   };
   useEffect(() => { load(); }, []);

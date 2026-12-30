@@ -593,6 +593,44 @@ test('sign-in, home, viewer, share link, account and workspaces run with no poli
   await context.close();
 });
 
+// Firefox and WebKit reject a read that is still on its way when the page is left (Chrome drops it with the page). The journey above failed this way once
+// in WebKit on a Linux runner: it went on from Account after its heading showed and before its token list had answered. Here each such read is held until
+// the next page is there, so the order does not depend on the machine's speed.
+test('a page left while its own reads are on their way puts no error in the page: Account, and the viewer as it opens, as it polls and as it reads what changed since the last visit', async () => {
+  const doc = await newDoc('journey: left before its reads answered');
+  const { page, context } = await openAs('commenter@bench.test', doc);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`${page.url()} ${e.message}`));
+  await page.getByText('No open proposals.').waitFor(WAIT);
+  /** The next read matching `glob` waits, once it is asked, until `release`. */
+  async function hold(glob) {
+    let asked, release; const asking = new Promise((ok) => { asked = ok; }), released = new Promise((ok) => { release = ok; });
+    await page.route(glob, async (r) => { asked(); await released; await r.continue().catch(() => {}) /* the page that asked is gone */; }, { times: 1 });
+    return { asking, release };
+  }
+  async function leaveFor(url, held) {
+    await held.asking;
+    await page.goto(`${scratch.base}${url}`);
+    held.release();
+  }
+  await leaveFor('/workspaces', await hold('**/api/docs/*/proposals')); // the viewer reads again every 4 s
+  let held = await hold('**/api/tokens');
+  await page.goto(`${scratch.base}/account`);
+  await leaveFor('/workspaces', held);
+  held = await hold('**/api/docs/*/proposals');
+  await page.goto(`${scratch.base}/d/${doc}`);
+  await leaveFor('/workspaces', held);
+  const block = (await owner.get(`/api/docs/${doc}`)).body.html.match(/<p\b[^>]*data-b="(b\d+)"/)[1];
+  const made = await owner.post(`/api/docs/${doc}/proposals`, { intent: 'Reword', ops: [{ op: 'replace', block, html: 'Reworded while the commenter was away.' }] });
+  assert.equal((await owner.post(`/api/proposals/${made.body.proposal.id}/accept`, { seenVersion: made.body.proposal.version })).status, 200);
+  held = await hold('**/api/docs/*/revision/*'); // the blocks changed since the last visit glow
+  await page.goto(`${scratch.base}/d/${doc}`);
+  await leaveFor('/workspaces', held);
+  await page.getByRole('heading').first().waitFor(WAIT);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 /** A UDP and a TCP port open on both loopback addresses (a .localhost name resolves to 127.0.0.1 and ::1), counting what reaches them. */
 async function loopbackPorts(lan = null) {
   for (let tries = 0; ; tries++) {

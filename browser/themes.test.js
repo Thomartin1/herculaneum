@@ -1,6 +1,6 @@
 // The themes in Google Chrome (npm run test:browser): every page in each of the four themes at a desktop and a phone size, the menu and its cookie,
 // the document frame filling its area, visible focus, and no policy violation. HERC_SHOTS=<folder> also saves a screenshot of each page, theme and size.
-import { test, before, after } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -95,6 +95,8 @@ const pages = [
   ['share-link-legal', () => doc2.hostedLink, null, async () => {}, 'hosted'],
 ];
 
+// Four at a time: each page journey opens its own browser contexts and only reads, and the runner has four processors.
+describe('pages', { concurrency: 4 }, () => {
 for (const [name, url, who, prep, where] of pages) {
   test(`${name}: wears each theme at both sizes, fits the phone, loads under the page policy`, async () => {
     for (const theme of THEMES) for (const size of Object.keys(SIZES)) for (const scheme of ['light', 'dark']) {
@@ -138,6 +140,7 @@ for (const [name, url, who, prep, where] of pages) {
     }
   });
 }
+});
 
 test('the document frame fills its rounded stage edge to edge, white, in every theme, beside a floating side panel', async () => {
   for (const theme of THEMES) {

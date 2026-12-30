@@ -1,7 +1,8 @@
 // npm run test:browser [chrome|firefox|webkit|chrome-a|chrome-b ...] [browser/*.test.js ...]: the viewer's journeys in Playwright's Chrome for Testing (never the installed Google Chrome, see browser/launch.js),
 // then again in Playwright's Firefox and WebKit (a document's own scripts are off there), against a scratch server. Chrome's files are split into two shards, which CI runs as two jobs.
-// With no argument it runs all three engines with their default files; an engine runs its default files, a shard its own, and test files given run in the engines whose
-// defaults hold them (in Chrome when none does). Without the builds of the engines it runs, it says so and fails.
+// With no argument it runs all three engines with their default files. Test files given with no engine or shard run in the engines whose defaults hold them (in Chrome when none does).
+// An engine named runs the files given in its place, or its defaults when none are given; a shard runs its own files, and files given with a shard run in Chrome too.
+// Without the builds of the engines it runs, it says so and fails.
 import { spawn } from 'node:child_process';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from '../browser/launch.js';
@@ -30,7 +31,7 @@ for (const arg of process.argv.slice(2)) {
   }
 }
 
-// The files each engine runs, in order: chrome first, then the others.
+// The files each engine runs: the engines and shards named set which engines run and with which files.
 const plan = new Map();
 const add = (engine, list) => plan.set(engine, [...new Set([...(plan.get(engine) ?? []), ...list])]);
 if (engines.length === 0 && shards.length === 0) {

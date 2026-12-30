@@ -1,6 +1,6 @@
 {
   "name": "herculaneum",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Shared HTML documents with comments, reviewed edits and a full history",
   "type": "module",

@@ -3,7 +3,7 @@
 // It works directly on the data folder (HERC_DATA), with the same settings as the server.
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { SqliteStore } from './store.js';
 import { Engine } from './engine.js';
@@ -11,8 +11,10 @@ import { createAuth, authConfig } from './auth.js';
 import { hashPassword } from './passwords.js';
 import { createMailer } from './mail.js';
 import { eraseAccount } from './erase.js';
+import { TERMS_VERSION } from './settings.js';
 
 const FILES = ['herculaneum.db', 'auth.db'];
+const LEGAL_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'legal');
 const usage = `admin add-user <email> [name]      create an account with a generated password (needs HERC_PASSWORD=1)
 admin reset-password <email>        new password, and sign them out everywhere
 admin users                         every account: sign-up date, confirmed or not, password set or not, suspended or not, terms accepted, documents and bytes held
@@ -24,6 +26,7 @@ admin deleted                       the documents deleted so far: id, date, who,
 admin reports                       pages reported by anyone (also mailed to the operator when mail is set)
 admin takedown <doc> <reason>       kill a document's link, refuse new ones and email its owners the reason | admin allow-link <doc>
 admin suspend <email>               sign them out, refuse them, kill the links of their documents | admin unsuspend <email>
+admin terms-notice [--send]         email each account that accepted an earlier version of the terms, once: what changed (legal/changes/<version>.txt) and the link; without --send it only shows who and the mail
 admin backup <folder>               a consistent copy, safe while the server runs
 admin restore <backup> --yes        replace the data with a backup; stop the server first
 admin check                         replay every document against its history
@@ -88,10 +91,14 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
     if (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) throw new Error(`a server is answering on port ${port}: stop it first`);
     const r = restore(dataDir, path.resolve(a)); out(r); if (r.bad.length) process.exitCode = 2; return;
   }
-  if (!['add-user', 'reset-password', 'erase-user', 'deny', 'users', 'restore-doc', 'purge', 'deleted', 'reports', 'takedown', 'allow-link', 'suspend', 'unsuspend'].includes(cmd)) return out(usage);
+  if (!['add-user', 'reset-password', 'erase-user', 'deny', 'users', 'restore-doc', 'purge', 'deleted', 'reports', 'takedown', 'allow-link', 'suspend', 'unsuspend', 'terms-notice'].includes(cmd)) return out(usage);
 
   const store = new SqliteStore(env.HERC_DB ?? path.join(dataDir, FILES[0]));
   const config = authConfig(env);
+  const sender = () => (config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null);
+  // Mails to people name this address for questions and take it as their Reply-To when it is one; the sending address is the last resort.
+  const contact = env.HERC_CONTACT?.trim() || config.smtp?.replyTo || config.smtp?.from;
+  const contactReplyTo = /^[^@\s]+@[^@\s]+$/.test(contact ?? '') ? contact : undefined;
   const auth = await createAuth({ config, dataDir, baseUrl: `http://127.0.0.1:${Number(env.PORT ?? 4180)}` });
   const account = async (email) => { const u = await auth.findByEmail(need(email, 'an email address')); if (!u) throw new Error(`no account for ${email}`); return u; };
   const docExists = (id) => { if (!store.loadDoc(need(id, 'a document id'))) throw new Error(`no document ${id}`); return id; };
@@ -119,19 +126,40 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
       store.tx(() => { store.takedown(a, rest.join(' ') || 'taken down', Date.now()); store.closeReports(a, Date.now()); store.appendAudit(a, { at: Date.now(), actor: 'system:admin', type: 'doc.takedown', data: {} }); });
       // The owners are told why and how to contest; a mail that cannot be sent is reported, never undoes the takedown.
       const reason = rest.join(' ') || 'taken down';
-      const send = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null;
+      const send = sender();
       const doc = store.loadDoc(a);
       const owners = (await Promise.all(Object.entries(doc.members).filter(([, m]) => m.role === 'owner').map(([id]) => auth.findById(id)))).filter(Boolean);
-      const contact = env.HERC_CONTACT?.trim() || config.smtp?.replyTo || config.smtp?.from;
       let told = 0, failed = 0;
       for (const o of owners) {
         if (!send) break;
         try {
-          await send({ to: o.email, replyTo: /^[^@\s]+@[^@\s]+$/.test(contact) ? contact : undefined, subject: `Your Herculaneum document "${doc.title}" was taken down`, text: `The operator of Herculaneum took down your document "${doc.title}" (${a}). Its public link no longer works and no new link can be made. You can still open it when signed in.\n\nReason: ${reason}\n\nIf you think this is a mistake, you can contest it: write to ${contact}, naming the document and giving your reasons. The operator will answer, and restores the link if the decision was wrong. See the terms of use, section Reports and moderation.` });
+          await send({ to: o.email, replyTo: contactReplyTo, subject: `Your Herculaneum document "${doc.title}" was taken down`, text: `The operator of Herculaneum took down your document "${doc.title}" (${a}). Its public link no longer works and no new link can be made. You can still open it when signed in.\n\nReason: ${reason}\n\nIf you think this is a mistake, you can contest it: write to ${contact}, naming the document and giving your reasons. The operator will answer, and restores the link if the decision was wrong. See the terms of use, section Reports and moderation.` });
           told++;
         } catch (e) { failed++; console.error(`takedown mail to ${o.email}: ${e.message}`); }
       }
       return out(`the link to ${a} is dead and no new one can be made; ${send ? `${told} of ${owners.length} owners emailed${failed ? `, ${failed} failed` : ''}` : 'no mail server is set, so the owners were not emailed'}`);
+    }
+    if (cmd === 'terms-notice') {
+      // The terms say a new version is announced by email; each account is emailed once per version, so a run after a failure reaches only those left.
+      if (!env.HERC_OPERATOR?.trim()) throw new Error('this server publishes no terms (HERC_OPERATOR is not set), so there is no version to announce');
+      if (!config.publicUrl) throw new Error('terms-notice needs HERC_PUBLIC_URL: the mail links to the terms');
+      const changesFile = path.join(LEGAL_DIR, 'changes', `${TERMS_VERSION}.txt`);
+      if (!fs.existsSync(changesFile)) throw new Error(`write what terms version ${TERMS_VERSION} changed in legal/changes/${TERMS_VERSION}.txt first: the mail says it`);
+      const subject = `Herculaneum's terms of use have a new version, ${TERMS_VERSION}`;
+      const text = `The terms of use of Herculaneum have a new version, ${TERMS_VERSION}. You receive this mail because you accepted an earlier version when you first signed in.\n\nWhat changed\n\n${fs.readFileSync(changesFile, 'utf8').trim()}\n\nThe terms: ${config.publicUrl}/terms\nThe privacy page: ${config.publicUrl}/privacy\n\nAs the terms say, using Herculaneum after this notice means you accept the new version. If you do not accept it, you can stop using it and delete your account under Account${contact ? `, or write to ${contact}` : ''}.`;
+      const people = auth.listUsers().map((u) => ({ ...u, terms: store.termsOf(u.id) }));
+      // Versions are dates (YYYY-MM-DD), so earlier sorts first.
+      const earlier = people.filter((u) => u.terms && u.terms.version < TERMS_VERSION);
+      const due = earlier.filter((u) => !store.termsNoticeOf(u.id, TERMS_VERSION));
+      const counts = `${due.length} to email (they accepted an earlier version), ${earlier.length - due.length} already emailed about this version, ${people.filter((u) => u.terms?.version === TERMS_VERSION).length} accepted this version, ${people.filter((u) => !u.terms).length} accepted no version yet (they accept this one at their next sign-in)`;
+      if (![a, ...rest].includes('--send')) return out(`Terms version ${TERMS_VERSION}: ${counts}.\nNothing was sent; add --send to send.\n\nTo: ${due.map((u) => u.email).join(', ') || 'nobody'}\nSubject: ${subject}\n\n${text}`);
+      const send = sender();
+      if (!send) throw new Error('no mail server is set (SMTP_URL and MAIL_FROM), so nothing can be sent');
+      const failed = [];
+      for (const u of due) {
+        try { await send({ to: u.email, replyTo: contactReplyTo, subject, text }); store.recordTermsNotice(u.id, TERMS_VERSION, Date.now()); } catch (e) { failed.push(u.email); console.error(`terms notice to ${u.email}: ${e.message}`); }
+      }
+      return out(`terms version ${TERMS_VERSION}: emailed ${due.length - failed.length} of ${due.length}${failed.length ? `; not sent to ${failed.join(', ')}: run it again, it emails only those not emailed yet` : ''}`);
     }
     if (cmd === 'deleted') return out(store.deletionLog());
     if (cmd === 'restore-doc') {

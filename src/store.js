@@ -359,6 +359,9 @@ export class SqliteStore {
   /** The terms a person accepted when they first signed in: {version, at}, or null. */
   termsOf(user) { const v = this.q('SELECT v FROM kv WHERE k = ?').get(`terms.${user}`)?.v; return v ? JSON.parse(v) : null; }
   acceptTerms(user, version, at) { this.q('INSERT OR IGNORE INTO kv (k, v) VALUES (?, ?)').run(`terms.${user}`, JSON.stringify({ version, at })); }
+  /** When the person was emailed that terms `version` replaced the one they accepted (admin terms-notice), or null. */
+  termsNoticeOf(user, version) { const v = this.q('SELECT v FROM kv WHERE k = ?').get(`terms-notice.${version}.${user}`)?.v; return v ? JSON.parse(v).at : null; }
+  recordTermsNotice(user, version, at) { this.q('INSERT OR IGNORE INTO kv (k, v) VALUES (?, ?)').run(`terms-notice.${version}.${user}`, JSON.stringify({ at })); }
   /** What a person holds as owner: documents and the bytes of their text and history (embedded images are counted in workspace usage only). */
   ownedUsage(user) {
     const r = this.q("SELECT COUNT(*) AS docs, COALESCE(SUM(d.html_bytes + d.history_bytes), 0) AS bytes FROM documents d JOIN doc_members m ON m.doc_id = d.id WHERE m.user_id = ? AND m.role = 'owner'").get(user);

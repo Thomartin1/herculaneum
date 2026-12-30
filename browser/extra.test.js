@@ -118,6 +118,14 @@ async function watch(page, name, arg, act, span = 900, { fromChange = false } = 
   await act();
   return run;
 }
+/** Runs in the page: from now on keeps what the Live pill says after each change in it, and each width the browser lays it out at for a frame about
+ * to be painted (a ResizeObserver: a reading on an animation frame runs before Motion's own frame has changed the pill, so it can miss that frame). */
+const keepPill = () => {
+  const e = document.querySelector('.live'), log = window.__pill = { said: [e.textContent], widths: [] };
+  new MutationObserver(() => log.said.push(e.textContent)).observe(e, { childList: true, subtree: true, characterData: true });
+  new ResizeObserver((rs) => log.widths.push(Math.round(rs[0].borderBoxSize[0].inlineSize * 10) / 10)).observe(e);
+};
+const changes = (xs) => xs.filter((x, i) => i === 0 || x !== xs[i - 1]);
 /** The reading once it has been the same for 12 frames in a row: a spring comes to rest as late as the machine makes it. After 10 s, the last reading. */
 const atRest = async (page, name, arg) => (await page.evaluate(sampler, { name, arg, span: WAIT.timeout, still: 12 })).at(-1);
 /** The document's front frame, to read inside it. */
@@ -595,6 +603,7 @@ test('reduced motion: the glow shows without fading, the Undo bar is a countdown
   const dur = lit.at(-1).at - lit[0].at;
   assert.ok(dur > 2000 && dur < 3600, `for about 2.5 s (${dur} ms)`);
   // The pill and a count cut.
+  await c.page.evaluate(keepPill);
   const rolling = c.page.evaluate(sampler, { name: 'rolling', arg: '.tabs button:nth-of-type(2) .cnt', span: 1500, fromChange: true, wait: WAIT.timeout });
   const pill = await watch(c.page, 'width', '.live', () => editor.post(`/api/docs/${doc}/comments`, { body: 'Under reduced motion.' }), 1500, { fromChange: true });
   const wide = Math.max(...pill), narrow = pill.find((w) => w !== null);
@@ -623,6 +632,13 @@ test('reduced motion: the glow shows without fading, the Undo bar is a countdown
   const onIt = await atRest(c.page, 'ringOn');
   assert.ok(onIt.op === '1' && onIt.dx < 1.5 && onIt.dy < 1.5, `and sits on it (${JSON.stringify(onIt)})`);
   assert.equal(await c.page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length), 0, 'nothing keeps moving');
+  // By now, or within 6 s of the poll, the pill says Live again by itself.
+  await waitSaid(c.page, '.live', 'Live', 12000);
+  // The log is read two animation frames later: the ResizeObserver reports a change only after the next frame's layout, which follows that frame's callbacks.
+  const kept = await c.page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(window.__pill)))));
+  assert.deepEqual(changes(kept.said), ['Live', 'Editor commented', 'Live'], 'the pill said Live, what came, then Live, never two of them at once');
+  const widths = changes(kept.widths);
+  assert.deepEqual(widths, [widths[0], Math.max(...widths), widths[0]], `and was laid out at its two widths only (${widths.join(', ')})`);
   await noPolicyErrors(c.page);
   await finish(c, 'reduced-extra');
 });

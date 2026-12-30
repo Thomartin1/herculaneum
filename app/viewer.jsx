@@ -77,14 +77,19 @@ function CodeLines({ r }) {
 function Live({ news, onOpen }) {
   // The first paint is the plain pill: the server's markup carries no style attribute, and a move needs the page to be running.
   const [on, setOn] = useState(false);
+  const calm = useMedia('(prefers-reduced-motion: reduce)');
   useEffect(() => setOn(true), []);
   if (!on) return <span className="live" role="status" aria-live="polite"><i className="dot" aria-hidden="true" />Live</span>;
+  const words = news ? <button onClick={() => onOpen(news)}>{news.text}</button> : 'Live';
+  // Under reduced motion the words change in one commit, with no AnimatePresence and no layout: AnimatePresence keeps the leaving words in the
+  // pill until their exit has finished, and an exit with no duration still finishes on a later frame, so for a frame the pill took the width of both.
+  if (calm) return <span className={news ? 'live news' : 'live'} role="status" aria-live="polite"><i className="dot" aria-hidden="true" /><span className="livetext">{words}</span></span>;
   return (
     <m.span layout style={{ borderRadius: 999 }} className={news ? 'live news' : 'live'} role="status" aria-live="polite">
       <i className="dot" aria-hidden="true" />
       <AnimatePresence initial={false}>
         <m.span key={news ? news.text : 'live'} className="livetext" initial={{ opacity: 0, filter: 'blur(2px)' }} animate={{ opacity: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, filter: 'blur(2px)' }}>
-          {news ? <button onClick={() => onOpen(news)}>{news.text}</button> : 'Live'}</m.span>
+          {words}</m.span>
       </AnimatePresence>
     </m.span>
   );

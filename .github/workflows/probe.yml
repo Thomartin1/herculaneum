@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [cleared-warm, ci-cleared-warm-a, ci-cleared-warm-b, ci-cleared-cold]
+        leg: [ci-cleared-warm-c, ci-cleared-warm-d, ci-cleared-warm-e, ci-cleared-cold-2]
     name: ${{ matrix.leg }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +32,7 @@ jobs:
             HERC_BROWSER=webkit HERC_PROBE_ROUNDS=1 HERC_PROBE_WARM=1 HERC_PROBE_LABEL=cleared-warm-$i node --test browser/probe-webkit.test.js 2>&1 | grep -E '^PROBE|^ℹ (pass|fail)'
           done
       - name: the WebKit files as check.yml runs them, without the warm-up
-        if: matrix.leg == 'ci-cleared-cold'
+        if: startsWith(matrix.leg, 'ci-cleared-cold')
         run: sed -i "/await warmUp(browser, scratch, owner);/d" browser/motions.test.js browser/extra.test.js && git diff --stat
       - name: the WebKit files as check.yml runs them, shader cache cleared before each of eight rounds
         if: startsWith(matrix.leg, 'ci-')

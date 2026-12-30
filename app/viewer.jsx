@@ -187,7 +187,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   }, [DOC, st]);
   const glowSince = useCallback(async (from, to) => {
     const ids = new Set();
-    const got = await Promise.all(Array.from({ length: to - Math.max(from + 1, to - 9) + 1 }, (_, i) => api(`/api/docs/${DOC}/revision/${Math.max(from + 1, to - 9) + i}`)));
+    // Like the poll's reads below, these fail when the page is left before they answer; then nothing glows.
+    const got = await Promise.all(Array.from({ length: to - Math.max(from + 1, to - 9) + 1 }, (_, i) => api(`/api/docs/${DOC}/revision/${Math.max(from + 1, to - 9) + i}`))).catch(() => []);
     for (const r of got) if (r.status === 200) idsOf(r.body).forEach((i) => ids.add(i));
     if (ids.size && frames.current) frames.current.fresh([...ids]);
   }, [DOC]);
@@ -247,14 +248,16 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
         const seen = lastSeen(DOC); if (seen && seen < doc.rev) glowSince(seen, doc.rev);
         keepSeen(DOC, doc.rev);
       }
-      await refresh();
+      // Firefox and WebKit reject a read still on its way when the person leaves the page (Chrome drops it with the page), which would be an uncaught
+      // error in the console. A read that fails leaves the panel as it is, and the poll asks again.
+      await refresh().catch(() => {});
       if (!alive) return;
       const c = new URLSearchParams(location.search).get('c');
       if (c) openThread(c);
       timer = setInterval(async () => {
         if (busy()) return;
-        const before = st.D, next = await load();
-        if (busy() || JSON.stringify(next) === st.drawn) return;
+        const before = st.D, next = await load().catch(() => null);
+        if (!next || busy() || JSON.stringify(next) === st.drawn) return;
         st.drawn = JSON.stringify(next); setD(next);
         const n = before && newsOf(before, next);
         if (n) { setNews(n); clearTimeout(newsTimer.current); newsTimer.current = setTimeout(() => setNews(null), 6000); }

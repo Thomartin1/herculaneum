@@ -2,6 +2,7 @@
 // and the viewer's bridge then reports the browser's own computed one (see BRIDGE_JS in ui.js). Both mean the same thing: the colour of <html>
 // when it is opaque, otherwise the colour of <body>, since a browser hands an unset <html> the body's background. Anything this reader cannot
 // settle (a gradient, color-mix(), a rule inside a width query, a class a script sets) reads as no background: the viewer then keeps its own colours.
+import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import { NAMED } from './colour-names.js';
 import { rewriteSchemes, toneOf, invertRgb } from './look.js';
@@ -181,13 +182,21 @@ export function headBackground(d) {
 export function lookOf(html, look) {
   if (!look) return { html, invert: false, bg: docBackground(html) };
   const { html: own, changed } = rewriteSchemes(html, look);
+  // The reading is the costly part, so it is kept by the rewritten text's hash: a frame request for a text already read (a revision never changes) skips it.
+  const key = `${createHash('sha1').update(own).digest('base64')}:${own.length}:${look}`;
+  let v = DECIDED.get(key);
+  if (!v) { v = decide(own, changed, look); DECIDED.set(key, v); if (DECIDED.size > 2000) DECIDED.delete(DECIDED.keys().next().value); }
+  return { html: own, ...v };
+}
+const DECIDED = new Map();
+function decide(own, changed, look) {
   const shown = docBackground(own);
   // A document with a design of its own whose background this reader cannot settle (a variable set on a class, say) is trusted to follow it; the viewer's bridge reads the real colour.
-  if (!shown && changed) return { html: own, invert: false, bg: null };
+  if (!shown && changed) return { invert: false, bg: null };
   const rgb = shown ? shown.match(/\d+/g).map(Number) : null;
-  if (toneOf(rgb) === look) return { html: own, invert: false, bg: shown };
+  if (toneOf(rgb) === look) return { invert: false, bg: shown };
   const [r, g, b] = invertRgb(rgb || [255, 255, 255]);
-  return { html: own, invert: true, bg: `rgb(${r}, ${g}, ${b})` };
+  return { invert: true, bg: `rgb(${r}, ${g}, ${b})` };
 }
 /** The page colour the viewer takes for a document at its head revision under `look`: Home's tiles and the viewer's first paint read it. */
 export function shownBackground(d, look) {

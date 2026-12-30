@@ -104,14 +104,14 @@ test('the invert style: screen only, pictures turn back, canvas and inline svg t
 test('the link page: the display switch is beside the theme menu, and the frame address carries the look', () => {
   const d = { id: 'd1', title: 'T', html: BENCH('01-plain-note'), rev: 1 };
   const page = renderShared(d, { token: 'a'.repeat(24), nonce: 'n', look: 'dark' });
-  assert.match(page, /<select class="thm" data-look-menu[^>]*><option value="">As made<\/option><option value="light">Light<\/option><option value="dark" selected>Dark<\/option><\/select>/);
-  assert.ok(page.indexOf('data-look-menu') < page.indexOf('data-theme-menu'));
+  assert.match(page, /<span class="lookswitch" role="group" aria-label="Show the document"><button type="button" data-look-page="" aria-pressed="false">As made<\/button><button type="button" data-look-page="light" aria-pressed="false">Light<\/button><button type="button" data-look-page="dark" aria-pressed="true">Dark<\/button><\/span>/);
+  assert.ok(page.indexOf('data-look-page') < page.indexOf('data-theme-menu'));
   assert.match(page, /src="\/s\/a{24}\/frame\?look=dark"/);
   assert.doesNotMatch(renderShared(d, { token: 'a'.repeat(24), nonce: 'n', look: '"><x' }), /frame\?look=/);
   assert.match(renderDoc(d, { id: 'u' }, { nonce: 'n', look: 'dark' }), /:root\.docbg\{--doc-bg:rgb\(0, 0, 0\)/);
 });
 
-test('over HTTP: the cookie and ?look= reach the frame, the policy headers do not change, and the stored document does not', async () => {
+test('over HTTP: the cookie reaches the frame, the policy headers do not change, and the stored document does not', async () => {
   const { server, base, signIn } = await boot();
   try {
     const me = await signIn('me@example.com');
@@ -126,9 +126,7 @@ test('over HTTP: the cookie and ?look= reach the frame, the policy headers do no
     const viaCookie = await get(`/frame/${made.id}`, '; herc_look=dark');
     assert.match(await viaCookie.text(), /<style id="herc-look" data-look="dark">/);
     const viaParam = await get(`/frame/${made.id}?look=dark`);
-    assert.match(await viaParam.text(), /data-look="dark"/);
-    const garbage = await get(`/frame/${made.id}?look=%3Cscript%3E`, '; herc_look=dark');
-    assert.doesNotMatch(await garbage.text(), /data-look=/, 'an address that names an unknown look shows the document as made');
+    assert.doesNotMatch(await viaParam.text(), /data-look=/, 'the viewer\'s frame follows the cookie only');
     const same = (r, h) => r.headers.get(h).replace(/nonce-[^']*/, 'nonce-N');
     for (const h of ['content-security-policy', 'connection-allowlist', 'x-frame-options', 'vary', 'cache-control']) assert.equal(same(viaCookie, h), same(plain, h), h);
     assert.equal((await me.get(`/api/docs/${made.id}`)).body.html, stored, 'the stored document is untouched');

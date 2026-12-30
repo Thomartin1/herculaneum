@@ -423,8 +423,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const d = readable(r[1]);
       if (!d) return send(res, 404, { error: 'no such document, or it has not been shared with you' });
       const rev = url.searchParams.get('rev'), pv = url.searchParams.get('preview');
-      // The look is the browser's one choice (cookie), unless the address names one; any other value reads as the document as made.
-      const look = url.searchParams.has('look') ? lookFrom(url.searchParams.get('look')) : lookFromCookie(req.headers.cookie);
+      const look = lookFromCookie(req.headers.cookie); // the browser's one choice
       if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(req, res, h, { bridge: true, look }) : send(res, 404, { error: 'no such revision' }); }
       if (pv) {
         const p = engine.proposal(pv);

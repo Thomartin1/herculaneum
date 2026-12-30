@@ -142,7 +142,7 @@ const SCROLL_H = '<svg viewBox="0 -1.6 19 27.2" aria-hidden="true"><rect x="1" y
 const wordmark = (tag = 'b', cls = 'wordmark') => `<${tag} class="${cls}"><span class="lk" aria-hidden="true"><span class="lkh">${SCROLL_H}</span>erculaneum</span><span class="wt">Herculaneum</span></${tag}>`;
 const LOOK_NAMES = { '': 'As made', light: 'Light', dark: 'Dark' };
 /** The display switch on the read-only link page: the one choice per browser (cookie herc_look, set by theme.js), shown by the server in the frame's address. */
-const lookMenu = (look) => `<select class="thm" data-look-menu aria-label="Show the document">${Object.entries(LOOK_NAMES).map(([v, n]) => `<option value="${v}"${v === (look || '') ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
+const lookMenu = (look) => `<span class="lookswitch" role="group" aria-label="Show the document">${Object.entries(LOOK_NAMES).map(([v, n]) => `<button type="button" data-look-page="${v}" aria-pressed="${v === (look || '')}">${n}</button>`).join('')}</span>`;
 const themeMenu = (theme) => `<select class="thm" data-theme-menu aria-label="Theme">${THEMES.map((t) => `<option value="${t}"${t === theme ? ' selected' : ''}>${THEME_NAMES[t]}</option>`).join('')}</select>`;
 
 const page = (title, body, script = '', nonce = '', tail = '', head = '', theme = 'auto', bg = null, looked = false) => `<!doctype html><html lang="en" data-theme="${THEMES.includes(theme) ? theme : 'auto'}"${bg ? ` class="docbg${looked ? ' looked' : ''}"` : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -160,7 +160,6 @@ export function renderShared(d, { token = null, legal = false, nonce = '', theme
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${lookMenu(look)}${themeMenu(theme)}</span></header>
 <div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
 <footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
-document.addEventListener('change',ev=>{if(ev.target.matches&&ev.target.matches('select[data-look-menu]'))location.reload()});
 ` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, shownBackground(d, look), !!look);
 }
 

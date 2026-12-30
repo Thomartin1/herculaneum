@@ -58,6 +58,9 @@ const pixel = async (ctx, loc, dx = 0.5, dy = 0.5) => {
   const png = await ctx.page.screenshot({ clip: { x: box.x + box.width * dx, y: box.y + box.height * dy, width: 6, height: 6 } });
   return ctx.page.evaluate(async (b64) => { const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode(); const c = document.createElement('canvas'); c.width = c.height = 6; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return [...g.getImageData(3, 3, 1, 1).data].slice(0, 3); }, png.toString('base64'));
 };
+const NAMES = { '': 'As made', light: 'Light', dark: 'Dark' };
+const switchOf = (ctx) => ctx.page.getByRole('group', { name: 'Show the document' });
+const pick = (ctx, v) => switchOf(ctx).getByRole('button', { name: NAMES[v], exact: true }).click();
 const waitFrame = async (ctx) => { await ctx.frame.locator('body').waitFor(WAIT); await until(() => ctx.frame.locator('html').evaluate(() => !!document.getElementById('herc-look')), Boolean, 'the bridge style'); };
 
 test('a light document turns dark and back at once, with no reload, and the choice is kept in a cookie', async () => {
@@ -65,7 +68,7 @@ test('a light document turns dark and back at once, with no reload, and the choi
   await waitFrame(ctx);
   assert.equal((await shown(ctx)).filter, 'none');
   await ctx.page.evaluate(() => { window.__same = true; });
-  await ctx.page.getByLabel('Show the document').selectOption('dark');
+  await pick(ctx, 'dark');
   const dark = await until(() => shown(ctx), (s) => s.filter === FLIP, 'dark filter');
   assert.ok(dark.filter === FLIP);
   await until(() => ctx.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--doc-bg').trim()), (v) => v === 'rgb(0, 0, 0)', 'the surround takes the shown colour');
@@ -73,15 +76,15 @@ test('a light document turns dark and back at once, with no reload, and the choi
   assert.equal(await ctx.page.evaluate(() => window.__same), true, 'the page was not reloaded');
   assert.equal(await ctx.page.locator('#frame').evaluate((el) => el.style.colorScheme), '', 'the frame element keeps its colour scheme: a different one paints an opaque canvas outside the filter');
   await shot(ctx, 'viewer-note-dark');
-  await ctx.page.getByLabel('Show the document').selectOption('light');
+  await pick(ctx, 'light');
   await until(() => shown(ctx), (s) => s.filter === 'none', 'light page stays as made');
-  await ctx.page.getByLabel('Show the document').selectOption('dark');
+  await pick(ctx, 'dark');
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'dark again');
   await ctx.page.reload();
   await waitFrame(ctx);
   assert.equal((await shown(ctx)).filter, FLIP, 'a reload shows the kept choice');
-  assert.equal(await ctx.page.getByLabel('Show the document').inputValue(), 'dark');
-  await ctx.page.getByLabel('Show the document').selectOption('');
+  assert.equal(await switchOf(ctx).locator('[aria-pressed=true]').innerText(), 'Dark');
+  await pick(ctx, '');
   await until(() => shown(ctx), (s) => s.filter === 'none', 'as made');
   assert.equal(await cookie(ctx), null);
   assert.equal((await owner.get(`/api/docs/${ids.note}`)).body.rev, 1, 'the revision is unchanged');
@@ -92,14 +95,14 @@ test('a document with its own design takes it, with no filter, both ways', async
   for (const key of ['card', 'graph']) {
     const ctx = await open(`/d/${ids[key]}`);
     await waitFrame(ctx);
-    await ctx.page.getByLabel('Show the document').selectOption('dark');
+    await pick(ctx, 'dark');
     const dark = await until(() => shown(ctx), (s) => lum(s.bg) < 0.1 && s.filter === 'none', `${key} dark`);
     await until(() => ctx.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--doc-bg').trim()), (v) => v === dark.bg, `${key}: the surround takes the colour its frame reports`);
     await shot(ctx, `viewer-${key}-dark`);
-    await ctx.page.getByLabel('Show the document').selectOption('light');
+    await pick(ctx, 'light');
     const light = await until(() => shown(ctx), (s) => lum(s.bg) > 0.5 && s.filter === 'none', `${key} light`);
     await shot(ctx, `viewer-${key}-light`);
-    await ctx.page.getByLabel('Show the document').selectOption('');
+    await pick(ctx, '');
     assert.ok(dark && light);
     await ctx.context.close();
   }
@@ -182,18 +185,18 @@ test('the read-only link page: the switch sits beside the theme menu and the sea
   const link = (await owner.post(`/api/docs/${ids.note}/access`, { link: true })).body.link;
   const ctx = await open(new URL(link).pathname, { signedIn: false });
   await ctx.frame.locator('body').waitFor(WAIT);
-  const menu = ctx.page.getByLabel('Show the document');
+  const menu = switchOf(ctx);
   assert.ok(await menu.isVisible());
   const [a, b] = await Promise.all([menu.boundingBox(), ctx.page.getByLabel('Theme').boundingBox()]);
   assert.ok(a.x < b.x && Math.abs(a.y - b.y) < 12, 'beside the theme menu');
-  await menu.selectOption('dark');
+  await pick(ctx, 'dark');
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'the link frame is dark');
   assert.match(await ctx.page.locator('#frame').getAttribute('src'), /\/frame\?look=dark$/);
   assert.ok(lum(await ctx.page.locator('#frame').evaluate((el) => getComputedStyle(el).backgroundColor)) < 0.05, 'the frame element is dark too');
   await shot(ctx, 'link-note-dark');
   await ctx.page.reload();
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'the kept choice shows on the next visit');
-  await menu.selectOption('');
+  await pick(ctx, '');
   await until(() => shown(ctx), (s) => s.filter === 'none', 'as made');
   await ctx.context.close();
 });
@@ -203,7 +206,7 @@ test('a page whose own design fades in slowly ends with no filter and a dark bod
   const id = (await owner.post('/api/docs', { title: 'fading', html })).body.id;
   const ctx = await open(`/d/${id}`);
   await waitFrame(ctx);
-  await ctx.page.getByLabel('Show the document').selectOption('dark');
+  await pick(ctx, 'dark');
   const s = await until(() => shown(ctx), (v) => v.filter === 'none' && lum(v.bg) < 0.05, 'the transition ends dark with no filter');
   assert.ok(s);
   await new Promise((r) => setTimeout(r, 800));
@@ -223,7 +226,7 @@ test('an older revision and a proposal preview follow the switch at once, in eve
   const ctx = await open(`/d/${id}`);
   await waitFrame(ctx);
   const everyFrame = () => Promise.all(ctx.page.frames().slice(1).map((f) => f.locator('html').evaluate((el) => getComputedStyle(el).filter).catch(() => 'gone')));
-  const picks = (name) => ctx.page.getByLabel('Show the document').selectOption(name);
+  const picks = (name) => pick(ctx, name);
   await picks('dark');
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'the current revision is dark');
   await ctx.page.getByRole('button', { name: 'history' }).click();

@@ -253,7 +253,7 @@ const FXIOS = { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac 
 
 test('Firefox gets the native route from the frame domain when the gate is met, and the sealed route in every other case', async () => {
   const route = async (geckoFrom, headers) => {
-    const f = await framed({ geckoFrom });
+    const f = await framed(geckoFrom === undefined ? {} : { geckoFrom });
     try {
       const u = new URL((await f.ana.post(`/api/docs/${f.doc}/frame`, {})).body.url);
       const res = await f.ask(u.pathname + u.search, { ...FRAMED, ...headers });
@@ -262,9 +262,9 @@ test('Firefox gets the native route from the frame domain when the gate is met, 
     } finally { f.close(); }
   };
   const native = await route(134, FIREFOX_134);
-  assert.deepEqual(native, { script: "'unsafe-inline'", allowlist: '()', prefetch: undefined, ancestors: native.ancestors, xfo: undefined, vary: 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest' });
+  assert.deepEqual(native, { script: "'unsafe-inline'", allowlist: '()', prefetch: 'off', ancestors: native.ancestors, xfo: undefined, vary: 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest' });
   assert.match(native.ancestors, /^http:\/\/127\.0\.0\.1:\d+$/, 'still framed only by the app');
-  for (const [why, geckoFrom, headers] of [['gate empty', null, FIREFOX_134], ['version below the gate', 135, FIREFOX_134], ['Firefox on iOS', 1, FXIOS]]) {
+  for (const [why, geckoFrom, headers] of [['gate unset (the shipped default)', undefined, FIREFOX_134], ['version below the gate', 135, FIREFOX_134], ['Firefox on iOS', 1, FXIOS]]) {
     const r = await route(geckoFrom, headers);
     assert.match(r.script, /^'nonce-[\w+/=]+'$/, `${why}: sealed`);
     assert.equal(r.prefetch, 'off', why);

@@ -82,11 +82,13 @@ const sendPageBase = (res, render, { frames = false, captcha = false, indexable 
 // `ancestor` is the app's origin when the frame comes from a second domain: a frame on another site is framed by that one origin, and X-Frame-Options (which can
 // only say same origin or nobody) is left out, so frame-ancestors alone decides.
 const sendFrame = (req, res, html, opts, ancestor = null, geckoFrom = undefined) => {
-  const sealed = !chromeFamily(req.headers) && !geckoNative(req.headers, { from: geckoFrom, secondSite: Boolean(ancestor) });
+  const chrome = chromeFamily(req.headers);
+  const sealed = !chrome && !geckoNative(req.headers, { from: geckoFrom, secondSite: Boolean(ancestor) });
   const nonce = sealed && opts?.bridge ? randomBytes(16).toString('base64') : '';
-  send(res, 200, renderFrame(html, { ...opts, sealed, nonce }), 'text/html', {
+  // Firefox's native route opens script-src only: it keeps the hint-link removal and X-DNS-Prefetch-Control, since Firefox 162 with the header on still looks up dns-prefetch names (Mozilla bug 2097582).
+  send(res, 200, renderFrame(html, { ...opts, sealed: !chrome, nonce }), 'text/html', {
     'content-security-policy': sealed ? sealedHeaderCsp(nonce, ancestor ?? "'self'") : ancestor ? frameHeaderCsp(ancestor) : FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': ancestor ? null : 'SAMEORIGIN', vary: FRAME_VARY,
-    ...(sealed ? { 'x-dns-prefetch-control': 'off' } : {}),
+    ...(chrome ? {} : { 'x-dns-prefetch-control': 'off' }),
   });
 };
 

@@ -23,7 +23,7 @@ test('the Firefox major version is read from Firefox desktop, Android and ESR Us
 });
 
 test('Firefox on iOS, Safari, Chrome and a missing or odd User-Agent are not Firefox', () => {
-  for (const ua of [UA.fxios, UA.safari, UA.chrome, '', 'Firefox/200.0', 'Mozilla/5.0 (X11; rv:300.0) Gecko/20100101 Firefox/128.0']) assert.equal(geckoMajor(ask(ua)), null, ua);
+  for (const ua of [UA.fxios, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X; rv:134.0) AppleWebKit/605.1.15 (KHTML, like Gecko) Gecko/20100101 Firefox/134.0 FxiOS/134.0', UA.safari, UA.chrome, '', 'Firefox/200.0', 'Mozilla/5.0 (X11; rv:300.0) Gecko/20100101 Firefox/128.0']) assert.equal(geckoMajor(ask(ua)), null, ua);
   assert.equal(geckoMajor({}), null);
   assert.equal(geckoMajor(ask(UA.desktopMac, { 'sec-ch-ua': '"Chromium";v="152"' })), null, 'a browser that sends Sec-CH-UA is Chromium, whatever it says');
 });

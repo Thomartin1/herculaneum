@@ -11,20 +11,30 @@ import { parse, serializeOuter } from 'parse5';
 import { assetUrl } from './web.js';
 import { THEMES, THEME_NAMES, NOTICE } from './shared.js';
 import { renderApp, surroundRule, parseRgb } from '../dist/ssr.mjs';
-import { headBackground } from './docbg.js';
+import { shownBackground, lookOf } from './docbg.js';
+import { LOOK_STYLE, SCHEME_TOKENS, HUE_180, lookFrom } from './look.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const frameCsp = (scriptSrc) => `default-src 'none'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'`;
 const FRAME_STYLE = '[data-b]:hover{outline:1px dashed #8a2f1d88;outline-offset:2px}.herc-hl{outline:2px solid #d97706!important;outline-offset:2px;background-image:linear-gradient(#fbbf2422,#fbbf2422)}.herc-glow{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677!important;transition:box-shadow .26s cubic-bezier(.3,1.3,.5,1)}@media(prefers-reduced-motion:reduce){.herc-glow{transition:none}}.herc-fresh{animation:herc-fresh 2.52s both}@keyframes herc-fresh{0%{box-shadow:0 0 0 0 #d9770600,0 0 0 0 #d9770600}10.3%,89.7%{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677}100%{box-shadow:0 0 0 0 #d9770600,0 0 0 0 #d9770600}}@keyframes herc-still{from{box-shadow:0 0 0 3px #d9770699,0 0 22px #d9770677}to{box-shadow:0 0 0 0 #d9770600,0 0 0 0 #d9770600}}@media(prefers-reduced-motion:reduce){.herc-fresh{animation:herc-still 2.5s step-end both}}';
-// The only channel out of the frame: which block was clicked, what text is selected, the page's computed background colour (the app accepts it only as rgb(n, n, n)), that Cmd or Ctrl+K was pressed (a bare true), and what to highlight or light up.
+// The only channel out of the frame: which block was clicked, what text is selected, the page's computed background colour (the app accepts it only as rgb(n, n, n)), that Cmd or Ctrl+K was pressed (a bare true), and what to highlight or light up. It takes one more thing in: the look to show (light, dark or null), from the page that holds the frame and from no one else.
 const BRIDGE_JS = String.raw`(function(){function blk(n){while(n&&n.nodeType!==1)n=n.parentNode;return n&&n.closest&&n.closest("[data-b]")}
 document.addEventListener("click",function(ev){var b=blk(ev.target);if(!b)return;var s=String(getSelection()||"").trim();parent.postMessage({herc:1,block:b.getAttribute("data-b"),quote:s.slice(0,300)},"*")},true);
-var last,wait=0;function bg(){wait=0;var c=null;for(var el of [document.documentElement,document.body]){var v=el&&getComputedStyle(el).backgroundColor;if(/^rgb\(\d+, \d+, \d+\)$/.test(v)){c=v;break}}if(c!==last){last=c;parent.postMessage({herc:1,bg:c},"*")}}
+var LK=document.getElementById("herc-look"),TK=${JSON.stringify(SCHEME_TOKENS)},HU=${JSON.stringify(HUE_180)};
+function inv(){return!!LK&&LK.media!=="not all"}
+function rgbOf(v){var m=/^rgb\((\d+), (\d+), (\d+)\)$/.exec(v||"");return m?[+m[1],+m[2],+m[3]]:null}
+function lin(v){v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)}
+function tone(c){return c&&.2126*lin(c[0])+.7152*lin(c[1])+.0722*lin(c[2])<.179?"dark":"light"}
+function flip(c){var a=[255-c[0],255-c[1],255-c[2]];return HU.map(function(r){return Math.min(255,Math.max(0,Math.round(r[0]*a[0]+r[1]*a[1]+r[2]*a[2])))})}
+function own(l){var n=0,re=/prefers-color-scheme\s*:\s*(dark|light)|(?:min|max)-width\s*:\s*0\.000([12])px/gi;function fix(q){if(!q)return;var t=q.mediaText,u=t.replace(re,function(m,a,b){var s=a?a.toLowerCase():b==="1"?"dark":"light";return l?TK[s][s===l?0:1]:"prefers-color-scheme: "+s});if(u!==t)q.mediaText=u}function walk(rs){for(var i=0;i<rs.length&&n<20000;i++){n++;var r=rs[i];if(r.media)fix(r.media);if(r.cssRules)walk(r.cssRules)}}for(var i=0;i<document.styleSheets.length;i++){var s=document.styleSheets[i];if(s.ownerNode===LK)continue;fix(s.media);try{walk(s.cssRules)}catch(x){}}}
+var last,wait=0;function raw(){for(var el of [document.documentElement,document.body]){var v=el&&getComputedStyle(el).backgroundColor;if(/^rgb\(\d+, \d+, \d+\)$/.test(v))return v}return null}
+function bg(){wait=0;var c=raw(),l=LK&&LK.getAttribute("data-look");if(l){var m=tone(rgbOf(c))!==l?"all":"not all";if(LK.media!==m)LK.media=m}if(inv())c="rgb("+flip(rgbOf(c)||[255,255,255]).join(", ")+")";if(c!==last){last=c;parent.postMessage({herc:1,bg:c},"*")}}
+function put(l){if(!LK)return;LK.media="not all";own(l);if(l){if(tone(rgbOf(raw()))!==l)LK.media="all";LK.setAttribute("data-look",l)}else LK.removeAttribute("data-look");last=void 0;bg()}
 function soon(){if(!wait)wait=setTimeout(bg,250)}
-bg();addEventListener("load",bg);try{var mo=new MutationObserver(soon);mo.observe(document.documentElement,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.body&&mo.observe(document.body,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.addEventListener("transitionend",soon,true);document.addEventListener("animationend",soon,true)}catch(x){}
+function again(){var l=LK&&LK.getAttribute("data-look");if(l)put(l)}again();bg();addEventListener("load",function(){again();bg()});try{var mo=new MutationObserver(soon);mo.observe(document.documentElement,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.body&&mo.observe(document.body,{attributes:true,attributeFilter:["class","style","bgcolor"]});document.addEventListener("transitionend",soon,true);document.addEventListener("animationend",soon,true)}catch(x){}
 addEventListener("keydown",function(ev){if((ev.metaKey||ev.ctrlKey)&&!ev.altKey&&!ev.shiftKey&&String(ev.key).toLowerCase()==="k"){ev.preventDefault();parent.postMessage({herc:1,palette:true},"*")}},true);
-addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;if(Array.isArray(d.fresh))d.fresh.forEach(function(id){if(typeof id!=="string"||!/^[\w-]{1,40}$/.test(id))return;var x=document.querySelector('[data-b="'+id+'"]');if(!x)return;x.classList.remove("herc-fresh");void x.offsetWidth;x.classList.add("herc-fresh");x.addEventListener("animationend",function f(e){if(e.target!==x||e.animationName.indexOf("herc-")!==0)return;x.classList.remove("herc-fresh");x.removeEventListener("animationend",f)})});if(d.glow){document.querySelectorAll(".herc-glow").forEach(function(x){x.classList.remove("herc-glow")});d.glow.forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x)x.classList.add("herc-glow")});return}if(!("mark"in d))return;document.querySelectorAll(".herc-hl").forEach(function(x){x.classList.remove("herc-hl")});(d.mark||[]).forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x){x.classList.add("herc-hl");if(d.scroll&&x.scrollIntoView)x.scrollIntoView({block:"center"})}})});})();`;
+addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;if("look"in d){if(ev.source===parent&&(d.look===null||d.look==="light"||d.look==="dark"))put(d.look);return}if(Array.isArray(d.fresh))d.fresh.forEach(function(id){if(typeof id!=="string"||!/^[\w-]{1,40}$/.test(id))return;var x=document.querySelector('[data-b="'+id+'"]');if(!x)return;x.classList.remove("herc-fresh");void x.offsetWidth;x.classList.add("herc-fresh");x.addEventListener("animationend",function f(e){if(e.target!==x||e.animationName.indexOf("herc-")!==0)return;x.classList.remove("herc-fresh");x.removeEventListener("animationend",f)})});if(d.glow){document.querySelectorAll(".herc-glow").forEach(function(x){x.classList.remove("herc-glow")});d.glow.forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x)x.classList.add("herc-glow")});return}if(!("mark"in d))return;document.querySelectorAll(".herc-hl").forEach(function(x){x.classList.remove("herc-hl")});(d.mark||[]).forEach(function(id){var x=document.querySelector('[data-b="'+id+'"]');if(x){x.classList.add("herc-hl");if(d.scroll&&x.scrollIntoView)x.scrollIntoView({block:"center"})}})});})();`;
 
 /** Chrome 152 and later enforce Connection-Allowlist, which is what closes WebRTC, dns-prefetch and preconnect for a document's own scripts.
  * Only a Chromium brand at that version in Sec-CH-UA counts; a request without the hint (plain HTTP away from localhost, any other browser) is sealed. */
@@ -104,11 +114,17 @@ function doctypeRange(html) {
 }
 
 /** The document as the frame shows it. `bridge` adds the viewer's click and highlight script (not on the read-only link page).
- * `sealed` is for browsers that do not enforce Connection-Allowlist: the hint links are taken out of the markup. */
-export function renderFrame(html, { bridge = false, sealed = false, nonce = '' } = {}) {
-  const doc = sealed ? stripHintLinks(html) : html;
+ * `sealed` is for browsers that do not enforce Connection-Allowlist: the hint links are taken out of the markup.
+ * `look` ('light' or 'dark') shows it in that tone for display only: its own prefers-color-scheme design first, then a colour invert (src/look.js). */
+export function renderFrame(html, { bridge = false, sealed = false, nonce = '', look = null } = {}) {
+  look = lookFrom(look);
+  const base = sealed ? stripHintLinks(html) : html;
+  const shown = look ? lookOf(base, look) : null;
+  const doc = shown ? shown.html : base;
   const at = afterDoctype(doc);
-  return `${doc.slice(0, at)}<style>${FRAME_STYLE}</style>${doc.slice(at)}${bridge ? `<script${nonce ? ` nonce="${nonce}"` : ''}>${BRIDGE_JS}</script>` : ''}`;
+  // The bridge always gets the invert's style, switched off, so that a look picked in the viewer needs no new page.
+  const invert = bridge || shown?.invert ? `<style id="herc-look"${look ? ` data-look="${look}"` : ''}${shown?.invert ? '' : ' media="not all"'}>${LOOK_STYLE}</style>` : '';
+  return `${doc.slice(0, at)}<style>${FRAME_STYLE}</style>${invert}${doc.slice(at)}${bridge ? `<script${nonce ? ` nonce="${nonce}"` : ''}>${BRIDGE_JS}</script>` : ''}`;
 }
 
 /** The header every HTML page is sent with, with a nonce per response. Only a page that shows a document (`frames`) may frame our own address. */
@@ -124,9 +140,12 @@ for(const [t,d] of [['click','click'],['submit','submit'],['change','change'],['
 /** The scroll H: two rolls joined by a bar. The wordmark spells HERCULANEUM in Cinzel capitals with it as the H; a screen reader reads "Herculaneum" (Minimal shows plain text). */
 const SCROLL_H = '<svg viewBox="0 -1.6 19 27.2" aria-hidden="true"><rect x="1" y="0" width="5" height="24" rx="2.5"/><rect x="13" y="0" width="5" height="24" rx="2.5"/><rect x="2.4" y="-1.6" width="2.2" height="2.6" rx=".6"/><rect x="14.4" y="-1.6" width="2.2" height="2.6" rx=".6"/><rect x="2.4" y="23" width="2.2" height="2.6" rx=".6"/><rect x="14.4" y="23" width="2.2" height="2.6" rx=".6"/><rect x="6" y="10.2" width="7" height="3.6"/></svg>';
 const wordmark = (tag = 'b', cls = 'wordmark') => `<${tag} class="${cls}"><span class="lk" aria-hidden="true"><span class="lkh">${SCROLL_H}</span>erculaneum</span><span class="wt">Herculaneum</span></${tag}>`;
+const LOOK_NAMES = { '': 'As made', light: 'Light', dark: 'Dark' };
+/** The display switch on the read-only link page: the one choice per browser (cookie herc_look, set by theme.js), shown by the server in the frame's address. */
+const lookMenu = (look) => `<span class="lookswitch" role="group" aria-label="Show the document">${Object.entries(LOOK_NAMES).map(([v, n]) => `<button type="button" data-look-page="${v}" aria-pressed="${v === (look || '')}">${n}</button>`).join('')}</span>`;
 const themeMenu = (theme) => `<select class="thm" data-theme-menu aria-label="Theme">${THEMES.map((t) => `<option value="${t}"${t === theme ? ' selected' : ''}>${THEME_NAMES[t]}</option>`).join('')}</select>`;
 
-const page = (title, body, script = '', nonce = '', tail = '', head = '', theme = 'auto', bg = null) => `<!doctype html><html lang="en" data-theme="${THEMES.includes(theme) ? theme : 'auto'}"${bg ? ' class="docbg"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const page = (title, body, script = '', nonce = '', tail = '', head = '', theme = 'auto', bg = null, looked = false) => `<!doctype html><html lang="en" data-theme="${THEMES.includes(theme) ? theme : 'auto'}"${bg ? ` class="docbg${looked ? ' looked' : ''}"` : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${head}${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}<link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">
 ${body}<script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script nonce="${nonce}">${DISPATCH}${script}</script>${tail}`;
 
@@ -136,11 +155,12 @@ const brand = `<b class="brand">${wordmark('span')}</b>`;
 
 
 /** What someone holding a share link sees: the document alone, read-only, without signing in. */
-export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto' } = {}) {
-  return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${themeMenu(theme)}</span></header>
-<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame"` : ''}></iframe></div>
+export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto', look = null } = {}) {
+  look = lookFrom(look);
+  return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${lookMenu(look)}${themeMenu(theme)}</span></header>
+<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
 <footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
-` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, headBackground(d));
+` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, shownBackground(d, look), !!look);
 }
 
 /** The Report link's behaviour, shared by the share page and the document page: ask why, post it, say what happened. */
@@ -252,9 +272,9 @@ export function renderLegal(body, { operator, contact, address = '', phone = '',
 // ---- the signed-in pages: React, rendered here and hydrated by dist/app.js ----
 const dataJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 /** The page shell around a React page: the server's rendering inside #root, its props for the browser as inert JSON, then the two scripts under the nonce. `bg` is the document's own background from the server's reading, as three integers. */
-function reactPage(title, props, { nonce = '', theme = 'auto', bg = null } = {}) {
+function reactPage(title, props, { nonce = '', theme = 'auto', bg = null, looked = false } = {}) {
   const t = THEMES.includes(theme) ? theme : 'auto';
-  return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ' class="docbg"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ` class="docbg${looked ? ' looked' : ''}"` : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}
 <div id="root">${renderApp({ ...props, theme: t })}</div><script type="application/json" id="herc-props">${dataJson({ ...props, theme: t })}</script><script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script src="${assetUrl('app.js')}" nonce="${nonce}"></script>`;
 }
@@ -263,6 +283,7 @@ export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'aut
 export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, tokens = false, nameFields = null, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable, tokens, nameFields }, { nonce, theme });
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });
-export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto' } = {}) {
-  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: headBackground(d) });
+export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto', look = null } = {}) {
+  look = lookFrom(look);
+  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, look, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: shownBackground(d, look), looked: !!look });
 }

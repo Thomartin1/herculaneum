@@ -76,6 +76,12 @@ h3{font-size:15px;margin:22px 0 4px}
 .code{font-size:22px;letter-spacing:.15em;text-transform:uppercase}
 .acct{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.acct small{font-size:smaller}
 .thm{width:auto;font-size:smaller;padding:2px 6px}
+.lookswitch{display:inline-flex;flex:none;margin:0 -6px}.lookswitch button{font-size:11px;padding:2px 5px;border-radius:0;white-space:nowrap}.lookswitch button+button{margin-left:-1px}.lookswitch button:first-child{border-radius:var(--r) 0 0 var(--r)}.lookswitch button:last-child{border-radius:0 var(--r) var(--r) 0}.lookswitch .li{display:none}
+@media(max-width:1500px){.lookswitch.icons .lt{display:none}.lookswitch.icons .li{display:inline}}
+.lookswitch button[aria-pressed=true]{background:color-mix(in srgb,currentColor 18%,transparent);font-weight:600;position:relative}
+/* The header rule below clears every header button's background; the picked part keeps its tint, which is all that marks it where only symbols are drawn. */
+:root header .lookswitch button[aria-pressed=true]{background:color-mix(in srgb,currentColor 18%,transparent)}
+.viewtitle{max-width:20em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wordmark{font-weight:700;line-height:1.2}.wordmark .lk{display:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
@@ -124,6 +130,7 @@ details>summary{cursor:pointer}.sect{margin:12px 0 6px;font-weight:600}a.badge{t
    copied under --t-* on <html>, which the document's colours never reach, and the panel points the variables back at those copies. */
 :root{--t-bg:var(--bg);--t-surface:var(--surface);--t-ink:var(--ink);--t-muted:var(--muted);--t-line:var(--line);--t-line2:var(--line2);--t-input-bg:var(--input-bg);
 --t-acc-t:var(--acc-t);--t-link:var(--link);--t-warn:var(--warn);--t-bad:var(--bad);--t-ok:var(--ok)}
+html.docbg.looked iframe{background:var(--doc-bg)}
 html.docbg:root{background-color:var(--doc-bg);background-image:none}
 html.docbg body{--bg:var(--doc-bg);--surface:var(--doc-panel);--ink:var(--doc-ink);--muted:var(--doc-muted);--line:var(--doc-line);--line2:var(--doc-line);--input-bg:var(--doc-bg);--head-bg:var(--doc-bg);--head-ink:var(--doc-ink);
 --acc-t:var(--doc-acc-t);--link:var(--doc-acc-t);--warn:var(--doc-warn);--bad:var(--doc-bad);--ok:var(--doc-ok)}

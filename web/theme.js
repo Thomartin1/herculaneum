@@ -8,4 +8,12 @@
     document.documentElement.setAttribute('data-theme', el.value);
     document.querySelectorAll('select[data-theme-menu]').forEach(function (s) { s.value = el.value; });
   });
+  // The display switch on the link page: As made, Light or Dark, one choice per browser in a cookie the server reads, so the page loads again to show it.
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('button[data-look-page]');
+    if (!b || !/^(light|dark|)$/.test(b.getAttribute('data-look-page'))) return;
+    var v = b.getAttribute('data-look-page');
+    document.cookie = 'herc_look=' + v + '; Path=/; Max-Age=' + (v ? 31536000 : 0) + '; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+    location.reload();
+  });
 })();

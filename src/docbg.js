@@ -2,8 +2,10 @@
 // and the viewer's bridge then reports the browser's own computed one (see BRIDGE_JS in ui.js). Both mean the same thing: the colour of <html>
 // when it is opaque, otherwise the colour of <body>, since a browser hands an unset <html> the body's background. Anything this reader cannot
 // settle (a gradient, color-mix(), a rule inside a width query, a class a script sets) reads as no background: the viewer then keeps its own colours.
+import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import { NAMED } from './colour-names.js';
+import { rewriteSchemes, toneOf, invertRgb } from './look.js';
 
 // A reading runs on the server's one thread, for every viewer and every read-only link request, on text anyone can upload. Every scan below is a
 // linear scan (the node walk is iterative; rule scanning recurses into @media, @supports and @layer at most MAX_NEST levels, each body scanned once per level; no regex has a lookahead that rescans), and these caps keep what is left bounded.
@@ -37,6 +39,9 @@ function stripComments(css) {
 const attr = (n, k) => n.attrs?.find((a) => a.name === k)?.value;
 const text = (n) => (n.childNodes || []).map((c) => c.value ?? '').join('');
 
+/** A media query without the always-true conditions that a shown look puts in place of prefers-color-scheme (see SCHEME_TOKENS in look.js): `screen and (min-width:0.0001px)` reads as `screen`. */
+const plainMedia = (q) => q.replace(/\(\s*min-width\s*:\s*0\.000[12]px\s*\)/gi, ' ').replace(/^\s*and\b|\band\s*$/gi, '').trim();
+
 /** Rules as { selectors, decls } from a style sheet's text: comments out, @media screen and @supports and @layer blocks entered, every other at-rule skipped. */
 function rules(css, out = [], nest = 0) {
   if (!nest) css = stripComments(css);
@@ -52,10 +57,10 @@ function rules(css, out = [], nest = 0) {
     const head = css.slice(i, open).trim(), body = css.slice(open + 1, j - 1);
     if (head.startsWith('@')) {
       const m = /^@(\w+)\s*([^]*)$/.exec(head);
-      if (m && ((m[1] === 'media' && /^(only\s+)?(screen|all)?$/i.test(m[2].trim())) || m[1] === 'supports' || m[1] === 'layer')) { if (nest < MAX_NEST) rules(body, out, nest + 1); }
+      if (m && ((m[1] === 'media' && /^(only\s+)?(screen|all)?$/i.test(plainMedia(m[2]))) || m[1] === 'supports' || m[1] === 'layer')) { if (nest < MAX_NEST) rules(body, out, nest + 1); }
     } else if (head.length <= MAX_SELECTOR) {
       const selectors = head.split(',').map((x) => x.trim().replace(/\s*>\s*/g, ' > ').replace(/\s+/g, ' ').toLowerCase());
-      if (selectors.some((x) => SELECTORS[x])) out.push({ selectors, decls: declarations(body) });
+      if (selectors.some((x) => selectorHit(x))) out.push({ selectors, decls: declarations(body) });
     }
     i = j;
   }
@@ -74,6 +79,13 @@ function declarations(body) {
 }
 
 // Which element a selector names, and how specific it is. Only these shapes are read; any other selector (a class, an attribute, :not) is skipped.
+// The one condition read beyond these shapes: the root element without an attribute (`:root:not([data-theme="light"])`), which is how a page keeps a manual light switch beside its dark design.
+const NOT_ATTR = /^(html|:root|html:root)(?::not\(\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([\w-]+)))?\]\))$/;
+function selectorHit(sel) {
+  if (SELECTORS[sel]) return SELECTORS[sel];
+  const m = NOT_ATTR.exec(sel);
+  return m ? [SELECTORS[m[1]][0], SELECTORS[m[1]][1] + 10, { name: m[2], value: m[3] ?? m[4] ?? m[5] }] : null;
+}
 const SELECTORS = { html: ['html', 1], ':root': ['html', 10], 'html:root': ['html', 11], 'body': ['body', 1], 'html body': ['body', 2], 'html > body': ['body', 2], ':root body': ['body', 11], ':root > body': ['body', 11] };
 
 function parseColour(v, vars, depth = 0) {
@@ -114,7 +126,7 @@ function shorthandColour(v, vars) {
 /** The declarations that reach one element, in cascade order inputs: rule order, specificity, then the style attribute last. */
 function declarationsFor(which, sheets, element) {
   const out = []; let order = 0;
-  for (const r of sheets) for (const sel of r.selectors) { const hit = SELECTORS[sel]; if (hit && hit[0] === which) for (const d of r.decls) out.push({ ...d, spec: hit[1], order: order++ }); }
+  for (const r of sheets) for (const sel of r.selectors) { const hit = selectorHit(sel); if (hit && hit[0] === which && !(hit[2] && element && attr(element, hit[2].name) !== undefined && (hit[2].value === undefined || attr(element, hit[2].name).toLowerCase() === hit[2].value))) for (const d of r.decls) out.push({ ...d, spec: hit[1], order: order++ }); }
   const inline = element && attr(element, 'style');
   if (inline) declarations(inline).forEach((d, k) => out.push({ ...d, spec: 1000, order: 1e6 + k }));
   return out;
@@ -164,3 +176,35 @@ export function headBackground(d) {
   READ.set(key, v); if (READ.size > 2000) READ.delete(READ.keys().next().value);
   return v;
 }
+
+/** What a document looks like once the picked look is applied: its text with the prefers-color-scheme conditions rewritten, whether the colour invert is still needed
+ * (the shown page is in the other tone), and the page colour that results, as "rgb(r, g, b)" or null. `look` null leaves the document as made. */
+export function lookOf(html, look) {
+  if (!look) return { html, invert: false, bg: docBackground(html) };
+  const { html: own, changed } = rewriteSchemes(html, look);
+  // The reading is the costly part, so it is kept by the rewritten text's hash: a frame request for a text already read (a revision never changes) skips it.
+  const key = `${createHash('sha1').update(own).digest('base64')}:${own.length}:${look}`;
+  let v = DECIDED.get(key);
+  if (!v) { v = decide(own, changed, look); DECIDED.set(key, v); if (DECIDED.size > 2000) DECIDED.delete(DECIDED.keys().next().value); }
+  return { html: own, ...v };
+}
+const DECIDED = new Map();
+function decide(own, changed, look) {
+  const shown = docBackground(own);
+  // A document with a design of its own whose background this reader cannot settle (a variable set on a class, say) is trusted to follow it; the viewer's bridge reads the real colour.
+  if (!shown && changed) return { invert: false, bg: null };
+  const rgb = shown ? shown.match(/\d+/g).map(Number) : null;
+  if (toneOf(rgb) === look) return { invert: false, bg: shown };
+  const [r, g, b] = invertRgb(rgb || [255, 255, 255]);
+  return { invert: true, bg: `rgb(${r}, ${g}, ${b})` };
+}
+/** The page colour the viewer takes for a document at its head revision under `look`: Home's tiles and the viewer's first paint read it. */
+export function shownBackground(d, look) {
+  if (!look) return headBackground(d);
+  const key = `${d.id}@${d.rev}:${d.html.length}:${look}`;
+  if (SHOWN.has(key)) return SHOWN.get(key);
+  const v = lookOf(d.html, look).bg;
+  SHOWN.set(key, v); if (SHOWN.size > 2000) SHOWN.delete(SHOWN.keys().next().value);
+  return v;
+}
+const SHOWN = new Map();

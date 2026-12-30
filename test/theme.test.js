@@ -35,7 +35,7 @@ test('pages: the server sets the cookie theme on <html>, an unknown value never 
     const pages = { home: ['/', 1], search: ['/?q=T', 1], viewer: [`/d/${made.body.id}`, 1], account: ['/account', 1], workspaces: ['/workspaces', 1], device: ['/device', 1],
       'sign-in': ['/login', 0], 'link confirm': ['/login/link', 0], share: [new URL(link).pathname, 0], terms: ['/terms', 0], privacy: ['/privacy', 0] };
     for (const [name, [p, signedIn]] of Object.entries(pages)) {
-      const get = async (theme) => (await fetch(s.base + p, { headers: { cookie: [signedIn && session, theme && `herc_theme=${theme}`].filter(Boolean).join('; ') } })).text();
+      const get = async (theme, look) => (await fetch(s.base + p, { headers: { cookie: [signedIn && session, theme && `herc_theme=${theme}`, look && `herc_look=${look}`].filter(Boolean).join('; ') } })).text();
       for (const t of ['auto', 'fresco-light', 'fresco-dark', 'minimal']) assert.match(await get(t), new RegExp(`^<!doctype html><html lang="en" data-theme="${t}">`), `${name} ${t}`);
       const evil = await get('"><script>evil()</script>');
       assert.match(evil, /^<!doctype html><html lang="en" data-theme="auto">/, name);
@@ -43,6 +43,7 @@ test('pages: the server sets the cookie theme on <html>, an unknown value never 
       assert.match(await get(''), /data-theme="auto"/, `${name}: no cookie is Automatic`);
       const els = all(parse(await get('minimal')));
       assert.deepEqual(els.filter((n) => attr(n, 'style') !== undefined).map((n) => n.tagName), [], `${name}: a style attribute`);
+      assert.deepEqual(all(parse(await get('minimal', 'dark'))).filter((n) => attr(n, 'style') !== undefined).map((n) => n.tagName), [], `${name}: a style attribute under a look`);
       for (const n of els) for (const a of n.attrs) if (['href', 'src', 'action', 'poster', 'srcset'].includes(a.name)) assert.doesNotMatch(a.value, /^(https?:)?\/\//i, `${name}: <${n.tagName} ${a.name}> names an outside address`);
       assert.ok(els.some((n) => n.tagName === 'link' && attr(n, 'rel') === 'stylesheet' && /^\/assets\/herculaneum\.css\?v=[0-9a-f]{10}$/.test(attr(n, 'href'))), `${name}: stylesheet`);
       assert.ok(els.some((n) => n.tagName === 'link' && attr(n, 'rel') === 'icon' && /^\/assets\/favicon\.svg/.test(attr(n, 'href'))), `${name}: favicon`);

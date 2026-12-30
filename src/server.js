@@ -12,7 +12,8 @@ import { OpError } from './ops.js';
 import { ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
 import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY, hasScripts } from './ui.js';
-import { headBackground } from './docbg.js';
+import { shownBackground } from './docbg.js';
+import { lookFrom, lookFromCookie } from './look.js';
 import { Workspaces } from './workspaces.js';
 import { eraseAccount } from './erase.js';
 import { serverSettings, TERMS_VERSION } from './settings.js';
@@ -72,7 +73,7 @@ const send = (res, code, body, type = 'application/json', headers = {}) => {
 const sendPage = (res, render, { frames = false, captcha = false, indexable = false } = {}) => {
   const nonce = randomBytes(16).toString('base64');
   const theme = themeFrom(res.req?.headers.cookie);
-  send(res, 200, render({ nonce, theme }), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
+  send(res, 200, render({ nonce, theme, look: lookFromCookie(res.req?.headers.cookie) }), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
 };
 /** A document on its own address: the policy that seals it, and a frame only this app may embed. Chrome 152 and later keep the document's
  * scripts and close its connections with Connection-Allowlist; any other browser gets no document scripts, no DNS prefetch and no hint links. */
@@ -255,7 +256,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const d = settings.publicLinks ? engine.byLink(r[1]) : null;
       if (!d) return send(res, 404, { error: 'this link does not work, or is no longer shared' });
       if (req.method === 'GET' && !r[2]) return sendPage(res, (o) => renderShared(d, { token: r[1], legal: !!legal, ...o }), { frames: true });
-      if (req.method === 'GET' && r[2] === '/frame') return framed(req) ? sendFrame(req, res, d.html) : redirect(res, `/s/${r[1]}`);
+      if (req.method === 'GET' && r[2] === '/frame') return framed(req) ? sendFrame(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }) : redirect(res, `/s/${r[1]}`);
       if (req.method === 'POST' && r[2] === '/report') {
         if (crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
         if (!rate.ok(`report:${ip}`, 5, 3_600_000)) return send(res, 429, { error: 'too many reports from here' });
@@ -408,7 +409,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent, token: who.token ? { kind: who.token.kind, name: who.token.name, ends: new Date(who.token.ends).toISOString() } : null });
     if (req.method === 'GET' && url.pathname === '/') {
       const q = url.searchParams.get('q') ?? '';
-      return sendPage(res, (o) => renderIndex({ docs: find(q).map((x) => ({ ...x, bg: headBackground(engine.doc(x.id)) })), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }), { frames: true }); // Home may frame our own sealed frame address: a tile opens the viewer in this page
+      return sendPage(res, (o) => renderIndex({ docs: find(q).map((x) => ({ ...x, bg: shownBackground(engine.doc(x.id), o.look) })), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }), { frames: true }); // Home may frame our own sealed frame address: a tile opens the viewer in this page
     }
     if (req.method === 'GET' && (r = m(/^\/d\/(\w+)$/))) {
       const d = readable(r[1]);
@@ -422,15 +423,16 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const d = readable(r[1]);
       if (!d) return send(res, 404, { error: 'no such document, or it has not been shared with you' });
       const rev = url.searchParams.get('rev'), pv = url.searchParams.get('preview');
-      if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(req, res, h, { bridge: true }) : send(res, 404, { error: 'no such revision' }); }
+      const look = lookFromCookie(req.headers.cookie); // the browser's one choice
+      if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(req, res, h, { bridge: true, look }) : send(res, 404, { error: 'no such revision' }); }
       if (pv) {
         const p = engine.proposal(pv);
         if (!p || p.docId !== d.id) return send(res, 404, { error: 'no such proposal' });
         const items = url.searchParams.get('items');
         const out = engine.preview(p.id, { items: items ? items.split(',').map(Number) : undefined });
-        return out.ok ? sendFrame(req, res, out.html, { bridge: true }) : send(res, 409, out);
+        return out.ok ? sendFrame(req, res, out.html, { bridge: true, look }) : send(res, 409, out);
       }
-      return sendFrame(req, res, d.html, { bridge: true });
+      return sendFrame(req, res, d.html, { bridge: true, look });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/docs') return send(res, 200, find(url.searchParams.get('q')));
@@ -481,7 +483,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const proposed = (out) => send(res, out.ok ? 202 : code(out), out.ok ? { ok: true, proposed: true, proposal: proposalView(out.proposal) } : out);
       if (req.method === 'GET' && !sub) return send(res, 200, { ...docSummary(d, user), html: d.html, meta: d.meta, policy: d.policy });
       // What the viewer needs to open this document in place from Home: its title, its page background (the server's reading) and whether it carries scripts.
-      if (req.method === 'GET' && sub === 'look' && !a3) return send(res, 200, { title: d.title, rev: d.rev, bg: headBackground(d), scripts: hasScripts(d.html) });
+      if (req.method === 'GET' && sub === 'look' && !a3) return send(res, 200, { title: d.title, rev: d.rev, bg: shownBackground(d, lookFromCookie(req.headers.cookie)), scripts: hasScripts(d.html) });
       if (req.method === 'GET' && sub === 'history') return send(res, 200, engine.history(d.id));
       if (req.method === 'GET' && sub === 'rev' && a3) { const h = engine.at(d.id, Number(a3)); return h ? send(res, 200, h, 'text/plain') : send(res, 404, { error: 'no such revision' }); }
       if (req.method === 'GET' && sub === 'revision' && a3) { const v = engine.revision(d.id, Number(a3)); return v ? send(res, 200, v) : send(res, 404, { error: 'no such revision' }); }

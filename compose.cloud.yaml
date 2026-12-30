@@ -1,5 +1,6 @@
 # Herculaneum on a server, with HTTPS certificates obtained and renewed by Caddy.
-# Point your domain at the server, open ports 80 and 443, put HERC_DOMAIN=docs.example.com in .env, then:
+# Point your domain at the server, open ports 80 and 443 (TCP, and UDP 443 for HTTP/3; see docs/DEPLOY.md), put
+# HERC_DOMAIN=docs.example.com in .env, then:
 #   docker compose -f compose.cloud.yaml up -d --build
 # Hardened: the app runs as the image's unprivileged user on a read-only root filesystem, with no
 # capabilities and no new privileges; only /data (and /tmp in memory) are writable.

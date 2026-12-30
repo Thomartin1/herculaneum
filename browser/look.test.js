@@ -47,7 +47,7 @@ async function open(url, { cookies = [], signedIn = true } = {}) {
 }
 /** What the frame's page shows: the filter on <html>, its computed page colour and the frame element's own settings. */
 const shown = (ctx) => ctx.frame.locator('html').evaluate((el) => ({ filter: getComputedStyle(el).filter, bg: getComputedStyle(document.body).backgroundColor, htmlBg: getComputedStyle(el).backgroundColor }));
-const until = async (fn, ok, what) => { const end = Date.now() + 10000; let v; while (Date.now() < end) { v = await fn(); if (ok(v)) return v; await new Promise((r) => setTimeout(r, 100)); } assert.fail(`${what}: ${JSON.stringify(v)}`); };
+const until = async (fn, ok, what) => { const end = Date.now() + 10000; let v; while (Date.now() < end) { try { v = await fn(); } catch (e) { v = String(e.message).split('\n')[0]; /* the page is mid-navigation: look again */ } if (typeof v !== 'string' && ok(v)) return v; if (typeof v === 'string' && ok(v) && !/context|navigat|detached|closed/i.test(v)) return v; await new Promise((r) => setTimeout(r, 100)); } assert.fail(`${what}: ${JSON.stringify(v)}`); };
 const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const cookie = (ctx) => ctx.context.cookies().then((l) => l.find((c) => c.name === 'herc_look')?.value ?? null);
 // The surround's colour change is a short transition; a picture waits for it to end.
@@ -59,7 +59,7 @@ test('a light document turns dark and back at once, with no reload, and the choi
   await waitFrame(ctx);
   assert.equal((await shown(ctx)).filter, 'none');
   await ctx.page.evaluate(() => { window.__same = true; });
-  await ctx.page.getByRole('button', { name: 'Dark', exact: true }).click();
+  await ctx.page.getByLabel('Show the document').selectOption('dark');
   const dark = await until(() => shown(ctx), (s) => s.filter === FLIP, 'dark filter');
   assert.ok(dark.filter === FLIP);
   await until(() => ctx.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--doc-bg').trim()), (v) => v === 'rgb(0, 0, 0)', 'the surround takes the shown colour');
@@ -67,15 +67,15 @@ test('a light document turns dark and back at once, with no reload, and the choi
   assert.equal(await ctx.page.evaluate(() => window.__same), true, 'the page was not reloaded');
   assert.equal(await ctx.page.locator('#frame').evaluate((el) => el.style.colorScheme), '', 'the frame element keeps its colour scheme: a different one paints an opaque canvas outside the filter');
   await shot(ctx, 'viewer-note-dark');
-  await ctx.page.getByRole('button', { name: 'Light', exact: true }).click();
+  await ctx.page.getByLabel('Show the document').selectOption('light');
   await until(() => shown(ctx), (s) => s.filter === 'none', 'light page stays as made');
-  await ctx.page.getByRole('button', { name: 'Dark', exact: true }).click();
+  await ctx.page.getByLabel('Show the document').selectOption('dark');
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'dark again');
   await ctx.page.reload();
   await waitFrame(ctx);
   assert.equal((await shown(ctx)).filter, FLIP, 'a reload shows the kept choice');
-  assert.equal(await ctx.page.getByRole('button', { name: 'Dark', exact: true }).getAttribute('aria-pressed'), 'true');
-  await ctx.page.getByRole('button', { name: 'As made', exact: true }).click();
+  assert.equal(await ctx.page.getByLabel('Show the document').inputValue(), 'dark');
+  await ctx.page.getByLabel('Show the document').selectOption('');
   await until(() => shown(ctx), (s) => s.filter === 'none', 'as made');
   assert.equal(await cookie(ctx), null);
   assert.equal((await owner.get(`/api/docs/${ids.note}`)).body.rev, 1, 'the revision is unchanged');
@@ -86,14 +86,14 @@ test('a document with its own design takes it, with no filter, both ways', async
   for (const key of ['card', 'graph']) {
     const ctx = await open(`/d/${ids[key]}`);
     await waitFrame(ctx);
-    await ctx.page.getByRole('button', { name: 'Dark', exact: true }).click();
+    await ctx.page.getByLabel('Show the document').selectOption('dark');
     const dark = await until(() => shown(ctx), (s) => lum(s.bg) < 0.1 && s.filter === 'none', `${key} dark`);
     await until(() => ctx.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--doc-bg').trim()), (v) => v === dark.bg, `${key}: the surround takes the colour its frame reports`);
     await shot(ctx, `viewer-${key}-dark`);
-    await ctx.page.getByRole('button', { name: 'Light', exact: true }).click();
+    await ctx.page.getByLabel('Show the document').selectOption('light');
     const light = await until(() => shown(ctx), (s) => lum(s.bg) > 0.5 && s.filter === 'none', `${key} light`);
     await shot(ctx, `viewer-${key}-light`);
-    await ctx.page.getByRole('button', { name: 'As made', exact: true }).click();
+    await ctx.page.getByLabel('Show the document').selectOption('');
     assert.ok(dark && light);
     await ctx.context.close();
   }

@@ -1,12 +1,12 @@
-// WebKit on Linux draws through Mesa, which compiles each shader the first time a page needs it and keeps the result in
-// ~/.cache/mesa_shader_cache. A new GitHub runner starts with that folder empty, so there the first sealed frame swap, changed block's
-// glow, focus-mode move and Live pill WebKit draws stall while Mesa compiles: for up to a second it draws a frame every 130 to 560 ms,
-// and a journey that reads such a move frame by frame finds it already over (motions b and i, extra o and p). Measured on the runner on
-// 30 Dec 2026 with a new WebKit and server each round: with the folder kept, only the first of eight rounds stalled; cleared before each
-// round, all eight stalled and four failed motion b; cleared before each of eight rounds of the WebKit files as CI runs them, two rounds
-// failed without warmUp (b, p) and none with it. Each file whose journeys read these moves calls warmUp once after launching WebKit, so
-// they read moves Mesa has compiled before. Caching the folder between CI runs instead would leave the first run after each WebKit or
-// runner image update cold. Presses are DOM clicks, not mouse events, so a Mac whose display sleeps (browser/webkit-clicks.js) runs it too.
+// WebKit on Linux draws through Mesa, which compiles each shader the first time a page needs it and keeps it in ~/.cache/mesa_shader_cache.
+// A new GitHub runner starts with that folder empty, so there WebKit's first revision swap, changed block's glow, focus-mode move and Live
+// pill stall while Mesa compiles: for up to a second a frame comes every 130 to 560 ms, and a journey that reads the move frame by frame
+// finds it already over (motions b and i, extra o and p). scripts/browser.js runs warmUp once before WebKit's files, in a WebKit and
+// scratch server of its own, so the files start with those shaders compiled and none of their journeys runs beside the compiling.
+// Measured on the runner on 30 Dec 2026, the folder emptied before each run of the WebKit files: 5 of 32 runs failed without warmUp and
+// 0 of 40 with it; warmUp in each file, beside the other files' journeys, still failed 4 of 24. Caching the folder between CI runs would
+// leave the first run after each WebKit or runner image update cold. Presses are DOM clicks, not mouse events, so a Mac whose display
+// sleeps (browser/webkit-clicks.js) runs it too.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

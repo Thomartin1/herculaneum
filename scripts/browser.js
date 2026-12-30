@@ -16,7 +16,7 @@ const CHROME_SHARDS = {
   'chrome-b': ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'],
 };
 const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'];
-// The files whose journeys read moves frame by frame, which WebKit draws only once warmed up (browser/warm-up.js).
+// The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them.
 const READS_MOVES = ['browser/motions.test.js', 'browser/extra.test.js'];
 const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: JOURNEYS, webkit: JOURNEYS };
 const INSTALL = { chrome: 'chromium', firefox: 'firefox', webkit: 'webkit' };
@@ -90,9 +90,10 @@ process.exit(code);
 async function warmWebKit() {
   // try.js loads the server, which loads the build buildApp makes above, so it is imported only now.
   const { startScratch } = await import('./try.js');
-  const scratch = await startScratch(), browser = await webkit.launch({ headless: true }), t = Date.now();
+  const scratch = await startScratch(), t = Date.now();
   try {
-    await warmUp(browser, scratch, await scratch.signIn('owner@bench.test'));
+    const browser = await webkit.launch({ headless: true });
+    try { await warmUp(browser, scratch, await scratch.signIn('owner@bench.test')); } finally { await browser.close(); }
     console.log(`WebKit drew each move once in ${Date.now() - t} ms`);
-  } finally { await browser.close(); await scratch.stop(); }
+  } finally { await scratch.stop(); }
 }

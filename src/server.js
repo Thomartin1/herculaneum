@@ -238,7 +238,10 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     }
     // The emailed link opens a page that asks for a password; opening it uses nothing up, so a mail scanner that follows links does no harm.
     if (req.method === 'GET' && url.pathname === '/login/link') {
-      return sendPage(res, (o) => renderLinkPassword(auth.linkInfo(url.searchParams.get('token') ?? ''), { token: url.searchParams.get('token') ?? '', ...o }));
+      const token = url.searchParams.get('token') ?? '';
+      const link = auth.linkInfo(token);
+      const shown = link && { ...link, known: !!(await auth.findByEmail(link.email)) };
+      return sendPage(res, (o) => renderLinkPassword(shown, { token, ...o }));
     }
     if (url.pathname.startsWith('/api/auth/')) {
       if (req.method !== 'GET' && crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
@@ -321,7 +324,15 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if ((r = m(/^\/api\/tokens\/([\w-]+)\/revoke$/)) && req.method === 'POST') return auth.tokens.revoke(user, r[1]) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'no such token' });
       return send(res, 404, { error: 'not found' });
     }
-    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (o) => renderAccount(who, { password: auth.methods.password, hasPassword, link: auth.methods.link, deletable: !terminal && !auth.local, tokens: !terminal, ...o })); }
+    if (req.method === 'GET' && url.pathname === '/account') { const hasPassword = auth.methods.password && (await auth.hasPassword(user)); return sendPage(res, (o) => renderAccount(who, { password: auth.methods.password, hasPassword, link: auth.methods.link, deletable: !terminal && !auth.local, tokens: !terminal, nameFields: who.key ? null : auth.nameFields(user), ...o })); }
+    // How the person appears to others (decision 0033). A browser session or a full token may save it; the local key may act as anyone, so it may not.
+    if (req.method === 'POST' && url.pathname === '/api/account/name') {
+      if (who.key) return send(res, 403, { error: 'do this in the browser, signed in to an account' });
+      const taken = new Set([...store.agentIds(), ...auth.agentTokenNames()].map((n) => String(n).toLowerCase()));
+      const out = await auth.setName(user, await readBody(req), { reserved: (n) => taken.has(n) });
+      if (out.ok) store.setDisplayName(user, out.name);
+      return send(res, out.ok ? 200 : out.reason === 'taken' ? 409 : 400, out.ok ? { ok: true, first: out.first, last: out.last, username: out.username, show: out.show, name: out.name } : { ok: false, reason: out.reason, field: out.field, error: out.message, message: out.message });
+    }
     if (req.method === 'POST' && url.pathname === '/api/account/delete') {
       if (terminal || auth.local) return send(res, 403, { error: 'do this in the browser, signed in to an account' });
       const b = await readBody(req);

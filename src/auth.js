@@ -24,6 +24,7 @@ import { APIError, createAuthEndpoint, createAuthMiddleware, getSessionFromCtx }
 import { RateLimit, addressKey } from './limits.js';
 import { setSessionCookie } from 'better-auth/cookies';
 import { ARGON2_FLOOR, hashPassword, needsRehash, verifyPassword } from './passwords.js';
+import { cleanPart, checkName, defaultShow, shownAs } from './names.js';
 import { MAX_TOKENS, TOKEN_DAYS, bearerSecret, newSecret, secretHash, wellFormed } from './tokens.js';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -44,6 +45,11 @@ export const MAX_PASSWORD = 128;
 const LINK_MINUTES = 30;
 /** Failed sign-ins per address typed: this many in a window, then a pause. */
 export const LOCKOUT = { failures: 10, windowMs: 15 * 60_000, pauseMs: 15 * 60_000 };
+/** The sign-in provider's own first and last name, kept only when they pass the same rules as a name typed on the Account page. */
+const profileNames = (p) => {
+  const a = cleanPart(p?.given_name, 'first'), b = cleanPart(p?.family_name, 'last');
+  return { ...(a.ok && a.value ? { firstName: a.value } : {}), ...(b.ok && b.value ? { lastName: b.value } : {}) };
+};
 const CLAUDE_ISSUER = 'https://identity.anthropic.com/users';
 const DAY = 86_400_000, HOUR = 3_600_000;
 /** What one caller or one address may do before the server answers 429. Tests lower these; the server never reads them from the request. */
@@ -296,7 +302,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         if (!out.ok) throw new APIError(out.status === 429 ? 'TOO_MANY_REQUESTS' : out.status === 403 ? 'FORBIDDEN' : out.status === 404 ? 'NOT_FOUND' : 'BAD_REQUEST', { message: out.message });
         return c.json({ ok: true });
       }),
-      completeLink: createAuthEndpoint('/herc/link/complete', { method: 'POST', body: z.object({ token: z.string(), password: z.string() }) }, async (c) => {
+      completeLink: createAuthEndpoint('/herc/link/complete', { method: 'POST', body: z.object({ token: z.string(), password: z.string(), firstName: z.string().optional(), lastName: z.string().optional() }) }, async (c) => {
         const { token, password } = c.body;
         if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) throw new APIError('BAD_REQUEST', { message: `A password has ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.` });
         const link = liveLink(token);
@@ -304,6 +310,10 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         // Hashing runs the breached-password check: a refused password leaves the link unused.
         const hash = await c.context.password.hash(password);
         const known = await byEmail(link.email);
+        // The names count only when this makes the account; for an existing one they are neither read nor checked.
+        const given = known ? [] : [cleanPart(c.body.firstName, 'first'), cleanPart(c.body.lastName, 'last')];
+        const bad = given.find((x) => !x.ok);
+        if (bad) throw new APIError('BAD_REQUEST', { message: `${bad.field === 'first' ? 'First name' : 'Last name'} ${bad.reason}.`, field: bad.field });
         if (known && gate.suspended?.(known.id)) throw new APIError('FORBIDDEN', { message: 'This account is suspended' });
         if (!known && !allowed(link.email)) throw new APIError('FORBIDDEN', { message: 'This email domain is not allowed here' });
         if (!known && full()) throw new APIError('FORBIDDEN', { message: FULL });
@@ -312,6 +322,11 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
           // A new account is made by the same hooks as any other (domain, cap, accounts per caller address).
           const user = known ?? await internal.createUser({ email: link.email, emailVerified: true, name: link.email.split('@')[0] }, { method: 'link' });
           await putHash(user.id, hash);
+          // Only a new account takes the names typed on this page: someone choosing a new password for an existing one changes nothing else.
+          if (!known) {
+            const [first, last] = given.map((x) => x.value), show = defaultShow({ first, last });
+            if (first || last) { db.prepare('UPDATE "user" SET firstName = ?, lastName = ?, nameShow = ?, name = COALESCE(?, name) WHERE id = ?').run(first, last, show, show ? shownAs({ first, last }, show) : null, user.id); user.name = show ? shownAs({ first, last }, show) : user.name; }
+          }
           if (known) await endSessions(user.id);
           const session = await internal.createSession(user.id);
           await setSessionCookie(c, { session, user });
@@ -332,14 +347,14 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       scopes: ['openid', 'email', 'profile'], pkce: true, requireIdTokenVerification: true,
       // Only the "email" claim counts. Some providers (Entra ID) never say whether it is verified:
       // OIDC_TRUST_EMAIL=1 vouches for a directory whose addresses your company controls.
-      mapProfileToUser: (p) => ({ name: p.name || p.email, ...(config.oidc.trustEmail ? { emailVerified: true } : {}) }),
+      mapProfileToUser: (p) => ({ name: p.name || p.email, ...profileNames(p), ...(config.oidc.trustEmail ? { emailVerified: true } : {}) }),
     }] : []),
     // "Sign in with Claude" (beta). It only identifies the person: it gives no use of their Claude plan.
     ...(config.claude ? [{
       providerId: 'claude', name: 'Claude', clientId: config.claude.clientId, clientSecret: config.claude.clientSecret,
       discoveryUrl: `${CLAUDE_ISSUER}/.well-known/openid-configuration`, authentication: 'post',
       scopes: ['openid', 'email', 'profile'], pkce: true, requireIdTokenVerification: true,
-      mapProfileToUser: (p) => ({ name: p.name || p.email }),
+      mapProfileToUser: (p) => ({ name: p.name || p.email, ...profileNames(p) }),
     }] : []),
   ];
 
@@ -356,8 +371,16 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
     emailAndPassword: { enabled: passwordSignIn, disableSignUp: true, minPasswordLength: MIN_PASSWORD, maxPasswordLength: MAX_PASSWORD, password: { hash: (p) => hashPassword(p, config.argon2), verify: verifyPassword } },
     // Counted per address of the caller; the server sets x-forwarded-for itself (see server.js).
     rateLimit: { enabled: !config.local, customStorage: { consume: async (key, { window, max }) => { const ok = counters.ok(key, max, window * 1000); return { allowed: ok, retryAfter: ok ? null : window }; } }, window: 60, max: 100, customRules: { '/sign-in/social': { window: 60, max: 60 }, '/sign-in/email': { window: 60, max: 10 }, '/herc/link': { window: 600, max: 10 }, '/herc/link/complete': { window: 60, max: 20 } } },
-    socialProviders: config.google ? { google: { ...config.google, prompt: 'select_account' } } : {},
+    socialProviders: config.google ? { google: { ...config.google, prompt: 'select_account', mapProfileToUser: (p) => profileNames(p) } } : {},
     onAPIError: { errorURL: `${url}/login` },
+    // How a person appears (decision 0033). only POST /api/account/name writes the username and the choice; a provider's profile and the new-account password page may write first and last name.
+    user: { additionalFields: {
+      // Open to a provider's profile (which Better Auth only reads for fields with input on): email sign-up is off and /update-user answers 404, so no request body reaches them.
+      firstName: { type: 'string', required: false },
+      lastName: { type: 'string', required: false },
+      username: { type: 'string', required: false, input: false },
+      nameShow: { type: 'string', required: false, input: false },
+    } },
     databaseHooks: {
       user: {
         create: {
@@ -411,7 +434,8 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         }
         if (held) throw new APIError('FORBIDDEN', { message: 'a token cannot do this' });
         // Passwords change in one place, the Account page, which counts a wrong current password like a failed sign-in.
-        if (['/change-password', '/set-password', '/verify-password'].includes(c.path)) throw new APIError('NOT_FOUND', { message: 'Not found' });
+        // Names change in one place too: POST /api/account/name checks them. The library's own rename route checks nothing.
+        if (['/change-password', '/set-password', '/verify-password', '/update-user'].includes(c.path)) throw new APIError('NOT_FOUND', { message: 'Not found' });
       }),
       after: createAuthMiddleware(async (c) => {
         // A session's token is its bearer credential: no answer lists it, to anyone, so that one stolen session cannot lead to the others.
@@ -460,6 +484,8 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
   await (await getMigrations(auth.options)).runMigrations();
   // Before personal tokens a terminal signed in with a session of its own, recorded in herc_device_session. Those end at this deploy: terminals sign in again with pherc login.
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'herc_device_session'").get()) db.exec('DELETE FROM session WHERE token IN (SELECT token FROM herc_device_session); DROP TABLE herc_device_session');
+  // SQLite cannot add a UNIQUE column to a table that exists, so the index is made here; a username is stored lower case, and empty ones are NULL, which an index lets repeat.
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS user_username_unique ON "user"(username)');
   const ctx = await auth.$context;
   // Repair once at start: names saved blank get the default, and `repaired` lets the server fix the copy it keeps for people who never sign in again.
   const repaired = db.prepare(`SELECT id, email FROM "user" WHERE trim(name) = ''`).all().map((u) => ({ id: u.id, name: shownName(u) }));
@@ -598,6 +624,30 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
       const withPassword = new Set(db.prepare("SELECT userId FROM account WHERE providerId = 'credential'").all().map((r) => r.userId));
       return db.prepare('SELECT id, email, name, emailVerified, createdAt FROM "user" ORDER BY createdAt, id').all()
         .map((u) => ({ id: u.id, email: u.email, name: shownName(u), confirmed: !!u.emailVerified, password: withPassword.has(u.id), createdAt: new Date(u.createdAt).getTime() }));
+    },
+    /** What the person entered for how they appear: {first, last, username, show}, all null for an account that never chose. */
+    nameFields(userId) {
+      const r = db.prepare('SELECT firstName, lastName, username, nameShow FROM "user" WHERE id = ?').get(userId);
+      return { first: r?.firstName ?? null, last: r?.lastName ?? null, username: r?.username ?? null, show: r?.nameShow ?? null };
+    },
+    /** Names of the agent tokens people hold, which no username may take. */
+    agentTokenNames: () => db.prepare("SELECT DISTINCT name FROM herc_token WHERE kind = 'agent'").all().map((r) => r.name),
+    /**
+     * Save how the signed-in person appears. The sign-in name becomes the chosen form, so the copy the server reads on each request
+     * reaches every page. Nothing is saved when a field is refused; `reserved` says whether a username belongs to an agent.
+     */
+    async setName(userId, input, { reserved } = {}) {
+      const out = checkName(input, { reserved });
+      if (!out.ok) return { ok: false, reason: 'invalid', field: out.field, message: `${{ first: 'First name', last: 'Last name', username: 'Username', show: 'Show my name as' }[out.field]} ${out.reason}.` };
+      try {
+        const taken = out.username && db.prepare('SELECT 1 FROM "user" WHERE username = ? AND id <> ?').get(out.username, userId);
+        if (taken) throw new Error('UNIQUE');
+        db.prepare('UPDATE "user" SET firstName = ?, lastName = ?, username = ?, nameShow = ?, name = ?, updatedAt = ? WHERE id = ?').run(out.first, out.last, out.username, out.show, out.name, new Date(now()).toISOString(), userId);
+      } catch (e) {
+        if (/UNIQUE/i.test(String(e?.message))) return { ok: false, reason: 'taken', field: 'username', message: 'Username is not available.' };
+        throw e;
+      }
+      return { ok: true, first: out.first, last: out.last, username: out.username, show: out.show, name: out.name };
     },
     async signOutEverywhere(userId) { await endSessions(userId); },
     async deleteAccount(userId) {

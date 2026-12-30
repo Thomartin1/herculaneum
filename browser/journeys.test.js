@@ -104,6 +104,45 @@ test('clicking a block opens a comment on it, and the posted comment shows on th
   await context.close();
 });
 
+test('Account: a person enters first name, last name and username, picks how they appear, and the owner reads that form on their comment', needsClicks, async () => {
+  const doc = await newDoc('journey: your name');
+  const { page, frame, context } = await openAs('commenter@bench.test', doc);
+  await page.goto(`${scratch.base}/account`);
+  await page.getByRole('heading', { name: 'Your name' }).waitFor(WAIT);
+  await page.locator('#first-name').fill('Camille');
+  await page.locator('#last-name').fill('Moreau');
+  await page.locator('#username').fill('varro');
+  await page.getByLabel('Full name (first, then last)').check();
+  await page.getByRole('button', { name: 'Save my name' }).click();
+  await page.locator('#name-err', { hasText: 'Username is not available.' }).waitFor(WAIT);
+  assert.equal(await page.locator('#username').getAttribute('aria-invalid'), 'true');
+  await page.locator('#username').fill('Camille.M');
+  const saved = page.waitForResponse((r) => r.url().endsWith('/api/account/name') && r.status() === 200, WAIT);
+  await page.getByRole('button', { name: 'Save my name' }).click();
+  await saved;
+  await page.locator('#name-ok', { hasText: 'Your name is saved.' }).waitFor(WAIT);
+  assert.match(await page.locator('main.mid > p').first().innerText(), /Camille Moreau/, 'the account page names them by the chosen form');
+  assert.equal(await page.locator('#username').inputValue(), 'camille.m');
+
+  await page.goto(`${scratch.base}/d/${doc}`);
+  const block = firstBlock(frame);
+  await block.waitFor(WAIT);
+  await clickInFrame(page, block);
+  await page.getByLabel('New comment').fill('Une question sur ce passage.');
+  const posted = page.waitForResponse((r) => /\/comments$/.test(r.url()) && r.request().method() === 'POST', WAIT);
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await posted;
+
+  const seen = await openAs('owner@bench.test', doc);
+  await seen.page.getByRole('button', { name: /^comments/ }).click();
+  const card = seen.page.locator('.card', { hasText: 'Une question sur ce passage.' });
+  await card.waitFor(WAIT);
+  assert.match(await card.innerText(), /Camille Moreau/);
+  assert.doesNotMatch(await card.innerText(), /camille\.m\b|commenter@/);
+  await seen.context.close();
+  await context.close();
+});
+
 /** An agent signed in for the person using `page`, through the approval page; answers get and post that send its bearer token. */
 async function signInAgent(page, name) {
   const send = (method, p, body, headers = {}) => fetch(scratch.base + p, { method, headers: { 'content-type': 'application/json', ...headers }, body: method === 'POST' ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));

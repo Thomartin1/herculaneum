@@ -49,7 +49,44 @@ function Tokens({ onError }) {
   );
 }
 
-export function Account({ who, theme, password = false, hasPassword = false, link = false, deletable = false, tokens = false }) {
+const SHOWS = [['first', 'First name'], ['full', 'Full name (first, then last)'], ['username', 'Username']];
+
+/** How others read this person everywhere: header, comments, history, proposals, people lists and notices. Nothing changes until it is saved. */
+function YourName({ fields }) {
+  const [first, setFirst] = useState(fields.first ?? '');
+  const [last, setLast] = useState(fields.last ?? '');
+  const [username, setUsername] = useState(fields.username ?? '');
+  const [show, setShow] = useState(fields.show ?? '');
+  const [bad, setBad] = useState('');
+  const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
+  useEffect(() => { if (sessionStorage.getItem('name-saved')) { sessionStorage.removeItem('name-saved'); setOk('Your name is saved.'); } }, []);
+  async function save(ev) {
+    ev.preventDefault(); setErr(''); setOk(''); setBad('');
+    const r = await postJson('/api/account/name', { first, last, username, show });
+    if (!r.ok) { setBad(r.b.field ?? ''); return setErr(r.b.message || r.b.error || 'Could not save your name.'); }
+    // The header reads the name from the server's copy of the session, so the page loads again to show the saved one.
+    sessionStorage.setItem('name-saved', '1'); location.reload();
+  }
+  const flag = (f) => (bad === f ? { 'aria-invalid': true } : {});
+  return (
+    <section id="your-name"><h3>Your name</h3>
+      <p><small>Other people see only the form you pick below, never the other two. Your email address stays hidden from them, except from the owner of a document you are in.</small></p>
+      <form onSubmit={save}>
+        <p><label>First name <input id="first-name" autoComplete="given-name" maxLength={40} value={first} onChange={(ev) => setFirst(ev.target.value)} {...flag('first')} /></label></p>
+        <p><label>Last name <input id="last-name" autoComplete="family-name" maxLength={40} value={last} onChange={(ev) => setLast(ev.target.value)} {...flag('last')} /></label></p>
+        <p><label>Username <input id="username" autoComplete="username" maxLength={30} spellCheck={false} autoCapitalize="none" value={username} onChange={(ev) => setUsername(ev.target.value)} {...flag('username')} /></label><br />
+          <small>3 to 30 of a to z, 0 to 9, dot, dash and underscore. It is not used to sign in.</small></p>
+        <fieldset><legend>Show my name as</legend>
+          {SHOWS.map(([v, label]) => <label key={v} className="choice"><input type="radio" name="show" value={v} checked={show === v} onChange={() => setShow(v)} />{label}</label>)}
+        </fieldset>
+        <p><button className="primary" id="save-name">Save my name</button></p>
+        <p id="name-err" className="bad" role="alert">{err}</p><p id="name-ok" role="status">{ok}</p>
+      </form></section>
+  );
+}
+
+export function Account({ who, theme, nameFields = null, password = false, hasPassword = false, link = false, deletable = false, tokens = false }) {
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
   const [current, setCurrent] = useState('');
@@ -75,6 +112,7 @@ export function Account({ who, theme, password = false, hasPassword = false, lin
     <>
       <Header who={who} theme={theme} />
       <main className="mid"><h2>Your account</h2><p>{who.name}<br /><small>{who.email ?? ''}</small></p>
+        {nameFields ? <YourName fields={nameFields} /> : null}
         <h3>Theme</h3><p><label>Look of the pages in this browser <ThemeMenu theme={theme} /></label></p>
         {password ? <><h3>{hasPassword ? 'Change your password' : 'Set a password'}</h3>
           {!hasPassword && link

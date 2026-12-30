@@ -29,8 +29,8 @@ async function openAs(sc, who, url, options = {}) {
 }
 
 const SCRIPTED = '<!doctype html><meta charset="utf-8"><p id="m">before the script</p><script>document.getElementById("m").textContent = "the script ran"</script>';
-// Chrome 152 and later keeps a document's scripts; every other browser gets the sealed copy, whose text is all there is.
-const EXPECTED_TEXT = ENGINE === 'chrome' ? 'the script ran' : 'before the script';
+// Chrome 152 and later runs the document's script itself; every other browser runs it in the contained engine, whose runner this frame loads from its own site.
+const EXPECTED_TEXT = 'the script ran';
 
 test('the viewer and the read-only link page load their frame from the second domain, with no cookie, and the document shows in it', async () => {
   const made = await owner.post('/api/docs', { title: 'journey: frame domain', html: SCRIPTED });
@@ -41,8 +41,11 @@ test('the viewer and the read-only link page load their frame from the second do
     const context = await browser.newContext();
     if (place === 'viewer') await context.addCookies(owner.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
     const page = await context.newPage();
-    const asked = [];
-    page.on('request', (r) => { if (r.resourceType() === 'document' && new URL(r.url()).host === frameHost) asked.push(r); });
+    const asked = [], runner = [];
+    page.on('request', (r) => {
+      if (r.resourceType() === 'document' && new URL(r.url()).host === frameHost) asked.push(r);
+      if (new URL(r.url()).pathname === '/assets/runner.js') runner.push(new URL(r.url()).host);
+    });
     await page.goto(url);
     const frame = page.frameLocator('iframe').first();
     await frame.locator('#m').filter({ hasText: EXPECTED_TEXT }).waitFor(WAIT);
@@ -50,6 +53,8 @@ test('the viewer and the read-only link page load their frame from the second do
     assert.ok(sub, `the ${place}'s frame is on ${frameHost}, not on the app's own address`);
     assert.notEqual(new URL(sub.url()).hostname, new URL(page.url()).hostname, 'two names that are different sites');
     assert.ok(asked.length > 0);
+    // Intent: the runner comes from the frame domain itself (a redirect to the app would lose its ?v= query), and only where the browser needs it.
+    assert.deepEqual(runner, ENGINE === 'chrome' ? [] : [frameHost], `${place}: where the runner was fetched from`);
     for (const r of asked) assert.equal((await r.allHeaders()).cookie, undefined, `${place}: the frame request carries no cookie`);
     if (place === 'viewer') assert.match(sub.url(), /[?&]ft=/, 'the viewer\'s frame carries a frame token');
     else assert.doesNotMatch(sub.url(), /[?&]ft=/, 'a read-only link keeps its link token alone');

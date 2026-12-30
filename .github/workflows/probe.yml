@@ -8,11 +8,11 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        leg: [cache-kept, cache-cleared, cache-off]
+        leg: [cleared-warm, ci-cleared-warm-a, ci-cleared-warm-b, ci-cleared-cold]
     name: ${{ matrix.leg }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,13 +24,21 @@ jobs:
       - run: npm ci
       - run: npx playwright-core install --with-deps --no-shell webkit
       - run: node -e "import('./scripts/build.js').then((m) => m.buildApp())"
-      - name: a new WebKit and server for each round, no warm-up
+      - name: a new WebKit and server for each round, shader cache cleared, warmed up
+        if: matrix.leg == 'cleared-warm'
         run: |
-          ls -la ~/.cache || true
-          for i in 1 2 3 4 5 6 7 8; do
-            if [ "${{ matrix.leg }}" = cache-cleared ]; then rm -rf ~/.cache/mesa_shader_cache*; fi
-            if [ "${{ matrix.leg }}" = cache-off ]; then export MESA_SHADER_CACHE_DISABLE=true; fi
-            HERC_BROWSER=webkit HERC_PROBE_ROUNDS=1 HERC_PROBE_LABEL=${{ matrix.leg }}-$i node --test browser/probe-webkit.test.js 2>&1 | grep -E '^PROBE|^ℹ (pass|fail)'
-            echo "cache after round $i:"; du -s ~/.cache/* 2>/dev/null || true
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            rm -rf ~/.cache/mesa_shader_cache*
+            HERC_BROWSER=webkit HERC_PROBE_ROUNDS=1 HERC_PROBE_WARM=1 HERC_PROBE_LABEL=cleared-warm-$i node --test browser/probe-webkit.test.js 2>&1 | grep -E '^PROBE|^ℹ (pass|fail)'
           done
-          glxinfo -B 2>/dev/null | head -5 || true
+      - name: the WebKit files as check.yml runs them, without the warm-up
+        if: matrix.leg == 'ci-cleared-cold'
+        run: sed -i "/await warmUp(browser, scratch, owner);/d" browser/motions.test.js browser/extra.test.js && git diff --stat
+      - name: the WebKit files as check.yml runs them, shader cache cleared before each of eight rounds
+        if: startsWith(matrix.leg, 'ci-')
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            rm -rf ~/.cache/mesa_shader_cache*
+            echo "AS-CI round $i $(date -u +%T)"
+            npm run test:browser -- webkit 2>&1 | grep -E '^(✖|ℹ (pass|fail|duration_ms))|AssertionError|test at ' || true
+          done

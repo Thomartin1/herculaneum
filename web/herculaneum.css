@@ -79,6 +79,8 @@ h3{font-size:15px;margin:22px 0 4px}
 .lookswitch{display:inline-flex;flex:none;margin:0 -6px}.lookswitch button{font-size:11px;padding:2px 5px;border-radius:0;white-space:nowrap}.lookswitch button+button{margin-left:-1px}.lookswitch button:first-child{border-radius:var(--r) 0 0 var(--r)}.lookswitch button:last-child{border-radius:0 var(--r) var(--r) 0}.lookswitch .li{display:none}
 @media(max-width:1500px){.lookswitch.icons .lt{display:none}.lookswitch.icons .li{display:inline}}
 .lookswitch button[aria-pressed=true]{background:color-mix(in srgb,currentColor 18%,transparent);font-weight:600;position:relative}
+/* The header rule below clears every header button's background; the picked part keeps its tint, which is all that marks it where only symbols are drawn. */
+:root header .lookswitch button[aria-pressed=true]{background:color-mix(in srgb,currentColor 18%,transparent)}
 .wordmark{font-weight:700;line-height:1.2}.wordmark .lk{display:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 

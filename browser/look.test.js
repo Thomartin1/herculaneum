@@ -73,6 +73,9 @@ test('a light document turns dark and back at once, with no reload, and the choi
   assert.ok(dark.filter === FLIP);
   await until(() => ctx.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--doc-bg').trim()), (v) => v === 'rgb(0, 0, 0)', 'the surround takes the shown colour');
   assert.equal(await cookie(ctx), 'dark');
+  // The picked part has to show on screen: where only symbols are drawn, its tint is the only mark.
+  const tints = await switchOf(ctx).locator('button').evaluateAll((l) => l.map((b) => getComputedStyle(b).backgroundColor));
+  assert.ok(tints[2] !== tints[0] && tints[2] !== tints[1] && tints[0] === tints[1], `only the picked part is tinted: ${tints}`);
   assert.equal(await ctx.page.evaluate(() => window.__same), true, 'the page was not reloaded');
   assert.equal(await ctx.page.locator('#frame').evaluate((el) => el.style.colorScheme), '', 'the frame element keeps its colour scheme: a different one paints an opaque canvas outside the filter');
   await shot(ctx, 'viewer-note-dark');

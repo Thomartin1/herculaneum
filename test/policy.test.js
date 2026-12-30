@@ -162,7 +162,7 @@ test('Chrome-family browsers keep the document\'s scripts only from Chromium 152
   const s = await boot();
   try {
     const me = await s.signIn('ana@example.com');
-    const made = await me.post('/api/docs', { title: 'T', html: '<link rel="preconnect" href="//a.example"><p>hi</p>' });
+    const made = await me.post('/api/docs', { title: 'T', html: '<link rel="preconnect" href="//a.example"><p>hi</p><script>var a = 1;</script>' });
     const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
     const get = async (ua) => { const r = await fetch(`${link}/frame`, { headers: { ...FRAMED, ...(ua ? { 'sec-ch-ua': ua } : {}) } }); return { csp: directives(r.headers.get('content-security-policy'))['script-src'], body: await r.text() }; };
     for (const ua of [CHROME_152, EDGE_153]) { const r = await get(ua); assert.equal(r.csp, "'unsafe-inline'", ua); assert.match(r.body, /rel="preconnect"/, 'Chrome keeps the markup as written'); assert.doesNotMatch(r.body, /runner\.js/, 'Chrome has its native route, no runner'); }
@@ -258,5 +258,15 @@ test('the runner is one public, versioned asset: served without a cookie, cached
     assert.match(res.headers.get('content-type'), /^text\/javascript/);
     const css = await fetch(`${s.base}/assets/herculaneum.css`);
     assert.equal(css.headers.get('cross-origin-resource-policy'), 'same-origin', 'the other files keep it');
+  } finally { s.close(); }
+});
+
+test('a sealed frame carries the runner only when its document has something that runs', async () => {
+  const s = await boot();
+  try {
+    const me = await s.signIn('ana@example.com');
+    const frameOf = async (html) => { const made = await me.post('/api/docs', { title: 'T', html }); const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body; return (await fetch(`${link}/frame`, { headers: FRAMED })).text(); };
+    assert.doesNotMatch(await frameOf('<p>A plain note with the text &lt;script&gt; in it.</p>'), /runner\.js/);
+    for (const html of ['<p>x</p><script>var a = 1;</script>', '<button onclick="go()">x</button>', '<a href="javascript:go()">x</a>']) assert.match(await frameOf(html), /runner\.js/, html);
   } finally { s.close(); }
 });

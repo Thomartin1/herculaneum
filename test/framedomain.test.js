@@ -141,7 +141,7 @@ test('a frame token is refused when it is old, for another document or view, for
   } finally { f.close(); }
 });
 
-test('the frame domain answers frames and sends every other path to the app, with no query and no cookie', async () => {
+test('the frame domain answers frames and the runner, and sends every other path to the app, with no query and no cookie', async () => {
   const f = await framed();
   try {
     const app = `http://127.0.0.1:${f.s.port}`;

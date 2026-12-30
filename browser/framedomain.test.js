@@ -97,8 +97,8 @@ test('when the server cannot give the frame address, the viewer says the documen
 
 // What Firefox gains: a frame on another site runs in a process of its own (release Firefox 162 in the lab: 15 ms against 2,000 ms). Release Firefox isolates by site;
 // Playwright's build ships with that off, so this journey turns it on (fission.webContentIsolationStrategy 1), which is Firefox's own default setting.
-// The document's own script is off in Firefox (sealed policy), so the journey takes the policy header off the frame's response to let the busy loop run:
-// it measures the process boundary, not the policy. The frame tells the page when its loop is over, since Playwright cannot see a frame in another process.
+// The runner would stop a busy loop at its 1 s budget and cannot post to the parent, so the journey takes the policy header off the frame's response: the document's
+// own script then runs in the browser as written, and the journey measures the process boundary, not the runner. The frame tells the page when its loop is over, since Playwright cannot see a frame in another process.
 const BUSY = '<!doctype html><meta charset="utf-8"><p>a busy document</p><script>setTimeout(function () { var end = Date.now() + 2000; while (Date.now() < end) {} parent.postMessage("looped", "*") }, 600)</script>';
 
 async function longestFreeze(sc, who) {

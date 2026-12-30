@@ -680,10 +680,10 @@ const webkitPids = () => new Set(execFileSync('/bin/ps', ['-axo', 'pid=,command=
 // Firefox as installed starts speculative DNS and connections (dns-prefetch, preconnect); Playwright turns them off, which would make the check prove nothing.
 const FIREFOX_SPECULATIVE = { 'network.dns.disablePrefetch': false, 'network.dns.disablePrefetchFromHTTPS': false, 'network.http.speculative-parallel-limit': 6, 'network.predictor.enabled': true, 'network.prefetch-next': true };
 
-test('outside Chrome-family browsers a document\'s script runs in the runner and cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', { skip: NATIVE && 'Chrome has its own journey above' }, async (t) => {
+async function runnerPhoningHome(t, sc, own) {
   const lan = lanAddress();
   assert.ok(lan, 'this computer needs a network address: Firefox sends WebRTC to a STUN server only from a non-loopback interface, and the document opened outside Herculaneum must reach it');
-  const integrity = await bridgeHash(scratch, owner);
+  const integrity = await bridgeHash(sc, own);
   const places = ['viewer', 'link', 'outside'];
   const ports = {};
   for (const p of places) ports[p] = await loopbackPorts(lan);
@@ -694,9 +694,9 @@ test('outside Chrome-family browsers a document\'s script runs in the runner and
   const dnsLog = path.join(dir, 'mdns.log');
   let context, logger;
   try {
-    const doc = await newDoc('journey: phoning home', phoningHome('viewer', ports.viewer, lan, integrity));
-    const linked = await owner.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, lan, integrity) });
-    const { link } = (await owner.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
+    const doc = await newDoc('journey: phoning home', phoningHome('viewer', ports.viewer, lan, integrity), sc, own);
+    const linked = await own.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, lan, integrity) });
+    const { link } = (await own.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
     assert.ok(link, 'the owner gets a read-only link');
 
     // Looked-up names: Firefox logs each host it resolves; WebKit's own network process asks mDNSResponder, whose log (macOS) names its client process.
@@ -709,10 +709,21 @@ test('outside Chrome-family browsers a document\'s script runs in the runner and
       ? firefox.launchPersistentContext(path.join(dir, 'profile'), { headless: true, firefoxUserPrefs: FIREFOX_SPECULATIVE, env: { ...process.env, MOZ_LOG: 'nsHostResolver:5', MOZ_LOG_FILE: mozLog } })
       : webkit.launchPersistentContext(path.join(dir, 'profile'), { headless: true });
     context = await launch;
-    const me = await scratch.signIn('owner@bench.test');
-    await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
+    const me = await sc.signIn('owner@bench.test');
+    await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: sc.base })));
+    // With frames from a second domain the browser must look up that one name to load the frame, whatever the document does: a plain document read first names it,
+    // and the phoning-home pages may look up nothing more.
+    let controlEnds = 0;
+    if (sc.frameDomain && darwin && logger) {
+      const calm = await newDoc('journey: control', '<p>nothing to send</p>', sc, own);
+      const page = await context.newPage();
+      await page.goto(`${sc.base}/d/${calm}`);
+      await page.frameLocator('iframe').locator('p').waitFor(WAIT);
+      await new Promise((r) => setTimeout(r, 1500));
+      controlEnds = fs.statSync(dnsLog).size;
+    }
     const ran = {}, refused = {};
-    for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link]]) {
+    for (const [place, url] of [['viewer', `${sc.base}/d/${doc}`], ['link', link]]) {
       const page = await context.newPage();
       await page.goto(url);
       const out = page.frameLocator('iframe').locator('#out');
@@ -751,7 +762,10 @@ test('outside Chrome-family browsers a document\'s script runs in the runner and
       const lookups = (text) => text.split('\n').flatMap((l) => { const m = l.match(/(?:START -- qname|getaddrinfo start -- .*hostname): <mask\.hash: '([^']+)'>.*client pid: (\d+) \(/); return m && wkAll.has(m[2]) ? [m[1]] : []; });
       const cut = Buffer.from(log).subarray(0, insideEnds).toString().length;
       assert.ok(lookups(log.slice(cut)).length > 0, 'outside Herculaneum, WebKit asks the system resolver for the document\'s names');
-      assert.deepEqual(lookups(log.slice(0, cut)), [], 'WebKit looks up no name for the viewer, the link page or the document\'s own address');
+      const cutOf = (n) => Buffer.from(log).subarray(0, n).toString().length;
+      const allowed = new Set(sc.frameDomain ? lookups(log.slice(0, cutOf(controlEnds))) : []);
+      assert.equal(allowed.size, sc.frameDomain ? 1 : 0, 'a plain document looks up the frame domain\'s name and nothing else');
+      assert.deepEqual(lookups(log.slice(0, cut)).filter((n) => !allowed.has(n)), [], 'WebKit looks up no name for the viewer, the link page or the document\'s own address, beyond the frame domain\'s');
     } else {
       t.skip('WebKit\'s name-lookup check reads the macOS resolver log (mDNSResponder); the other checks of this journey ran and passed');
     }
@@ -762,6 +776,15 @@ test('outside Chrome-family browsers a document\'s script runs in the runner and
     for (const p of places) ports[p].close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// `sc` is the scratch server and `own` its owner: the same promise is kept on the app's own address and when the frames come from a second domain.
+test('outside Chrome-family browsers a document\'s script runs in the runner and cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', { skip: NATIVE && 'Chrome has its own journey above' }, (t) => runnerPhoningHome(t, scratch, owner));
+
+// Intent (HERC-249 part frame-domain): with HERC_FRAME_DOMAIN set, the production setup, the runner served there still sends nothing out.
+test('outside Chrome-family browsers a document\'s script in the runner sends nothing out in the viewer, on its read-only link or at its own address when the frames come from a second domain', { skip: NATIVE && 'Chrome has its own journey above' }, async (t) => {
+  const sc = await startScratch({ frameDomain: 'localhost', seed: false });
+  try { await runnerPhoningHome(t, sc, await sc.signIn('owner@bench.test', 'Owner')); } finally { await sc.stop(); }
 });
 
 // Upload a page (backlog F46). The pages are benchmark documents 01 (plain note), 23 (Chart.js report) and 20 (hostile input).

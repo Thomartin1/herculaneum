@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
 import { needsClicks } from './webkit-clicks.js';
+import { warmUp } from './warm-up.js';
 import { startScratch } from '../scripts/try.js';
 import { said, waitSaid } from './said.js';
 
@@ -28,6 +29,7 @@ before(async () => {
   owner = await scratch.signIn('owner@bench.test', 'Owner');
   editor = await scratch.signIn('editor@bench.test', 'Editor');
   browser = await LAUNCH[ENGINE]();
+  if (ENGINE === 'webkit') await warmUp(browser, scratch, owner);
   // Chrome's emulated reduced motion never reaches a sandboxed frame in its own process; the launch flag does.
   stillBrowser = CHROME ? await launchChrome({ args: ['--force-prefers-reduced-motion'] }) : browser;
   if (RECORD) fs.mkdirSync(RECORD, { recursive: true });

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
 import { startScratch } from '../scripts/try.js';
+import { warmUp } from './warm-up.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REVIEW = fs.readFileSync(path.join(ROOT, 'examples', 'review.html'), 'utf8');
@@ -16,6 +17,7 @@ const ENGINE = process.env.HERC_BROWSER || 'chrome';
 const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
 const ROUNDS = Number(process.env.HERC_PROBE_ROUNDS || 3);
 const LABEL = process.env.HERC_PROBE_LABEL || 'probe';
+const FRESH = !!process.env.HERC_PROBE_FRESH, WARM = !!process.env.HERC_PROBE_WARM;
 let scratch, browser, owner, editor;
 
 before(async () => {
@@ -23,6 +25,7 @@ before(async () => {
   owner = await scratch.signIn('owner@bench.test', 'Owner');
   editor = await scratch.signIn('editor@bench.test', 'Editor');
   browser = await LAUNCH[ENGINE]();
+  if (WARM && !FRESH) { const t = Date.now(); await warmUp(browser, scratch, owner); say({ probe: 'warm', ms: Date.now() - t }); }
 });
 after(async () => { await browser?.close(); await scratch?.stop(); });
 
@@ -103,6 +106,8 @@ const say = (o) => console.log(`PROBE ${JSON.stringify({ label: LABEL, engine: E
 
 for (let round = 1; round <= ROUNDS; round++) {
   test(`probe b round ${round}`, async () => {
+    if (FRESH && round > 1) { await browser.close(); browser = await LAUNCH[ENGINE](); }
+    if (FRESH && WARM) { const t = Date.now(); await warmUp(browser, scratch, owner); say({ probe: 'warm', round, ms: Date.now() - t }); }
     const doc = await newDoc(`probe b ${round}`); await revise(doc, 'Second revision text.'); await revise(doc, 'Third revision text.');
     const c = await openAs('owner@bench.test', `/d/${doc}`);
     await loaded(c);

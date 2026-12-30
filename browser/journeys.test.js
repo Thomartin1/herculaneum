@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome, launchChromeProfile } from './launch.js';
 import { clickInFrame, pointInFrame } from './frame-click.js';
+import { needsClicks } from './webkit-clicks.js';
 import { startScratch, signIn } from '../scripts/try.js';
 import { startServer } from '../src/server.js';
 import { authConfig } from '../src/auth.js';
@@ -34,23 +35,6 @@ const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ h
 // A document's own scripts run only in Chrome-family browsers (README, Viewer): the other engines get a sealed policy.
 const SCRIPTS_RUN = ENGINE === 'chrome';
 const needsScripts = { skip: !SCRIPTS_RUN && 'the document\'s own scripts do not run outside Chrome-family browsers' };
-
-// Playwright's WebKit on macOS (1.65 and later) sends every mouse event to the wrong place while the display is asleep
-// (microsoft/playwright#44960): a click then times out on "<html> intercepts pointer events" or misses its target in the frame.
-// One click on a bare page says where clicks arrive; when they miss, the journeys that click are skipped with that reason,
-// and those that do not click still run. Firefox and Chrome are not affected.
-async function webkitClickMiss() {
-  const probe = await LAUNCH.webkit();
-  try {
-    const page = await probe.newPage();
-    await page.evaluate(() => addEventListener('mousedown', (e) => { window.arrived = `${e.clientX},${e.clientY}`; }));
-    await page.mouse.click(240, 120);
-    const arrived = await page.evaluate(() => window.arrived ?? 'nowhere in the page');
-    return arrived === '240,120' ? null : arrived;
-  } finally { await probe.close(); }
-}
-const MISSED = ENGINE === 'webkit' ? await webkitClickMiss() : null;
-const needsClicks = { skip: MISSED !== null && `Playwright's WebKit sends clicks to the wrong place on macOS while the display is asleep (microsoft/playwright#44960): a click sent to 240,120 arrived at ${MISSED}` };
 
 before(async () => {
   scratch = await startScratch();
@@ -1096,7 +1080,7 @@ test('a document that sets its own background gives it to the viewer\'s header a
 });
 
 // README, the document's colour: the side panel keeps the theme's colours, the same as on a document that sets no background.
-test('on a document that sets its own background the side panel keeps the theme\'s background and ink in every theme, and the keyboard focus ring reads on it', async () => {
+test('on a document that sets its own background the side panel keeps the theme\'s background and ink in every theme, and the keyboard focus ring reads on it', needsClicks, async () => {
   const doc = await newDoc('journey: paper panel', PAPER());
   const plain = await newDoc('journey: plain panel', '<!doctype html><title>plain</title><p>text</p>');
   for (const theme of ['fresco-light', 'fresco-dark', 'minimal']) {

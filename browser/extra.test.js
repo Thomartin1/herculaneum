@@ -1,5 +1,6 @@
 // The extra motions of HERC-91 (options o to v, x and z that the captain picked), one journey each, and one with reduced motion.
-// They run in Chrome for Testing, and again in Firefox and WebKit (HERC_BROWSER). A move is seen the way a person sees it: a position, size or opacity is read
+// They run in Chrome for Testing, and again in Firefox and WebKit (HERC_BROWSER); in WebKit on a Mac whose display is asleep, the journeys that click, hover
+// or drag are skipped (browser/webkit-clicks.js). A move is seen the way a person sees it: a position, size or opacity is read
 // while the move runs, so a cut (one value) and a spring (many values in between) are told apart. HERC_RECORD=<folder> records each journey as a .webm.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
+import { needsClicks } from './webkit-clicks.js';
 import { startScratch } from '../scripts/try.js';
 import { said, waitSaid } from './said.js';
 
@@ -166,7 +168,7 @@ test('o: a person who opens a document for the first time sees nothing glow, and
 });
 
 // ---- p. the Live pill ----
-test('p: the Live pill says what the poll brought, shrinks back, and opens it when pressed', async () => {
+test('p: the Live pill says what the poll brought, shrinks back, and opens it when pressed', needsClicks, async () => {
   const doc = await newDoc('extra p: pill');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -265,7 +267,7 @@ for (const width of [360, 375, 390]) test(`q: on a ${width} px phone in Minimal 
 });
 
 // ---- r. buttons answer in their label ----
-test('r: Copy link becomes Copied with a drawn check and returns, and Comment says Sent', async () => {
+test('r: Copy link becomes Copied with a drawn check and returns, and Comment says Sent', needsClicks, async () => {
   const doc = await newDoc('extra r: labels');
   assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);
   const c = await openAs('owner@bench.test', `/d/${doc}`, CHROME ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
@@ -289,7 +291,7 @@ test('r: Copy link becomes Copied with a drawn check and returns, and Comment sa
 });
 
 // ---- s. Undo instead of pop-ups ----
-test('s: removing a person ends their access at once and offers Undo for 5 s that gives back the same role; a thread resolves at once and Undo reopens it', async () => {
+test('s: removing a person ends their access at once and offers Undo for 5 s that gives back the same role; a thread resolves at once and Undo reopens it', needsClicks, async () => {
   const doc = await newDoc('extra s: undo');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -331,7 +333,7 @@ test('s: removing a person ends their access at once and offers Undo for 5 s tha
   await finish(c, 's-undo');
 });
 
-test('s: removing someone from a workspace has no pop-up and Undo puts them back with their role; leaving yourself still asks', async () => {
+test('s: removing someone from a workspace has no pop-up and Undo puts them back with their role; leaving yourself still asks', needsClicks, async () => {
   const c = await openAs('owner@bench.test', '/workspaces');
   const row = c.page.locator('li', { hasText: 'editor@bench.test' }).or(c.page.locator('li', { hasText: 'Editor' })).first();
   await row.waitFor(WAIT);
@@ -353,7 +355,7 @@ test('s: removing someone from a workspace has no pop-up and Undo puts them back
 });
 
 // ---- t. menus grow from their button ----
-test('t: the theme menu grows from its button, stays against it, and a choice changes the theme', async () => {
+test('t: the theme menu grows from its button, stays against it, and a choice changes the theme', needsClicks, async () => {
   const c = await openAs('owner@bench.test', '/account');
   const button = c.page.locator('button.thm').first();
   await button.waitFor(WAIT);
@@ -375,7 +377,7 @@ test('t: the theme menu grows from its button, stays against it, and a choice ch
 });
 
 // ---- u. mentions at the caret, a growing box ----
-test('u: @ suggestions open at the caret, only people with access are offered, and the comment box grows with its text up to a limit', async () => {
+test('u: @ suggestions open at the caret, only people with access are offered, and the comment box grows with its text up to a limit', needsClicks, async () => {
   const doc = await newDoc('extra u: mentions');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -442,7 +444,7 @@ test('v: while a search works the old results dim, then the new ones take their 
 });
 
 // ---- x. typing the title fills Delete ----
-test('x: typing the title fills the Delete button and it arms at the whole title; a wrong letter does not arm it', async () => {
+test('x: typing the title fills the Delete button and it arms at the whole title; a wrong letter does not arm it', needsClicks, async () => {
   const doc = await newDoc('extra x: delete', PLAIN);
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await c.frame.locator('p').first().waitFor(WAIT);
@@ -468,15 +470,17 @@ test('x: typing the title fills the Delete button and it arms at the whole title
 });
 
 // ---- z. focus glides ----
-test('z: keyboard focus glides from control to control; a mouse press shows no ring', async () => {
+test('z: keyboard focus glides from control to control; a mouse press shows no ring', needsClicks, async () => {
   const c = await openAs('owner@bench.test', '/account');
   await c.page.locator('.ring').waitFor({ state: 'attached', ...WAIT });
   await c.page.keyboard.press('Tab'); await c.page.waitForTimeout(500);
   const first = await c.page.evaluate(() => { const r = document.querySelector('.ring').getBoundingClientRect(), e = document.activeElement.getBoundingClientRect(); return { op: getComputedStyle(document.querySelector('.ring')).opacity, dx: Math.abs(r.left - (e.left - 3)), dy: Math.abs(r.top - (e.top - 3)) }; });
   assert.equal(first.op, '1'); assert.ok(first.dx < 1.5 && first.dy < 1.5, `the ring sits around the focused control (${first.dx}, ${first.dy})`);
   const glide = await watch(c.page, 'ring', null, () => c.page.keyboard.press('Tab'), 800);
-  const xs = glide.filter(Boolean).map((s) => Number(s.split(',')[0]));
-  assert.ok(distinct(xs) >= 3, `the ring travels through places between two controls (${distinct(xs)} positions)`);
+  // A place is the ring's left and top: WebKit on macOS moves Tab only between form fields, and the first two on Account (first name,
+  // last name) sit in one column, so the ring glides straight down.
+  const places = glide.filter(Boolean).map((s) => s.split(',').slice(0, 2).join());
+  assert.ok(distinct(places) >= 3, `the ring travels through places between two controls (${distinct(places)} positions)`);
   await c.page.waitForTimeout(400);
   const landed = await c.page.evaluate(() => { const r = document.querySelector('.ring').getBoundingClientRect(), e = document.activeElement.getBoundingClientRect(); return Math.abs(r.left - (e.left - 3)) + Math.abs(r.top - (e.top - 3)); });
   assert.ok(landed < 3, 'and lands on the new one');
@@ -489,7 +493,7 @@ test('z: keyboard focus glides from control to control; a mouse press shows no r
 });
 
 // Reviewer findings on s and z (settled, no captain decision): a refused resolve says so and offers no Undo; Undo keeps Addressed; the ring follows a control that moves.
-test('s: a refused Resolve says it was refused and offers no Undo', async () => {
+test('s: a refused Resolve says it was refused and offers no Undo', needsClicks, async () => {
   const doc = await newDoc('extra s: refused');
   const made = await owner.post(`/api/docs/${doc}/comments`, { body: 'Mine, not yours to close.' });
   assert.equal(made.status, 201);
@@ -534,7 +538,7 @@ test('z: a control that takes keyboard focus while the ring is still hiding gets
   await c.context.close();
 });
 
-test('r: a refused clipboard does not claim Copied', async () => {
+test('r: a refused clipboard does not claim Copied', needsClicks, async () => {
   const doc = await newDoc('extra r: refused');
   assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);
   const c = await openAs('owner@bench.test', `/d/${doc}`);
@@ -549,7 +553,7 @@ test('r: a refused clipboard does not claim Copied', async () => {
 });
 
 // ---- reduced motion ----
-test('reduced motion: the glow shows without fading, the Undo bar is a countdown in words, numbers, the pill, the menu and the ring are cuts', async () => {
+test('reduced motion: the glow shows without fading, the Undo bar is a countdown in words, numbers, the pill, the menu and the ring are cuts', needsClicks, async () => {
   const doc = await newDoc('extra reduced', REVIEW);
   const c = await openAs('owner@bench.test', `/d/${doc}`, { reducedMotion: 'reduce' });
   await loaded(c);

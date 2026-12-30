@@ -26,7 +26,7 @@ If the domain's `www` name has a DNS record pointing at the server, set `HERC_WW
 
 ### A second domain for the documents' frames
 
-Firefox gives a frame its own process only when the frame is on another site than the page that holds it. Use a second registrable domain (for example `herculaneum-content.app`; a subdomain of `HERC_DOMAIN` is the same site and is refused). Point an `A` and an `AAAA` record at the server, and set `HERC_FRAME_DOMAIN=herculaneum-content.app` in `.env`, without `https://`. Recreate the containers (`docker compose -f compose.cloud.yaml up -d`): Caddy then gets the second site with its own certificate, proxied to the same app, and the app
+Firefox gives a frame its own process only when the frame is on another site than the page that holds it. Use a second registrable domain (for example `frames.example`; a subdomain of `HERC_DOMAIN` is the same site and is refused). Point an `A` and an `AAAA` record at the server, and set `HERC_FRAME_DOMAIN=frames.example` in `.env`, without `https://`. Recreate the containers (`docker compose -f compose.cloud.yaml up -d`): Caddy then gets the second site with its own certificate, proxied to the same app, and the app
 
 - loads each document's frame from `https://<frame domain>/frame/<id>` (and `/s/<token>/frame` for a read-only link) with a frame token that the viewer asks the app for: five minutes, one document, one view, one reader. The key that signs it is made on first use in the data folder (`frame-key`, readable by the app only; deleting it only ends the tokens in use, and a new key is made);
 - answers on the frame domain only frames, and sends every other path to `HERC_DOMAIN`; it serves no frame on `HERC_DOMAIN` any more;
@@ -36,12 +36,12 @@ The frame domain sends no mail, so its DNS says so (records at the registrar):
 
 | Name | Type | Value |
 |---|---|---|
-| `herculaneum-content.app` | `A` and `AAAA` | the server's addresses, as for `HERC_DOMAIN` |
-| `herculaneum-content.app` | `MX` | `0 .` (a null MX, RFC 7505: no mail is accepted) |
-| `herculaneum-content.app` | `TXT` | `v=spf1 -all` |
-| `_dmarc.herculaneum-content.app` | `TXT` | `v=DMARC1; p=reject` |
+| `frames.example` | `A` and `AAAA` | the server's addresses, as for `HERC_DOMAIN` |
+| `frames.example` | `MX` | `0 .` (a null MX, RFC 7505: no mail is accepted) |
+| `frames.example` | `TXT` | `v=spf1 -all` |
+| `_dmarc.frames.example` | `TXT` | `v=DMARC1; p=reject` |
 
-Turn DNSSEC on for the domain at the registrar (recommended): a frame address that resolves to an attacker's server would serve a page under the app's frame policy, and signed records close that. The `.app` suffix is on the browsers' HTTPS-only list, so the frames are never served over plain HTTP.
+Turn DNSSEC on for the domain at the registrar (recommended): a frame address that resolves to an attacker's server would serve a page under the app's frame policy, and signed records close that. A `.app` suffix is on the browsers' HTTPS-only list, so the frames are never served over plain HTTP.
 
 Check from outside: `curl -sI https://<frame domain>/health` answers a redirect to `HERC_DOMAIN`; `curl -sI -H 'Sec-Fetch-Dest: iframe' https://<frame domain>/frame/x` answers 404 (no token); open a document and read its frame's address in the browser's tools. The frame domain needs the same ports as the main address (80 and 443, TCP and UDP). Leave `HERC_FRAME_DOMAIN` empty to keep the frames on the main address.
 

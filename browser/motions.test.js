@@ -73,8 +73,9 @@ async function finish(ctx, name) {
 const loaded = async (ctx) => { await ctx.frame.locator('[data-b]:not(style):not(script)').first().waitFor(WAIT); await ctx.page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); };
 
 /** Playwright runs this in the page: it reads one thing on every animation frame for `span` ms and resolves the readings.
- * With `fromChange` the `span` ms start at the first reading that differs from the first one, and with no change it stops after `wait` ms. */
-const sampler = ({ name, arg, span, fromChange, wait }) => new Promise((done) => {
+ * With `fromChange` the `span` ms start at the first reading that differs from the first one, and with no change it stops after `wait` ms; with
+ * `still` it stops as soon as that many frames in a row read the same. */
+const sampler = ({ name, arg, span, fromChange = false, wait = 0, still = 0 }) => new Promise((done) => {
   const q = (sel) => document.querySelector(sel);
   const R = {
     left: (sel) => { const e = q(sel); return e ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null; },
@@ -97,11 +98,14 @@ const sampler = ({ name, arg, span, fromChange, wait }) => new Promise((done) =>
     cardTop: (text) => [...document.querySelectorAll('.card')].filter((c) => c.textContent.includes(text)).map((c) => Math.round(c.getBoundingClientRect().top)),
     transformX: (sel) => { const e = q(sel); return e ? Math.round(new DOMMatrix(getComputedStyle(e).transform).m41) : null; },
   };
-  const out = [], t0 = performance.now(); let from = fromChange ? null : t0;
+  const out = [], t0 = performance.now(); let from = fromChange ? null : t0, same = 0;
   (function tick() {
     const now = performance.now(); out.push(R[name](arg));
-    if (from === null && JSON.stringify(out.at(-1)) !== JSON.stringify(out[0])) from = now;
-    if (from === null ? now - t0 < wait : now - from < span) requestAnimationFrame(tick); else done(out);
+    const k = JSON.stringify(out.at(-1));
+    if (from === null && k !== JSON.stringify(out[0])) from = now;
+    same = out.length > 1 && k === JSON.stringify(out.at(-2)) ? same + 1 : 0;
+    if (still && same >= still) done(out);
+    else if (from === null ? now - t0 < wait : now - from < span) requestAnimationFrame(tick); else done(out);
   })();
 });
 async function watch(page, name, arg, act, span = 900, { fromChange = false } = {}) {
@@ -109,6 +113,8 @@ async function watch(page, name, arg, act, span = 900, { fromChange = false } = 
   await act();
   return run;
 }
+/** The reading once it has been the same for 12 frames in a row: a spring comes to rest as late as the machine makes it. After 10 s, the last reading. */
+const atRest = async (page, name, arg) => (await page.evaluate(sampler, { name, arg, span: WAIT.timeout, still: 12 })).at(-1);
 /** A finger moves a little each frame; the browser delivers pointer moves with its frames, so each move waits for one. */
 async function dragTo(page, x, fromY, toY) {
   const steps = Math.ceil(Math.abs(toY - fromY) / 8); // the handle is 30 px tall: a step longer than the sheet can follow would leave it and land on the document's frame
@@ -195,7 +201,7 @@ test('d: the marker slides to the picked tab and the label changes colour under 
   const doc = await newDoc('motion d: tabs');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
-  const read = await watch(c.page, 'markAndClip', null, () => c.page.getByRole('button', { name: /^history/ }).click(), 900);
+  const read = await watch(c.page, 'markAndClip', null, () => c.page.getByRole('button', { name: /^history/ }).click(), 900, { fromChange: true });
   const rows = read.filter(Boolean);
   assert.ok(distinct(rows.map((r) => r.mark)) >= 4, 'the marker passes through places between the two tabs');
   for (const r of rows) { assert.ok(Math.abs(r.mark - r.clip) < 1.2, `the clip starts at ${r.clip}, the marker at ${r.mark}`); assert.ok(Math.abs(r.markW - r.clipW) < 1.2, `the clip is ${r.clipW} wide, the marker ${r.markW}`); }
@@ -224,20 +230,21 @@ test('e: a sent comment shows at once and settles in the thread, resolving moves
   await c.page.getByRole('button', { name: 'Clear anchor' }).click();
   await c.page.route('**/api/docs/*/comments', async (r) => { if (r.request().method() === 'POST') await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
   await c.page.getByLabel('New comment').fill('Where does this number come from?');
-  const tops = await watch(c.page, 'cardTop', 'Where does this number come from?', () => c.page.getByRole('button', { name: 'Comment', exact: true }).click(), 1500);
+  const tops = await watch(c.page, 'cardTop', 'Where does this number come from?', () => c.page.getByRole('button', { name: 'Comment', exact: true }).click(), 1500, { fromChange: true });
   const early = tops.slice(0, 12).findIndex((t) => t.length > 0);
   assert.ok(early >= 0, 'the comment shows within a few frames, before the server has answered');
   const seen = tops.filter((t) => t.length).map((t) => t[0]), from = seen[0], to = tops.at(-1)[0];
   const between = seen.filter((t) => t > Math.min(from, to) + 2 && t < Math.max(from, to) - 2);
   assert.ok(Math.abs(from - to) > 12 && between.length >= 2, `the card travels: on two frames or more it is strictly between where it started (${from}) and its place in the thread (${to}), saw ${JSON.stringify(seen)}`);
-  assert.equal(tops.at(-1).length, 1, 'once the server has answered the comment is there once');
-  await c.page.locator('.card', { hasText: 'Where does this number come from?' }).locator('.badge', { hasText: 'sending' }).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
+  await c.page.locator('.card.pending').waitFor({ state: 'detached', ...WAIT });
+  assert.equal(await c.page.locator('.card', { hasText: 'Where does this number come from?' }).count(), 1, 'once the server has answered the comment is there once');
   await c.page.getByRole('button', { name: 'Resolve', exact: true }).click();
   await waitSaid(c.page, '#resolved summary', 'Resolved · 1');
   await c.page.locator('#resolved summary').click();
-  const leaving = await watch(c.page, 'filters', '.pane .card', () => c.page.getByRole('button', { name: 'Reopen' }).click(), 900);
+  const leaving = await watch(c.page, 'filters', '.pane .card', () => c.page.getByRole('button', { name: 'Reopen' }).click(), 900, { fromChange: true });
   const blur = leaving.flat().filter((f) => /blur/.test(f)).map((f) => Number(/blur\(([\d.]+)px\)/.exec(f)[1]));
-  assert.ok(blur.length > 0 && blur.every((b) => b <= 2.05) /* the spring overshoots its 2 px target by a hair */, `a card on its way out is blurred, never by more than 2 px (${JSON.stringify(leaving.flat().filter((v,i,a)=>a.indexOf(v)===i))})`);
+  // A card at rest reads blur(0px), so only a blur above nothing shows one leaving.
+  assert.ok(blur.some((b) => b > 0.5) && blur.every((b) => b <= 2.05) /* the spring overshoots its 2 px target by a hair */, `a card on its way out is blurred, never by more than 2 px (${JSON.stringify(leaving.flat().filter((v,i,a)=>a.indexOf(v)===i))})`);
   await waitSaid(c.page, '#resolved summary', 'Resolved · 0');
   await noPolicyErrors(c.page);
   await finish(c, 'e-comments');
@@ -415,20 +422,20 @@ test('i: focus mode slides the side panel away and the document takes the width;
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
   const before = await c.page.evaluate(() => document.querySelector('.stage').getBoundingClientRect().width);
-  const grow = await watch(c.page, 'width', '.stage', () => c.page.locator('#focusbtn').click(), 900);
+  const grow = await watch(c.page, 'width', '.stage', () => c.page.locator('#focusbtn').click(), 900, { fromChange: true });
   assert.ok(distinct(grow) >= 4, 'the document widens through places in between');
-  assert.ok(grow.at(-1) > before + 250, `the stage went from ${before} to ${grow.at(-1)}`);
+  const full = await atRest(c.page, 'width', '.stage');
+  assert.ok(full > before + 250, `the stage went from ${before} to ${full}`);
   assert.equal(await c.page.locator('#side').getAttribute('inert'), '', 'the hidden panel cannot be reached by keyboard');
   await c.page.locator('#focusbtn').click();
   await c.page.waitForFunction((w) => Math.abs(document.querySelector('.stage').getBoundingClientRect().width - w) < 1.5, before, WAIT);
   assert.equal(await c.page.locator('#side').getAttribute('inert'), null);
   // A press while the first is still moving: the spring keeps its speed and goes back, it does not wait or jump.
   await c.page.locator('#focusbtn').click();
-  await c.page.waitForTimeout(90);
-  const mid = await c.page.evaluate(() => document.querySelector('.stage').getBoundingClientRect().width);
+  const mid = await (await c.page.waitForFunction((w) => { const x = document.querySelector('.stage').getBoundingClientRect().width; return x > w + 2 && x; }, before, WAIT)).jsonValue();
   await c.page.locator('#focusbtn').click();
   await c.page.waitForFunction((w) => Math.abs(document.querySelector('.stage').getBoundingClientRect().width - w) < 1.5, before, WAIT);
-  assert.ok(mid > before && mid < before + 600, `the second press came while it moved (${mid})`);
+  assert.ok(mid > before && mid < full - 2, `the second press came while it moved (${mid})`);
   await finish(c, 'i-focus-mode');
 });
 
@@ -462,7 +469,7 @@ test('k: a theme change spreads as a circle driven by a Motion spring, and the t
   const c = await openAs('owner@bench.test', '/account');
   await c.page.locator('button.thm').first().waitFor(WAIT);
   await c.page.locator('button.thm').first().click();
-  const seen = await watch(c.page, 'reveal', null, () => c.page.getByRole('menuitemradio', { name: 'Fresco dark' }).click(), 3500);
+  const seen = await watch(c.page, 'reveal', null, () => c.page.getByRole('menuitemradio', { name: 'Fresco dark' }).click(), 3500, { fromChange: true });
   await c.page.waitForFunction(() => document.documentElement.dataset.theme === 'fresco-dark', null, WAIT);
   assert.ok((await c.context.cookies()).some((k) => k.name === 'herc_theme' && k.value === 'fresco-dark'));
   if (CHROME) {

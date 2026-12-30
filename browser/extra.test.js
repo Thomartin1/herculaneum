@@ -81,8 +81,10 @@ const noPolicyErrors = async (page) => assert.deepEqual(await page.evaluate(() =
 const distinct = (xs) => new Set(xs.map((x) => JSON.stringify(x))).size;
 const frames2 = () => new Promise((ok) => setTimeout(ok, 60));
 
-/** Playwright runs this in the page: one reading on every animation frame for `span` ms. */
-const sampler = ({ name, arg, span }) => new Promise((done) => {
+/** Playwright runs this in the page: one reading on every animation frame for `span` ms, and resolves the readings. With `fromChange` the `span` ms
+ * start at the first reading that differs from the first one, and with no change it stops after `wait` ms; with `still` it stops as soon as that
+ * many frames in a row read the same. */
+const sampler = ({ name, arg, span, fromChange = false, wait = 0, still = 0 }) => new Promise((done) => {
   const q = (sel) => document.querySelector(sel);
   const R = {
     rect: (sel) => { const e = q(sel); if (!e) return null; const r = e.getBoundingClientRect(); return `${Math.round(r.left * 10) / 10},${Math.round(r.top * 10) / 10},${Math.round(r.width * 10) / 10},${Math.round(r.height * 10) / 10}`; },
@@ -93,22 +95,39 @@ const sampler = ({ name, arg, span }) => new Promise((done) => {
     // Where the digits of a rolling number are: the parts of its shadow root that move.
     rolling: (sel) => { const h = q(sel)?.querySelector('number-flow-react'); return h && h.shadowRoot ? [...h.shadowRoot.querySelectorAll('.digit, .digit__num, .number')].map((d) => { const r = d.getBoundingClientRect(); return `${Math.round(r.top * 10)}:${Math.round(r.left * 10)}:${getComputedStyle(d).opacity}`; }).join('|') : null; },
     ring: () => { const e = q('.ring'); if (!e) return null; const r = e.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)},${Number(getComputedStyle(e).opacity).toFixed(1)}`; },
+    // The ring against the focused control: its opacity, how far its corner is from 3 px outside the control's, and whether the browser counts
+    // the focus as keyboard focus.
+    ringOn: () => {
+      const e = q('.ring'), a = document.activeElement; if (!e || !a) return null;
+      const r = e.getBoundingClientRect(), b = a.getBoundingClientRect();
+      return { op: getComputedStyle(e).opacity, dx: Math.round(Math.abs(r.left - (b.left - 3)) * 10) / 10, dy: Math.round(Math.abs(r.top - (b.top - 3)) * 10) / 10, keyboard: a.matches(':focus-visible') };
+    },
   };
-  const out = [], t0 = performance.now();
-  (function tick() { out.push(R[name](arg)); if (performance.now() - t0 < span) requestAnimationFrame(tick); else done(out); })();
+  const out = [], t0 = performance.now(); let from = fromChange ? null : t0, same = 0;
+  (function tick() {
+    const now = performance.now(); out.push(R[name](arg));
+    const k = JSON.stringify(out.at(-1));
+    if (from === null && k !== JSON.stringify(out[0])) from = now;
+    same = out.length > 1 && k === JSON.stringify(out.at(-2)) ? same + 1 : 0;
+    if (still && same >= still) done(out);
+    else if (from === null ? now - t0 < wait : now - from < span) requestAnimationFrame(tick); else done(out);
+  })();
 });
-async function watch(page, name, arg, act, span = 900) {
-  const run = page.evaluate(sampler, { name, arg, span });
+async function watch(page, name, arg, act, span = 900, { fromChange = false } = {}) {
+  const run = page.evaluate(sampler, { name, arg, span, fromChange, wait: WAIT.timeout });
   await act();
   return run;
 }
+/** The reading once it has been the same for 12 frames in a row: a spring comes to rest as late as the machine makes it. After 10 s, the last reading. */
+const atRest = async (page, name, arg) => (await page.evaluate(sampler, { name, arg, span: WAIT.timeout, still: 12 })).at(-1);
 /** The document's front frame, to read inside it. */
 const inFrame = async (page) => (await (await page.locator('#frame').elementHandle()).contentFrame());
 const shadowOf = (frame, id) => frame.evaluate((b) => { const e = document.querySelector(`[data-b="${b}"]`); return e ? { fresh: e.classList.contains('herc-fresh'), shadow: getComputedStyle(e).boxShadow, name: getComputedStyle(e).animationName } : null; }, id);
-/** Reads a block of the front frame every 50 ms for `ms`. */
-async function glowOver(page, id, ms) {
-  const out = []; const end = Date.now() + ms;
-  while (Date.now() < end) { try { const f = await inFrame(page); const r = f && await shadowOf(f, id); if (r) out.push({ ...r, at: Date.now() }); } catch { /* a frame being replaced */ } await new Promise((ok) => setTimeout(ok, 50)); }
+/** Reads a block of the front frame every 50 ms until it has glowed and stopped glowing, for at most 15 s: a revision comes with the next poll,
+ * as late as the machine makes it. */
+async function glowOver(page, id) {
+  const out = []; const end = Date.now() + 15000;
+  while (Date.now() < end && !(out.some((r) => r.fresh) && out.at(-1).fresh === false)) { try { const f = await inFrame(page); const r = f && await shadowOf(f, id); if (r) out.push({ ...r, at: Date.now() }); } catch { /* a frame being replaced */ } await new Promise((ok) => setTimeout(ok, 50)); }
   return out;
 }
 const spread = (s) => { const px = (s || '').match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? Number(px[3].replace('px', '')) : 0; };
@@ -119,7 +138,7 @@ test('o: a revision that arrives while reading makes its changed blocks glow for
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
   const block = await revise(doc, 'A paragraph that changed while you read.');
-  const seen = await glowOver(c.page, block, 9000);
+  const seen = await glowOver(c.page, block);
   const lit = seen.filter((s) => s.fresh);
   assert.ok(lit.length >= 10, `the changed block carries the glow (seen on ${lit.length} readings)`);
   assert.equal(new Set(lit.map((s) => s.name)).size, 1); assert.equal(lit[0].name, 'herc-fresh');
@@ -136,7 +155,7 @@ test('o: a revision that arrives while reading makes its changed blocks glow for
   const block2 = await revise(doc, 'A second change, made while nobody looked.');
   await c.page.goto(`${scratch.base}/d/${doc}`);
   await loaded(c);
-  const again = await glowOver(c.page, block2, 4000);
+  const again = await glowOver(c.page, block2);
   assert.ok(again.some((s) => s.fresh), 'the block changed since the last visit glows when the document opens');
   await noPolicyErrors(c.page);
   await finish(c, 'o-glow');
@@ -177,9 +196,10 @@ test('p: the Live pill says what the poll brought, shrinks back, and opens it wh
   assert.equal(await said(c.page, '.live'), 'Live');
   const before = await pill.evaluate((e) => e.getBoundingClientRect().width);
   await owner.post(`/api/docs/${doc}/comments`, { body: 'My own note.' }); // the person's own actions are not news to them
-  await new Promise((ok) => setTimeout(ok, 6000));
+  // The poll that brings the comment redraws its tab's count and the pill together.
+  await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '1', 12000);
   assert.equal(await said(c.page, '.live'), 'Live', 'nothing announces what you did yourself');
-  const grown = watch(c.page, 'width', '.live', () => editor.post(`/api/docs/${doc}/comments`, { body: 'Is this the final figure?' }), 9000);
+  const grown = watch(c.page, 'width', '.live', () => editor.post(`/api/docs/${doc}/comments`, { body: 'Is this the final figure?' }), 1500, { fromChange: true });
   await pill.getByRole('button', { name: /commented/ }).waitFor({ timeout: 12000 });
   assert.match(await said(c.page, '.live'), /Editor commented/);
   await c.page.waitForFunction((w) => document.querySelector('.live').getBoundingClientRect().width > w + 40, before, WAIT).catch(() => assert.fail('the pill is wider while it speaks'));
@@ -213,7 +233,7 @@ test('q: a tab count, the unread count and the revision roll digit by digit and 
   const rolled = watch(c.page, 'rolling', '.tabs button:nth-of-type(2) .cnt', async () => {
     await editor.post(`/api/docs/${doc}/comments`, { body: 'One.' });
     await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '1', 12000);
-  }, 9000);
+  }, 1500, { fromChange: true });
   const states = await rolled;
   assert.ok(distinct(states) >= 3, `the number rolls through places in between (${distinct(states)} positions)`);
   assert.equal(await c.page.getByRole('button', { name: /^comments\s*1$/ }).count(), 1, 'a screen reader gets the whole number in the tab\'s name');
@@ -359,7 +379,7 @@ test('t: the theme menu grows from its button, stays against it, and a choice ch
   const c = await openAs('owner@bench.test', '/account');
   const button = c.page.locator('button.thm').first();
   await button.waitFor(WAIT);
-  const seen = await watch(c.page, 'rect', '.thmmenu', () => button.click(), 900);
+  const seen = await watch(c.page, 'rect', '.thmmenu', () => button.click(), 900, { fromChange: true });
   const rects = seen.filter(Boolean).map((r) => r.split(',').map(Number));
   assert.ok(distinct(rects.map((r) => r[2])) >= 3, `the menu grows through widths in between (${distinct(rects.map((r) => r[2]))} widths)`);
   const first = rects[0], last = rects.at(-1);
@@ -402,13 +422,12 @@ test('u: @ suggestions open at the caret, only people with access are offered, a
   assert.match(await box.inputValue(), /@Editor $/);
   // The box follows its text, by a spring.
   const h0 = await box.evaluate((e) => e.getBoundingClientRect().height);
-  const heights = await watch(c.page, 'height', '#nc', async () => { for (let i = 0; i < 6; i++) await c.page.keyboard.press('Shift+Enter'); await c.page.keyboard.type('x'); }, 1200);
-  const h1 = await box.evaluate((e) => e.getBoundingClientRect().height);
+  const heights = await watch(c.page, 'height', '#nc', async () => { for (let i = 0; i < 6; i++) await c.page.keyboard.press('Shift+Enter'); await c.page.keyboard.type('x'); }, 1200, { fromChange: true });
+  const h1 = await atRest(c.page, 'height', '#nc');
   assert.ok(h1 > h0 + 50, `the box grew (${h0} to ${h1})`);
   assert.ok(distinct(heights.filter((h) => h > h0 + 2 && h < h1 - 2)) >= 2, 'through places in between');
   for (let i = 0; i < 40; i++) await c.page.keyboard.press('Shift+Enter');
-  await c.page.waitForTimeout(600);
-  assert.ok(await box.evaluate((e) => e.getBoundingClientRect().height) <= 800 * 0.4 + 1, 'and stops at 40% of the window');
+  assert.ok(await atRest(c.page, 'height', '#nc') <= 800 * 0.4 + 1, 'and stops at 40% of the window');
   await noPolicyErrors(c.page);
   await finish(c, 'u-mentions');
 });
@@ -423,12 +442,13 @@ test('v: while a search works the old results dim, then the new ones take their 
   const before = await c.page.locator('.tile', { hasText: 'Ddd budget' }).evaluate((e) => e.getBoundingClientRect().toJSON());
   const search = c.page.getByLabel('Search documents');
   const vt0 = await c.page.evaluate(() => window.__vt);
-  const run = watch(c.page, 'opacity', '#results', async () => { await search.fill('budget'); await search.press('Enter'); }, 2600);
+  const run = watch(c.page, 'opacity', '#results', async () => { await search.fill('budget'); await search.press('Enter'); }, 2600, { fromChange: true });
   await c.page.waitForFunction(() => document.getElementById('results').getAttribute('aria-busy') === 'true', null, WAIT);
   await c.page.waitForFunction(() => Number(getComputedStyle(document.getElementById('results')).opacity) < 0.9, null, { timeout: 1500 }); // the old results are dimmed while it works
-  const moving = watch(c.page, 'rect', `a.tile[href="/d/${ids['Ddd budget']}"]`, () => c.page.waitForFunction(() => document.getElementById('results').getAttribute('aria-busy') === 'false', null, WAIT), 1800);
+  const moving = watch(c.page, 'rect', `a.tile[href="/d/${ids['Ddd budget']}"]`, () => c.page.waitForFunction(() => document.getElementById('results').getAttribute('aria-busy') === 'false', null, WAIT), 1800, { fromChange: true });
   const ops = await run; const slide = (await moving.catch(() => [])).filter(Boolean);
-  assert.ok(Math.min(...ops) < 0.8 && ops.at(-1) === 1, 'it dims, then comes back');
+  assert.ok(Math.min(...ops) < 0.8, 'it dims');
+  assert.equal(await atRest(c.page, 'opacity', '#results'), 1, 'then comes back');
   const shown = await c.page.locator('.tile b').allInnerTexts();
   assert.ok(shown.includes('Bbb budget') && shown.includes('Ddd budget') && !shown.includes('Aaa plan') && !shown.includes('Ccc notes'), `only the matches stay (${shown})`);
   assert.match(c.page.url(), /\?q=budget/);
@@ -451,17 +471,18 @@ test('x: typing the title fills the Delete button and it arms at the whole title
   await c.page.getByRole('button', { name: /^people/ }).click();
   const field = c.page.locator('#dt');
   await field.waitFor(WAIT);
-  const fill = () => c.page.locator('.delete .fill').evaluate((e) => Math.round(new DOMMatrix(getComputedStyle(e).transform).a * 100) / 100);
+  const fill = () => atRest(c.page, 'scaleX', '.delete .fill');
   assert.equal(await fill(), 0);
   const title = 'extra x: delete';
-  await field.pressSequentially(title.slice(0, 5)); await c.page.waitForTimeout(500);
+  await field.pressSequentially(title.slice(0, 5));
   const part = await fill();
   assert.ok(Math.abs(part - 5 / title.length) < 0.06, `five letters of ${title.length} fill ${part}`);
   assert.equal(await c.page.locator('.delete.armed').count(), 0);
-  await field.fill(title); await c.page.waitForTimeout(500);
+  await field.fill(title);
   assert.equal(await fill(), 1); assert.equal(await c.page.locator('.delete.armed').count(), 1, 'the whole title arms it');
-  await field.fill(`${title}!`); await c.page.waitForTimeout(500);
-  assert.equal(await c.page.locator('.delete.armed').count(), 0, 'an extra letter disarms it');
+  await field.fill(`${title}!`);
+  assert.ok(await fill() < 1, 'an extra letter takes some of the fill back');
+  assert.equal(await c.page.locator('.delete.armed').count(), 0, 'and disarms it');
   await c.page.getByRole('button', { name: 'Delete document' }).click();
   await c.page.locator('#dterr').getByText('type the document title exactly').waitFor(WAIT);
   assert.equal((await owner.get(`/api/docs/${doc}`)).status, 200, 'the server still checks, and nothing was deleted');
@@ -472,22 +493,27 @@ test('x: typing the title fills the Delete button and it arms at the whole title
 // ---- z. focus glides ----
 test('z: keyboard focus glides from control to control; a mouse press shows no ring', needsClicks, async () => {
   const c = await openAs('owner@bench.test', '/account');
-  await c.page.locator('.ring').waitFor({ state: 'attached', ...WAIT });
-  await c.page.keyboard.press('Tab'); await c.page.waitForTimeout(500);
-  const first = await c.page.evaluate(() => { const r = document.querySelector('.ring').getBoundingClientRect(), e = document.activeElement.getBoundingClientRect(); return { op: getComputedStyle(document.querySelector('.ring')).opacity, dx: Math.abs(r.left - (e.left - 3)), dy: Math.abs(r.top - (e.top - 3)) }; });
+  // The ring is in the server's markup; html.glide says its focus listeners are on.
+  await c.page.locator('html.glide').waitFor({ state: 'attached', ...WAIT });
+  await c.page.keyboard.press('Tab');
+  const first = await atRest(c.page, 'ringOn');
   assert.equal(first.op, '1'); assert.ok(first.dx < 1.5 && first.dy < 1.5, `the ring sits around the focused control (${first.dx}, ${first.dy})`);
-  const glide = await watch(c.page, 'ring', null, () => c.page.keyboard.press('Tab'), 800);
+  const glide = await watch(c.page, 'ring', null, () => c.page.keyboard.press('Tab'), 800, { fromChange: true });
   // A place is the ring's left and top: WebKit on macOS moves Tab only between form fields, and the first two on Account (first name,
   // last name) sit in one column, so the ring glides straight down.
   const places = glide.filter(Boolean).map((s) => s.split(',').slice(0, 2).join());
   assert.ok(distinct(places) >= 3, `the ring travels through places between two controls (${distinct(places)} positions)`);
-  await c.page.waitForTimeout(400);
-  const landed = await c.page.evaluate(() => { const r = document.querySelector('.ring').getBoundingClientRect(), e = document.activeElement.getBoundingClientRect(); return Math.abs(r.left - (e.left - 3)) + Math.abs(r.top - (e.top - 3)); });
-  assert.ok(landed < 3, 'and lands on the new one');
+  const landed = await atRest(c.page, 'ringOn');
+  assert.ok(landed.dx + landed.dy < 3, `and lands on the new one (${landed.dx}, ${landed.dy})`);
   await c.page.mouse.click(5, 300); await c.page.getByRole('button', { name: 'Sign out' }).hover();
   await c.page.locator('.acct button.kbtn').click();
-  await c.page.keyboard.press('Escape'); await c.page.waitForTimeout(500);
-  assert.equal(await c.page.evaluate(() => getComputedStyle(document.querySelector('.ring')).opacity), '0', 'a mouse press leaves no ring');
+  const palette = c.page.getByRole('dialog', { name: 'Command palette' });
+  await palette.waitFor(WAIT);
+  // Closed with a press outside it, not Escape: after a key press Chrome counts the focus the palette gives back to its button as keyboard
+  // focus, and the ring rightly shows there.
+  await c.page.mouse.click(5, 790);
+  await palette.waitFor({ state: 'detached', ...WAIT });
+  assert.equal((await atRest(c.page, 'ringOn')).op, '0', 'a mouse press leaves no ring');
   await noPolicyErrors(c.page);
   await finish(c, 'z-focus');
 });
@@ -509,12 +535,13 @@ test('s: a refused Resolve says it was refused and offers no Undo', needsClicks,
 
 test('z: the ring follows a focused control that moves afterwards', async () => {
   const c = await openAs('owner@bench.test', '/account');
-  await c.page.locator('.ring').waitFor({ state: 'attached', ...WAIT });
-  await c.page.keyboard.press('Tab'); await c.page.waitForTimeout(500);
+  await c.page.locator('html.glide').waitFor({ state: 'attached', ...WAIT });
+  await c.page.keyboard.press('Tab');
+  const on = await atRest(c.page, 'ringOn');
+  assert.ok(on.op === '1' && on.dx < 1.5 && on.dy < 1.5, `a Tab shows the ring around the control (${JSON.stringify(on)})`);
   await c.page.evaluate(() => { document.activeElement.style.position = 'relative'; document.activeElement.style.left = '24px'; document.activeElement.style.top = '10px'; });
-  await c.page.waitForTimeout(500);
-  const off = await c.page.evaluate(() => { const r = document.querySelector('.ring').getBoundingClientRect(), e = document.activeElement.getBoundingClientRect(); return Math.abs(r.left - (e.left - 3)) + Math.abs(r.top - (e.top - 3)); });
-  assert.ok(off < 3, `the ring moved with the control (${off} px off)`);
+  const off = await atRest(c.page, 'ringOn');
+  assert.ok(off.dx + off.dy < 3, `the ring moved with the control (${off.dx + off.dy} px off)`);
   await noPolicyErrors(c.page);
 });
 
@@ -523,17 +550,16 @@ test('z: a control that takes keyboard focus while the ring is still hiding gets
   const c = await openAs('owner@bench.test', '/account');
   // The ring is in the server's markup; html.glide says its focus listeners are on.
   await c.page.locator('html.glide').waitFor({ state: 'attached', ...WAIT });
-  await c.page.keyboard.press('Tab'); await c.page.waitForTimeout(500);
-  assert.equal(await c.page.evaluate(() => getComputedStyle(document.querySelector('.ring')).opacity), '1', 'a Tab shows the ring');
+  await c.page.keyboard.press('Tab');
+  assert.equal((await atRest(c.page, 'ringOn')).op, '1', 'a Tab shows the ring');
   // In one task, as within one frame: the focus leaves with nowhere to go (the ring starts hiding), then the next control takes it after a key press.
   await c.page.evaluate(() => {
     const all = [...document.querySelectorAll('a[href], button, input, select, textarea')].filter((e) => e.getClientRects().length), a = document.activeElement;
     a.blur(); all[all.indexOf(a) + 1].focus();
   });
-  await c.page.waitForTimeout(500);
-  const onIt = await c.page.evaluate(() => { const a = document.activeElement, e = a.getBoundingClientRect(), r = document.querySelector('.ring').getBoundingClientRect(); return { keyboard: a.matches(':focus-visible'), dx: Math.abs(r.left + 3 - e.left), dy: Math.abs(r.top + 3 - e.top), shown: getComputedStyle(document.querySelector('.ring')).opacity }; });
+  const onIt = await atRest(c.page, 'ringOn');
   assert.ok(onIt.keyboard, 'the browser counts the new focus as keyboard focus');
-  assert.ok(onIt.shown === '1' && onIt.dx < 1.5 && onIt.dy < 1.5, `the ring shows around the newly focused control (${JSON.stringify(onIt)})`);
+  assert.ok(onIt.op === '1' && onIt.dx < 1.5 && onIt.dy < 1.5, `the ring shows around the newly focused control (${JSON.stringify(onIt)})`);
   await noPolicyErrors(c.page);
   await c.context.close();
 });
@@ -547,7 +573,9 @@ test('r: a refused clipboard does not claim Copied', needsClicks, async () => {
   await loaded(c);
   await c.page.getByRole('button', { name: /^people/ }).click();
   await c.page.locator('button', { hasText: /^Copy link$/ }).click();
-  await c.page.waitForTimeout(800);
+  // A refused copy selects the link to copy by hand, and only then does the press settle; a Copied would be drawn by the second frame after.
+  await c.page.waitForFunction(() => document.activeElement?.id === 'lk', null, WAIT);
+  await c.page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
   assert.equal(await c.page.locator('button .ans', { hasText: 'Copied' }).count(), 0, 'the label never says Copied');
   assert.equal(await c.page.locator('button .ans svg.check').count(), 0);
 });
@@ -559,7 +587,7 @@ test('reduced motion: the glow shows without fading, the Undo bar is a countdown
   await loaded(c);
   await c.page.locator('.live').waitFor(WAIT);
   const block = await revise(doc, 'A change under reduced motion.');
-  const seen = await glowOver(c.page, block, 9000);
+  const seen = await glowOver(c.page, block);
   const lit = seen.filter((s) => s.fresh);
   assert.ok(lit.length >= 10, 'the glow shows');
   assert.deepEqual([...new Set(lit.map((s) => s.name))], ['herc-still'], 'with the animation that holds still');
@@ -567,8 +595,8 @@ test('reduced motion: the glow shows without fading, the Undo bar is a countdown
   const dur = lit.at(-1).at - lit[0].at;
   assert.ok(dur > 2000 && dur < 3600, `for about 2.5 s (${dur} ms)`);
   // The pill and a count cut.
-  const rolling = c.page.evaluate(sampler, { name: 'rolling', arg: '.tabs button:nth-of-type(2) .cnt', span: 9000 });
-  const pill = await watch(c.page, 'width', '.live', () => editor.post(`/api/docs/${doc}/comments`, { body: 'Under reduced motion.' }), 9000);
+  const rolling = c.page.evaluate(sampler, { name: 'rolling', arg: '.tabs button:nth-of-type(2) .cnt', span: 1500, fromChange: true, wait: WAIT.timeout });
+  const pill = await watch(c.page, 'width', '.live', () => editor.post(`/api/docs/${doc}/comments`, { body: 'Under reduced motion.' }), 1500, { fromChange: true });
   const wide = Math.max(...pill), narrow = pill.find((w) => w !== null);
   assert.ok(wide > narrow + 20, 'the pill grew to say what came');
   assert.deepEqual(pill.filter((w) => w !== null && w > narrow + 1 && w < wide - 1), [], 'and nothing between the two widths was ever drawn');
@@ -583,15 +611,17 @@ test('reduced motion: the glow shows without fading, the Undo bar is a countdown
   await notice.getByText(/^[45] s left$/).waitFor(WAIT);
   await notice.getByText(/^[123] s left$/).waitFor({ timeout: 5000 });
   // The menu is a cut.
-  const rects = await watch(c.page, 'rect', '.thmmenu', () => c.page.locator('button.thm').first().click(), 700);
+  const rects = await watch(c.page, 'rect', '.thmmenu', () => c.page.locator('button.thm').first().click(), 700, { fromChange: true });
   assert.ok(distinct(rects.filter(Boolean).map((r) => r.split(',')[2])) <= 1, `the menu is there at its size at once (${[...new Set(rects.filter(Boolean))].slice(0,6).join(' | ')})`);
   await c.page.keyboard.press('Escape');
   // The ring is on the focused control at once.
   await c.page.locator('body').click({ position: { x: 5, y: 5 } });
-  await c.page.keyboard.press('Tab'); await c.page.keyboard.press('Tab');
-  await c.page.waitForTimeout(150);
-  const onIt = await c.page.evaluate(() => { const a = document.activeElement.getBoundingClientRect(), r = document.querySelector('.ring').getBoundingClientRect(); return { dx: Math.abs(r.left + 3 - a.left), dy: Math.abs(r.top + 3 - a.top), shown: getComputedStyle(document.querySelector('.ring')).opacity }; });
-  assert.ok(onIt.shown === '1' && onIt.dx < 1.5 && onIt.dy < 1.5, `the ring sits on the control with no glide (${JSON.stringify(onIt)})`);
+  await c.page.keyboard.press('Tab');
+  await atRest(c.page, 'ringOn');
+  const jump = await watch(c.page, 'ring', null, () => c.page.keyboard.press('Tab'), 400, { fromChange: true });
+  assert.ok(distinct(jump) <= 2, `the ring goes to the next control with no place in between (${[...new Set(jump)].join(' | ')})`);
+  const onIt = await atRest(c.page, 'ringOn');
+  assert.ok(onIt.op === '1' && onIt.dx < 1.5 && onIt.dy < 1.5, `and sits on it (${JSON.stringify(onIt)})`);
   assert.equal(await c.page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length), 0, 'nothing keeps moving');
   await noPolicyErrors(c.page);
   await finish(c, 'reduced-extra');

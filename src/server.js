@@ -78,7 +78,8 @@ const sendPageBase = (res, render, { frames = false, captcha = false, indexable 
   send(res, 200, render({ nonce, theme, look: lookFromCookie(res.req?.headers.cookie), ...(frames && frameOrigin ? { frameOrigin } : {}) }), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha, frameOrigin: frames ? frameOrigin : '' }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
 };
 /** A document on its own address: the policy that seals it, and a frame only this app may embed. Chrome 152 and later keep the document's
- * scripts and close its connections with Connection-Allowlist; any other browser gets no document scripts, no DNS prefetch and no hint links. */
+ * scripts and close its connections with Connection-Allowlist; any other browser gets no document scripts, no DNS prefetch and no hint links, except a Firefox that meets the version gate (GECKO_NATIVE_FROM)
+ * on a frame from the second domain: it keeps the scripts but still gets no DNS prefetch and no hint links. */
 // `ancestor` is the app's origin when the frame comes from a second domain: a frame on another site is framed by that one origin, and X-Frame-Options (which can
 // only say same origin or nobody) is left out, so frame-ancestors alone decides.
 const sendFrame = (req, res, html, opts, ancestor = null, geckoFrom = undefined) => {

@@ -94,8 +94,8 @@ test('the same journey with Firefox not enforcing the header fails on a leak, wh
   assert.throws(() => noPackets(o), /no WebRTC packet or preconnect connection leaves/);
 });
 
-// Mozilla bug 2097582: dns-prefetch is not yet covered by the header, so in Firefox 162 the document's markup hint and the hint its script builds from what it read
-// still reach the resolver even with the header enforced. Until this passes, GECKO_NATIVE_FROM stays null (decision 0036). todo: it reports, it does not fail the run.
-test('Firefox that enforces Connection-Allowlist looks up no name for the document\'s dns-prefetch hints', { ...only, todo: 'Mozilla bug 2097582: dns-prefetch is not covered by the header yet' }, async () => {
+// Mozilla bug 2097582 (dns-prefetch not covered by the header): in Firefox 162 the markup hint and the hint the script builds from what it read are still looked up when only
+// the header is on. The native route keeps X-DNS-Prefetch-Control: off and the hint-link removal, and with both no name reaches the resolver.
+test('Firefox that enforces Connection-Allowlist looks up no name for the document\'s dns-prefetch hints, with the seals the native route keeps', only, async () => {
   noLookups(await journey(true));
 });

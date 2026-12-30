@@ -77,7 +77,7 @@ async function framed(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-framed-'));
   const s = await boot({ HERC_FRAME_DOMAIN: 'localhost' }, { dataDir: dir, ...extra });
   const ana = await s.signIn('ana@example.com'), bob = await s.signIn('bob@example.com');
-  const made = await ana.post('/api/docs', { title: 'Scripted', html: '<p id="p">hi</p><script>document.getElementById("p").textContent = "ran"</script>' });
+  const made = await ana.post('/api/docs', { title: 'Scripted', html: '<link rel="dns-prefetch" href="//hint.example"><p id="p">hi</p><script>document.getElementById("p").textContent = "ran"</script>' });
   const other = await ana.post('/api/docs', { title: 'Other', html: '<p>other</p>' });
   const cookie = async (email) => (await fetch(`${s.base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base }, body: JSON.stringify({ email }) })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
   const host = `localhost:${s.port}`;
@@ -258,10 +258,13 @@ test('Firefox gets the native route from the frame domain when the gate is met, 
       const u = new URL((await f.ana.post(`/api/docs/${f.doc}/frame`, {})).body.url);
       const res = await f.ask(u.pathname + u.search, { ...FRAMED, ...headers });
       const d = directives(res.headers['content-security-policy']);
-      return { script: d['script-src'], allowlist: res.headers['connection-allowlist'], prefetch: res.headers['x-dns-prefetch-control'], ancestors: d['frame-ancestors'], xfo: res.headers['x-frame-options'], vary: res.headers.vary };
+      return { body: res.body, script: d['script-src'], allowlist: res.headers['connection-allowlist'], prefetch: res.headers['x-dns-prefetch-control'], ancestors: d['frame-ancestors'], xfo: res.headers['x-frame-options'], vary: res.headers.vary };
     } finally { f.close(); }
   };
   const native = await route(134, FIREFOX_134);
+  assert.match(native.body, /ran"/, 'the native route keeps the document\'s script');
+  assert.doesNotMatch(native.body, /dns-prefetch/, 'the native route still removes the hint links');
+  delete native.body;
   assert.deepEqual(native, { script: "'unsafe-inline'", allowlist: '()', prefetch: 'off', ancestors: native.ancestors, xfo: undefined, vary: 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest' });
   assert.match(native.ancestors, /^http:\/\/127\.0\.0\.1:\d+$/, 'still framed only by the app');
   for (const [why, geckoFrom, headers] of [['gate unset (the shipped default)', undefined, FIREFOX_134], ['version below the gate', 135, FIREFOX_134], ['Firefox on iOS', 1, FXIOS]]) {

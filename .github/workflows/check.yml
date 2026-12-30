@@ -1,6 +1,6 @@
 # Runs npm run check (the tests and the bench) on every pull request and on every push to main, on the Node the project pins.
 # Needs no secret and runs nothing from a fork with write access: never switch this trigger to pull_request_target.
-# npm run test:browser is not run here: it needs Chrome plus Firefox and WebKit downloads and is run by hand before a release.
+# Job browser runs npm run test:browser (the journeys in Chrome for Testing, Firefox and WebKit) with Playwright's own builds installed in the job.
 name: check
 on:
   pull_request:
@@ -24,3 +24,17 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci
       - run: npm run check
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      # The version is the one in package-lock.json, so the builds match the playwright-core that npm ci installed.
+      - run: npx playwright-core install --with-deps --no-shell chromium firefox webkit
+      - run: npm run test:browser

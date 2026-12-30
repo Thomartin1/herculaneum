@@ -514,6 +514,26 @@ test('z: the ring follows a focused control that moves afterwards', async () => 
   await noPolicyErrors(c.page);
 });
 
+// The reduced-motion journey's ring check failed on Linux: a Tab that landed before the hide started by a click had run left the ring hidden.
+test('z: a control that takes keyboard focus while the ring is still hiding gets the ring', async () => {
+  const c = await openAs('owner@bench.test', '/account');
+  // The ring is in the server's markup; html.glide says its focus listeners are on.
+  await c.page.locator('html.glide').waitFor({ state: 'attached', ...WAIT });
+  await c.page.keyboard.press('Tab'); await c.page.waitForTimeout(500);
+  assert.equal(await c.page.evaluate(() => getComputedStyle(document.querySelector('.ring')).opacity), '1', 'a Tab shows the ring');
+  // In one task, as within one frame: the focus leaves with nowhere to go (the ring starts hiding), then the next control takes it after a key press.
+  await c.page.evaluate(() => {
+    const all = [...document.querySelectorAll('a[href], button, input, select, textarea')].filter((e) => e.getClientRects().length), a = document.activeElement;
+    a.blur(); all[all.indexOf(a) + 1].focus();
+  });
+  await c.page.waitForTimeout(500);
+  const onIt = await c.page.evaluate(() => { const a = document.activeElement, e = a.getBoundingClientRect(), r = document.querySelector('.ring').getBoundingClientRect(); return { keyboard: a.matches(':focus-visible'), dx: Math.abs(r.left + 3 - e.left), dy: Math.abs(r.top + 3 - e.top), shown: getComputedStyle(document.querySelector('.ring')).opacity }; });
+  assert.ok(onIt.keyboard, 'the browser counts the new focus as keyboard focus');
+  assert.ok(onIt.shown === '1' && onIt.dx < 1.5 && onIt.dy < 1.5, `the ring shows around the newly focused control (${JSON.stringify(onIt)})`);
+  await noPolicyErrors(c.page);
+  await c.context.close();
+});
+
 test('r: a refused clipboard does not claim Copied', async () => {
   const doc = await newDoc('extra r: refused');
   assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);

@@ -1080,7 +1080,7 @@ test('a document that sets its own background gives it to the viewer\'s header a
 });
 
 // README, the document's colour: the side panel keeps the theme's colours, the same as on a document that sets no background.
-test('on a document that sets its own background the side panel keeps the theme\'s background and ink in every theme, and the keyboard focus ring reads on it', async () => {
+test('on a document that sets its own background the side panel keeps the theme\'s background and ink in every theme, and the keyboard focus ring reads on it', needsClicks, async () => {
   const doc = await newDoc('journey: paper panel', PAPER());
   const plain = await newDoc('journey: plain panel', '<!doctype html><title>plain</title><p>text</p>');
   for (const theme of ['fresco-light', 'fresco-dark', 'minimal']) {

@@ -57,6 +57,18 @@ test('the viewer and the read-only link page load their frame from the second do
   }
 });
 
+test('when the server cannot give the frame address, the viewer says the document could not be loaded, not that it tried to leave', async () => {
+  const made = await owner.post('/api/docs', { title: 'journey: no frame address', html: SCRIPTED });
+  const context = await browser.newContext();
+  await context.addCookies(owner.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
+  await context.route('**/api/docs/*/frame', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }));
+  const page = await context.newPage();
+  await page.goto(`${scratch.base}/d/${made.body.id}`);
+  await page.frameLocator('iframe').first().getByText('This document could not be loaded.').waitFor(WAIT);
+  assert.equal(await page.frameLocator('iframe').first().getByText('stopped this document').count(), 0);
+  await context.close();
+});
+
 // What Firefox gains: a frame on another site runs in a process of its own (release Firefox 162 in the lab: 15 ms against 2,000 ms). Release Firefox isolates by site;
 // Playwright's build ships with that off, so this journey turns it on (fission.webContentIsolationStrategy 1), which is Firefox's own default setting.
 // The document's own script is off in Firefox (sealed policy), so the journey takes the policy header off the frame's response to let the busy loop run:

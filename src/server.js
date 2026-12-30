@@ -232,10 +232,11 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     return sendFrame(req, res, d.html, opts, ancestor);
   }
 
-  /** Everything the frame domain answers: a document's frame (with a frame token), a read-only link's frame (with its link token) and the runner's files. It reads no
+  /** Everything the frame domain answers: a document's frame (with a frame token), a read-only link's frame (with its link token). It reads no
    * cookie and starts no session; any other path is sent to the app's own address, without its query, so a token never travels there. */
   function frameSiteRoute(req, res, url) {
     const toApp = () => redirect(res, `${appOrigin}${url.pathname}`);
+    engine.syncExternal(); // the admin tool writes from another process: an access it just took away must end a token at once
     if (req.method !== 'GET') return send(res, 405, { error: 'not here' }, 'application/json', { allow: 'GET, HEAD' });
     let r;
     if ((r = /^\/frame\/(\w+)$/.exec(url.pathname))) {
@@ -252,8 +253,6 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (!d) return send(res, 404, { error: 'this link does not work, or is no longer shared' });
       return framed(req) ? sendFrame(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }, appOrigin) : redirect(res, `${appOrigin}/s/${r[1]}`);
     }
-    // The runner's files are public and the same for everyone: found by their exact path in the fixed list of assets.
-    if (url.pathname.startsWith('/assets/runner/')) return sendAsset(res, url.pathname);
     return toApp();
   }
 
@@ -468,7 +467,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent, token: who.token ? { kind: who.token.kind, name: who.token.name, ends: new Date(who.token.ends).toISOString() } : null });
     if (req.method === 'GET' && url.pathname === '/') {
       const q = url.searchParams.get('q') ?? '';
-      return sendPage(res, (o) => renderIndex({ docs: find(q).map((x) => ({ ...x, bg: shownBackground(engine.doc(x.id), o.look) })), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }), { frames: true }); // Home may frame our own sealed frame address: a tile opens the viewer in this page
+      return sendPage(res, (o) => renderIndex({ docs: find(q).map((x) => ({ ...x, bg: shownBackground(engine.doc(x.id), o.look) })), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }), { frames: true }); // Home may frame our own sealed frame address (the frame domain's when set): a tile opens the viewer in this page
     }
     if (req.method === 'GET' && (r = m(/^\/d\/(\w+)$/))) {
       const d = readable(r[1]);

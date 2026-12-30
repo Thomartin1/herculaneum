@@ -1,5 +1,5 @@
 // Document frames from a second registrable domain (HERC_FRAME_DOMAIN, decision 0036). Intent: the captain's brief for HERC-249 part frame-domain,
-// "frame-token tests (expired, other document, other reader, use on the app domain refused)", and "the frame domain answers only frame and runner-asset
+// "frame-token tests (expired, other document, other reader, use on the app domain refused)", and "the frame domain answers only frame
 // paths and sends everything else to the app". The app is reached as 127.0.0.1 and the frame domain as localhost: two names, two sites, one scratch server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -127,6 +127,13 @@ test('a frame token is refused when it is old, for another document or view, for
     assert.equal((await f.ask(bobs)).status, 200, 'once shared, the reader\'s token works');
     await f.ana.post(`/api/docs/${f.doc}/members/remove`, { user: f.bob.id });
     assert.equal((await f.ask(bobs)).status, 404, 'access taken away ends the token before its time');
+    const gone = q(f.bob.id);
+    await f.ana.post(`/api/docs/${f.doc}/members`, { user: 'bob@example.com', role: 'viewer' });
+    assert.equal((await f.ask(gone)).status, 200);
+    f.s.engine.store.suspend(f.bob.id, Date.now());
+    assert.equal((await f.ask(gone)).status, 404, 'a suspended reader\'s token is refused while it is still good');
+    f.s.engine.store.unsuspend(f.bob.id);
+    assert.equal((await f.ask(gone)).status, 200, 'and works again once they are back, so the refusal above is the suspension\'s');
     // On the app's own address the token is worth nothing, and the frame is not served there at all.
     const onApp = await asHost(f.s, `127.0.0.1:${f.s.port}`, q(ana), { headers: FRAMED });
     assert.equal(onApp.status, 403);
@@ -192,7 +199,7 @@ test('on the frame domain a document is sealed in every browser but Chrome 152 a
   } finally { f.close(); }
 });
 
-test('with no frame domain the viewer keeps its own address: no frame address is minted and the policy says self', async () => {
+test('with no frame domain the viewer keeps its own address: no frame address is minted and the frame is served there', async () => {
   const s = await boot({});
   try {
     const ana = await s.signIn('ana@example.com');

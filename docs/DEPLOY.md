@@ -26,13 +26,13 @@ If the domain's `www` name has a DNS record pointing at the server, set `HERC_WW
 
 ### A second domain for the documents' frames
 
-Firefox gives a frame its own process only when the frame is on another site than the page that holds it. Use a second registrable domain (the alpha's is `herculaneum-content.app`, bought at OVH; a subdomain of `HERC_DOMAIN` is the same site and is refused). Point an `A` and an `AAAA` record at the server, and set `HERC_FRAME_DOMAIN=herculaneum-content.app` in `.env`, without `https://`. Recreate the containers (`docker compose -f compose.cloud.yaml up -d`): Caddy then gets the second site with its own certificate, proxied to the same app, and the app
+Firefox gives a frame its own process only when the frame is on another site than the page that holds it. Use a second registrable domain (for example `herculaneum-content.app`; a subdomain of `HERC_DOMAIN` is the same site and is refused). Point an `A` and an `AAAA` record at the server, and set `HERC_FRAME_DOMAIN=herculaneum-content.app` in `.env`, without `https://`. Recreate the containers (`docker compose -f compose.cloud.yaml up -d`): Caddy then gets the second site with its own certificate, proxied to the same app, and the app
 
 - loads each document's frame from `https://<frame domain>/frame/<id>` (and `/s/<token>/frame` for a read-only link) with a frame token that the viewer asks the app for: five minutes, one document, one view, one reader. The key that signs it is made on first use in the data folder (`frame-key`, readable by the app only; deleting it only ends the tokens in use, and a new key is made);
-- answers on the frame domain only frames and the runner's files, and sends every other path to `HERC_DOMAIN`; it serves no frame on `HERC_DOMAIN` any more;
+- answers on the frame domain only frames, and sends every other path to `HERC_DOMAIN`; it serves no frame on `HERC_DOMAIN` any more;
 - sets `frame-ancestors https://<HERC_DOMAIN>` on frames and `frame-src https://<frame domain>` on its pages.
 
-The frame domain sends no mail, so its DNS says so (records at the registrar, here OVH):
+The frame domain sends no mail, so its DNS says so (records at the registrar):
 
 | Name | Type | Value |
 |---|---|---|

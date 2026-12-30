@@ -1,8 +1,8 @@
 // Viewer. The document renders in an iframe with sandbox="allow-scripts" and NO allow-same-origin: in Chrome 152 and later its scripts
 // (animations, charts) run, but in an opaque origin, so they cannot touch the app, its cookies or its API.
 // The document's own policy header also blocks network access (connect/form/frame); WebRTC, dns-prefetch and preconnect are closed separately (below).
-// The document is served from its own address (/frame/<id>, /s/<token>/frame) with its own policy header, so in Chrome 152 and later its inline scripts and
-// handlers work as written (elsewhere they are refused). The app page that embeds it carries a policy whose frame-src is 'self': that is what stops a document's script or
+// The document is served from its own address (/frame/<id>, /s/<token>/frame; on a second domain when HERC_FRAME_DOMAIN is set) with its own policy header, so in Chrome 152 and later its inline scripts and
+// handlers work as written (elsewhere they are refused). The app page that embeds it carries a policy whose frame-src is 'self' (the frame domain's origin when one is set): that is what stops a document's script or
 // link from navigating its frame to an outside address, and the frame then shows a notice.
 // The channels out of the frame are postMessage (which block was clicked, what text is selected, the page's computed background colour, and that Cmd or Ctrl+K was pressed) and, in Chrome 152 and later, nothing else once Connection-Allowlist is enforced.
 // CSP does not govern WebRTC, dns-prefetch or preconnect; FRAME_CONNECTIONS below closes those in Chrome 152 and later. In every other
@@ -129,7 +129,7 @@ export function renderFrame(html, { bridge = false, sealed = false, nonce = '', 
   return `${doc.slice(0, at)}<style>${FRAME_STYLE}</style>${invert}${doc.slice(at)}${bridge ? `<script${nonce ? ` nonce="${nonce}"` : ''}>${BRIDGE_JS}</script>` : ''}`;
 }
 
-/** The header every HTML page is sent with, with a nonce per response. Only a page that shows a document (`frames`) may frame our own address. */
+/** The header every HTML page is sent with, with a nonce per response. Only a page that shows a document (`frames`) may frame our own address, or the frame domain's origin when one is set. */
 const TURNSTILE = 'https://challenges.cloudflare.com';
 export const pagePolicy = (nonce, { frames = false, captcha = false, frameOrigin = '' } = {}) => `default-src 'self'; script-src 'nonce-${nonce}'${captcha ? ` ${TURNSTILE}` : ''}; connect-src 'self'${captcha ? ` ${TURNSTILE}` : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src ${[frames && (frameOrigin || "'self'"), captcha && TURNSTILE].filter(Boolean).join(' ') || "'none'"}; child-src ${[frames && (frameOrigin || "'self'"), captcha && TURNSTILE].filter(Boolean).join(' ') || "'none'"}; frame-ancestors 'none'`;
 

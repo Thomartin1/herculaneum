@@ -1,7 +1,8 @@
 # Runs npm run check (the tests and the bench) on every pull request and on every push to main, on the Node the project pins.
 # Needs no secret and runs nothing from a fork with write access: never switch this trigger to pull_request_target.
 # The shards run the browser journeys (npm run test:browser with a shard or an engine) side by side, each installing only its own Playwright build;
-# scripts/browser.js names which files each one runs. Job browser, the check's name, passes only when every shard succeeded.
+# scripts/browser.js names which files each one runs. On a pull request the job decide reads the changed files, and when none is one the journeys load
+# the shards are skipped and job browser, the check's name, still passes. Job browser passes only when every shard succeeded or the rule skipped them.
 name: check
 on:
   pull_request:
@@ -25,8 +26,56 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci
       - run: npm run check
+  decide:
+    # RULE is the list of paths the browser journeys load. A folder the journeys load must be added to it, and to the
+    # Changes and their merge section of the README. A push to main always runs the journeys. On a pull request, a
+    # diff that cannot be read fails this job rather than skipping the journeys.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, so the pull request's base commit is there for the diff in the next step.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RULE: '^(app/|web/|src/|browser/|scripts/|examples/|templates/|bench/corpus/|legal/[^/]+\.html$|test/helpers[^/]*\.js$|package\.json$|package-lock\.json$|\.nvmrc$|\.github/workflows/check\.yml$)'
+        run: |
+          set -euo pipefail
+          changed="$RUNNER_TEMP/changed.txt"
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "### Browser journeys run" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "The event is \`$EVENT\`, and every push to main runs every journey." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git -c core.quotepath=off diff --name-only --no-renames "$BASE_SHA" HEAD > "$changed"
+          rc=0
+          grep -Eq "$RULE" "$changed" || rc=$?
+          case "$rc" in
+            0) run=true; heading="Browser journeys run: a changed file is one they load" ;;
+            1) run=false; heading="Browser journeys skipped: no changed file is one they load" ;;
+            *) exit "$rc" ;;
+          esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $heading"
+            echo ""
+            echo "Rule: \`$RULE\`"
+            echo ""
+            echo "Changed files ($(wc -l < "$changed" | tr -d ' ')):"
+            sed 's/^/- /' "$changed"
+          } >> "$GITHUB_STEP_SUMMARY"
   shards:
     name: ${{ matrix.name }}
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -53,15 +102,25 @@ jobs:
       - run: npx playwright-core install --with-deps --no-shell ${{ matrix.install }}
       - run: npm run test:browser -- ${{ matrix.name }}
   browser:
-    # always(): without it a failed shard skips this job, and a skipped check reads as passed.
-    needs: shards
+    # always(): without it a skipped shard skips this job, and a skipped check reads as passed. Decide's own failure still fails it.
+    needs: [decide, shards]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      DECIDE: ${{ needs.decide.result }}
+      RUN: ${{ needs.decide.outputs.run }}
+      SHARDS: ${{ needs.shards.result }}
     steps:
-      - name: Every browser shard succeeded
-        env:
-          SHARDS: ${{ needs.shards.result }}
+      - name: Every browser shard succeeded, or the rule skipped them
         run: |
-          echo "browser shards: $SHARDS"
+          echo "decide: $DECIDE, run: $RUN, browser shards: $SHARDS"
+          if [ "$DECIDE" != success ]; then
+            echo "The change could not be read; failing rather than skipping."
+            exit 1
+          fi
+          if [ "$RUN" = false ]; then
+            echo "No changed file is one the browser journeys load; the shards were skipped."
+            exit 0
+          fi
           [ "$SHARDS" = success ]

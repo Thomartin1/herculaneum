@@ -11,7 +11,7 @@ import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
 import { ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
-import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, frameHeaderCsp, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY, hasScripts } from './ui.js';
+import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, geckoNative, FRAME_HEADER_CSP, frameHeaderCsp, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY, hasScripts } from './ui.js';
 import { shownBackground } from './docbg.js';
 import { lookFrom, lookFromCookie } from './look.js';
 import { Workspaces } from './workspaces.js';
@@ -81,8 +81,8 @@ const sendPageBase = (res, render, { frames = false, captcha = false, indexable 
  * scripts and close its connections with Connection-Allowlist; any other browser gets no document scripts, no DNS prefetch and no hint links. */
 // `ancestor` is the app's origin when the frame comes from a second domain: a frame on another site is framed by that one origin, and X-Frame-Options (which can
 // only say same origin or nobody) is left out, so frame-ancestors alone decides.
-const sendFrame = (req, res, html, opts, ancestor = null) => {
-  const sealed = !chromeFamily(req.headers);
+const sendFrame = (req, res, html, opts, ancestor = null, geckoFrom = undefined) => {
+  const sealed = !chromeFamily(req.headers) && !geckoNative(req.headers, { from: geckoFrom, secondSite: Boolean(ancestor) });
   const nonce = sealed && opts?.bridge ? randomBytes(16).toString('base64') : '';
   send(res, 200, renderFrame(html, { ...opts, sealed, nonce }), 'text/html', {
     'content-security-policy': sealed ? sealedHeaderCsp(nonce, ancestor ?? "'self'") : ancestor ? frameHeaderCsp(ancestor) : FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': ancestor ? null : 'SAMEORIGIN', vary: FRAME_VARY,
@@ -105,12 +105,13 @@ const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').sl
 const redirect = (res, to) => { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); };
 const LOCAL_OWNER = 'local.me';
 
-export function createHandler({ engine, auth, settings = serverSettings({}), templates = loadTemplates(), operatorMail = null, dataDir = null }) {
+export function createHandler({ engine, auth, settings = serverSettings({}), templates = loadTemplates(), operatorMail = null, dataDir = null, geckoFrom = undefined }) {
   const store = engine.store;
   // Frames from a second domain (HERC_FRAME_DOMAIN, decision 0036): `frame` is that site, null when frames stay on the app's own address.
   const frame = frameSite(settings.frameDomain, auth.url);
   const frameKeyed = frame && frameTokens({ key: frameKey(dataDir), now: () => engine.now() });
   const appOrigin = new URL(auth.url).origin;
+  const frameOut = (req, res, html, opts, ancestor) => sendFrame(req, res, html, opts, ancestor, geckoFrom);
   const sendPage = (res, render, o = {}) => sendPageBase(res, render, { ...o, frameOrigin: frame?.origin ?? '' });
   const workspaces = new Workspaces(store, { mode: settings.mode, admins: settings.admins, maxOwned: settings.maxWorkspaces, now: engine.now });
   const rate = new RateLimit();
@@ -221,15 +222,15 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
   function documentFrame(req, res, url, d, ancestor = null, look = null) {
     const rev = url.searchParams.get('rev'), pv = url.searchParams.get('preview');
     const opts = { bridge: true, look };
-    if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(req, res, h, opts, ancestor) : send(res, 404, { error: 'no such revision' }); }
+    if (rev) { const h = engine.at(d.id, Number(rev)); return h ? frameOut(req, res, h, opts, ancestor) : send(res, 404, { error: 'no such revision' }); }
     if (pv) {
       const p = engine.proposal(pv);
       if (!p || p.docId !== d.id) return send(res, 404, { error: 'no such proposal' });
       const items = url.searchParams.get('items');
       const out = engine.preview(p.id, { items: items ? items.split(',').map(Number) : undefined });
-      return out.ok ? sendFrame(req, res, out.html, opts, ancestor) : send(res, 409, out);
+      return out.ok ? frameOut(req, res, out.html, opts, ancestor) : send(res, 409, out);
     }
-    return sendFrame(req, res, d.html, opts, ancestor);
+    return frameOut(req, res, d.html, opts, ancestor);
   }
 
   /** Everything the frame domain answers: a document's frame (with a frame token), a read-only link's frame (with its link token). It reads no
@@ -251,7 +252,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (!rate.ok(`link:${addressKey(req.headers['x-forwarded-for'])}`, 120, 60_000)) return send(res, 429, { error: 'too many requests, try again in a minute' });
       const d = settings.publicLinks ? engine.byLink(r[1]) : null;
       if (!d) return send(res, 404, { error: 'this link does not work, or is no longer shared' });
-      return framed(req) ? sendFrame(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }, appOrigin) : redirect(res, `${appOrigin}/s/${r[1]}`);
+      return framed(req) ? frameOut(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }, appOrigin) : redirect(res, `${appOrigin}/s/${r[1]}`);
     }
     return toApp();
   }
@@ -310,7 +311,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (req.method === 'GET' && !r[2]) return sendPage(res, (o) => renderShared(d, { token: r[1], legal: !!legal, ...o }), { frames: true });
       if (req.method === 'GET' && r[2] === '/frame') {
         if (frame) return send(res, 403, { error: 'this address no longer serves frames' }); // with a frame domain the app's own address never serves one: a frame here would share the app page's site
-        return framed(req) ? sendFrame(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }) : redirect(res, `/s/${r[1]}`);
+        return framed(req) ? frameOut(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }) : redirect(res, `/s/${r[1]}`);
       }
       if (req.method === 'POST' && r[2] === '/report') {
         if (crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
@@ -694,7 +695,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
   };
 }
 
-export async function startServer({ dbFile = ':memory:', legacyFile = null, dataDir = null, host = '127.0.0.1', port = 4180, regenerator = null, commentResponder = null, config = authConfig({}), settings = serverSettings({}), mailer = null, now = () => Date.now() } = {}) {
+export async function startServer({ dbFile = ':memory:', legacyFile = null, dataDir = null, host = '127.0.0.1', port = 4180, regenerator = null, commentResponder = null, config = authConfig({}), settings = serverSettings({}), mailer = null, now = () => Date.now(), geckoFrom = undefined } = {}) {
   if (config.local && !isLoopback(host)) throw new Error(`Refusing to listen on ${host} without a sign-in method: set GOOGLE_CLIENT_ID or OIDC_ISSUER first.`);
   // Listen first (port 0 picks a free port, and the public address depends on it), answer once sign-in is ready.
   let handler = (req, res) => send(res, 503, { error: 'starting' });
@@ -710,7 +711,7 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
     for (const r of auth.repaired) { store.setDisplayName(r.id, r.name); }
     const mailOut = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null;
     const to = config.notify || (isEmail(settings.contact) ? settings.contact : '');
-    handler = createHandler({ engine, auth, settings, dataDir, operatorMail: mailOut && to ? (m) => mailOut({ to, ...m }) : null });
+    handler = createHandler({ engine, auth, settings, dataDir, geckoFrom, operatorMail: mailOut && to ? (m) => mailOut({ to, ...m }) : null });
     // Keep the search text current between requests, one document at a time, so that no search has a backlog to do.
     let timer = null;
     const indexSoon = (ms) => {

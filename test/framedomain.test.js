@@ -73,9 +73,9 @@ test('the frame domain must be another site than the app', () => {
 });
 
 /** A server with frames from `localhost` (the app is `127.0.0.1`), a document with a script, one more document, and an owner and a stranger. */
-async function framed() {
+async function framed(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-framed-'));
-  const s = await boot({ HERC_FRAME_DOMAIN: 'localhost' }, { dataDir: dir });
+  const s = await boot({ HERC_FRAME_DOMAIN: 'localhost' }, { dataDir: dir, ...extra });
   const ana = await s.signIn('ana@example.com'), bob = await s.signIn('bob@example.com');
   const made = await ana.post('/api/docs', { title: 'Scripted', html: '<p id="p">hi</p><script>document.getElementById("p").textContent = "ran"</script>' });
   const other = await ana.post('/api/docs', { title: 'Other', html: '<p>other</p>' });
@@ -245,6 +245,41 @@ test('on the frame domain a document is sealed in every browser but Chrome 152 a
     assert.equal(chrome.headers['connection-allowlist'], '()');
     assert.equal(chrome.headers.vary, 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest');
   } finally { f.close(); }
+});
+
+// Intent: HERC-249 part firefox-native. Firefox gets the document's scripts as written only from the frame domain, with the gate set and met.
+const FIREFOX_134 = { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:134.0) Gecko/20100101 Firefox/134.0' };
+const FXIOS = { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/134.0 Mobile/15E148 Safari/605.1.15' };
+
+test('Firefox gets the native route from the frame domain when the gate is met, and the sealed route in every other case', async () => {
+  const route = async (geckoFrom, headers) => {
+    const f = await framed({ geckoFrom });
+    try {
+      const u = new URL((await f.ana.post(`/api/docs/${f.doc}/frame`, {})).body.url);
+      const res = await f.ask(u.pathname + u.search, { ...FRAMED, ...headers });
+      const d = directives(res.headers['content-security-policy']);
+      return { script: d['script-src'], allowlist: res.headers['connection-allowlist'], prefetch: res.headers['x-dns-prefetch-control'], ancestors: d['frame-ancestors'], xfo: res.headers['x-frame-options'], vary: res.headers.vary };
+    } finally { f.close(); }
+  };
+  const native = await route(134, FIREFOX_134);
+  assert.deepEqual(native, { script: "'unsafe-inline'", allowlist: '()', prefetch: undefined, ancestors: native.ancestors, xfo: undefined, vary: 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest' });
+  assert.match(native.ancestors, /^http:\/\/127\.0\.0\.1:\d+$/, 'still framed only by the app');
+  for (const [why, geckoFrom, headers] of [['gate empty', null, FIREFOX_134], ['version below the gate', 135, FIREFOX_134], ['Firefox on iOS', 1, FXIOS]]) {
+    const r = await route(geckoFrom, headers);
+    assert.match(r.script, /^'nonce-[\w+/=]+'$/, `${why}: sealed`);
+    assert.equal(r.prefetch, 'off', why);
+  }
+});
+
+test('a frame on the app\'s own address stays sealed for Firefox even with the gate met', async () => {
+  const s = await boot({}, { geckoFrom: 1 });
+  try {
+    const ana = await s.signIn('ana@example.com');
+    const made = await ana.post('/api/docs', { title: 'T', html: '<p>hi</p>' });
+    const res = await fetch(`${s.base}/frame/${made.body.id}`, { headers: { cookie: (await fetch(`${s.base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base }, body: JSON.stringify({ email: 'ana@example.com' }) })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; '), ...FRAMED, ...FIREFOX_134 } });
+    assert.equal(res.status, 200);
+    assert.match(directives(res.headers.get('content-security-policy'))['script-src'], /^'nonce-/);
+  } finally { s.close(); }
 });
 
 test('with no frame domain the viewer keeps its own address: no frame address is minted and the frame is served there', async () => {

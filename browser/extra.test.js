@@ -50,10 +50,12 @@ async function revise(doc, text) {
   return block;
 }
 
-async function openAs(email, url, { reducedMotion = 'no-preference', viewport = { width: 1280, height: 800 }, ...options } = {}) {
+/** `glow: true` keeps what the document's frames draw of the changed-block glow (keepGlow), for glowOver. */
+async function openAs(email, url, { reducedMotion = 'no-preference', viewport = { width: 1280, height: 800 }, glow = false, ...options } = {}) {
   const context = await (reducedMotion === 'reduce' ? stillBrowser : browser).newContext({ viewport, reducedMotion, ...(RECORD ? { recordVideo: { dir: RECORD, size: viewport } } : {}), ...options });
   const me = await scratch.signIn(email);
   await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
+  if (glow) await context.addInitScript(keepGlow);
   const page = await context.newPage();
   await page.addInitScript(() => {
     window.__vt = 0; if (document.startViewTransition) { const f = document.startViewTransition.bind(document); document.startViewTransition = (...a) => { window.__vt++; return f(...a); }; }
@@ -130,12 +132,36 @@ const changes = (xs) => xs.filter((x, i) => i === 0 || x !== xs[i - 1]);
 const atRest = async (page, name, arg) => (await page.evaluate(sampler, { name, arg, span: WAIT.timeout, still: 12 })).at(-1);
 /** The document's front frame, to read inside it. */
 const inFrame = async (page) => (await (await page.locator('#frame').elementHandle()).contentFrame());
-const shadowOf = (frame, id) => frame.evaluate((b) => { const e = document.querySelector(`[data-b="${b}"]`); return e ? { fresh: e.classList.contains('herc-fresh'), shadow: getComputedStyle(e).boxShadow, name: getComputedStyle(e).animationName } : null; }, id);
-/** Reads a block of the front frame every 50 ms until it has glowed and stopped glowing, for at most 15 s: a revision comes with the next poll,
- * as late as the machine makes it. */
+/** Runs in every frame of the page as an init script, so it is in place before the bridge lights a block: from the first frame drawn with a block
+ * glowing, it keeps one reading per drawn frame (the animation frame's time, and each glowing block's shadow and animation) until a frame is drawn
+ * with none, which is the last reading. The glow is read on the frames the document draws, not from the test: on the Linux runner WebKit can draw
+ * nothing in the frame for up to 2.6 s after the glow's last drawn frame, and the animation's end, which takes the glow off, waits for the next
+ * drawn frame, so the class stayed up to 5.1 s while what was drawn lasted 2.25 to 2.48 s, and the computed style read in between kept the last
+ * drawn value (32 runs on 30 Dec 2026). */
+const keepGlow = () => {
+  if (window.top === window) return;
+  const log = window.__glow = [];
+  let raf = 0;
+  const tick = (t) => {
+    const lit = [...document.querySelectorAll('.herc-fresh')].map((e) => { const s = getComputedStyle(e); return { b: e.getAttribute('data-b'), shadow: s.boxShadow, name: s.animationName }; });
+    log.push({ t, lit });
+    raf = lit.length ? requestAnimationFrame(tick) : 0;
+  };
+  new MutationObserver(() => { if (!raf && document.querySelector('.herc-fresh')) raf = requestAnimationFrame(tick); }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
+};
+/** What keepGlow kept of block `id` in the front frame, one reading per drawn frame (`at` in ms), once the block has glowed and stopped glowing,
+ * or after 15 s: a revision comes with the next poll, as late as the machine makes it. The page must be opened with `glow: true`. */
 async function glowOver(page, id) {
-  const out = []; const end = Date.now() + 15000;
-  while (Date.now() < end && !(out.some((r) => r.fresh) && out.at(-1).fresh === false)) { try { const f = await inFrame(page); const r = f && await shadowOf(f, id); if (r) out.push({ ...r, at: Date.now() }); } catch { /* a frame being replaced */ } await new Promise((ok) => setTimeout(ok, 50)); }
+  let out = [], kept = false; const end = Date.now() + 15000;
+  while (Date.now() < end && !(out.some((r) => r.fresh) && out.at(-1).fresh === false)) {
+    const log = await inFrame(page).then((f) => f && f.evaluate(() => window.__glow ?? null)).catch(() => undefined); // undefined: a frame being replaced
+    if (log) {
+      kept = true;
+      out = log.map(({ t, lit }) => { const r = lit.find((x) => x.b === id); return { fresh: !!r, shadow: r ? r.shadow : 'none', name: r ? r.name : 'none', at: t }; });
+    }
+    await new Promise((ok) => setTimeout(ok, 50));
+  }
+  assert.ok(kept, 'glowOver reads what keepGlow kept: open the page with { glow: true }');
   return out;
 }
 const spread = (s) => { const px = (s || '').match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? Number(px[3].replace('px', '')) : 0; };
@@ -143,7 +169,7 @@ const spread = (s) => { const px = (s || '').match(/(-?[\d.]+)px/g) || []; retur
 // ---- o. changed blocks glow, then fade ----
 test('o: a revision that arrives while reading makes its changed blocks glow for about 2.5 s, fading in and out; so do the blocks changed since the last visit', async () => {
   const doc = await newDoc('extra o: glow');
-  const c = await openAs('owner@bench.test', `/d/${doc}`);
+  const c = await openAs('owner@bench.test', `/d/${doc}`, { glow: true });
   await loaded(c);
   const block = await revise(doc, 'A paragraph that changed while you read.');
   const seen = await glowOver(c.page, block);
@@ -591,7 +617,7 @@ test('r: a refused clipboard does not claim Copied', needsClicks, async () => {
 // ---- reduced motion ----
 test('reduced motion: the glow shows without fading, the Undo bar is a countdown in words, numbers, the pill, the menu and the ring are cuts', needsClicks, async () => {
   const doc = await newDoc('extra reduced', REVIEW);
-  const c = await openAs('owner@bench.test', `/d/${doc}`, { reducedMotion: 'reduce' });
+  const c = await openAs('owner@bench.test', `/d/${doc}`, { reducedMotion: 'reduce', glow: true });
   await loaded(c);
   await c.page.locator('.live').waitFor(WAIT);
   const block = await revise(doc, 'A change under reduced motion.');

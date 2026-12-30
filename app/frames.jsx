@@ -8,6 +8,8 @@ import { IN, leave, move } from './motion.js';
 export const Frames = forwardRef(function Frames(_, ref) {
   const [list, setList] = useState([{ key: 0, url: null }]);
   const els = useRef(new Map()), meta = useRef(new Map()), front = useRef(null), n = useRef(0), live = useRef([{ key: 0, url: null }]);
+  // The look last picked here. A frame still loading was asked for with the old look, and a message sent before its bridge exists is lost, so settle sends it again.
+  const picked = useRef(undefined);
   const publish = (l) => { live.current = l; setList(l); };
   const frontEl = () => els.current.get(front.current);
 
@@ -18,6 +20,7 @@ export const Frames = forwardRef(function Frames(_, ref) {
     front.current = key; el.id = 'frame';
     const post = () => { try { el.contentWindow.postMessage({ herc: 1, mark: m.mark || [], scroll: !!m.scroll, fresh: m.fresh || [] }, '*'); } catch { /* the frame is gone */ } };
     post();
+    if (picked.current !== undefined) try { el.contentWindow.postMessage({ herc: 1, look: picked.current }, '*'); } catch { /* the frame is gone */ }
     if (!oldEl || old === key) return;
     oldEl.removeAttribute('id');
     const dir = m.pos >= oldPos ? 1 : -1;
@@ -50,7 +53,7 @@ export const Frames = forwardRef(function Frames(_, ref) {
       if (waiting) { waiting.fresh = ids; return; }
       try { frontEl().contentWindow.postMessage({ herc: 1, fresh: ids }, '*'); } catch { /* the frame is gone */ } },
     /** Show every frame in `look` ('light', 'dark' or null) at once, with no reload: the document's bridge applies it. */
-    look(look) { for (const el of els.current.values()) try { el.contentWindow.postMessage({ herc: 1, look }, '*'); } catch { /* the frame is gone */ } },
+    look(look) { picked.current = look; for (const el of els.current.values()) try { el.contentWindow.postMessage({ herc: 1, look }, '*'); } catch { /* the frame is gone */ } },
     glow(ids) { try { frontEl().contentWindow.postMessage({ herc: 1, glow: ids }, '*'); } catch { /* the frame is gone */ } },
     owns(win) { return [...els.current.values()].some((e) => e.contentWindow === win); },
     /** The newest frame shows `html` in place of the page it tried to open: a document can leave while it is still loading, before it is the one in front. */

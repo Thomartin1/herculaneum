@@ -227,7 +227,7 @@ test('an older revision and a proposal preview follow the switch at once, in eve
   await waitFrame(ctx);
   const everyFrame = () => Promise.all(ctx.page.frames().slice(1).map((f) => f.locator('html').evaluate((el) => getComputedStyle(el).filter).catch(() => 'gone')));
   const picks = (name) => pick(ctx, name);
-  // The newest frame is the one in front; `shown` reads only the first one, which is gone once another document has slid in over it.
+  // The newest frame is the one in front. `shown` reads the frame that holds the id, which the older frame keeps until the new one has loaded, so a read of it can pass on the older frame.
   const newest = () => ctx.page.frames().at(-1).locator('html').evaluate((el) => getComputedStyle(el).filter);
   await picks('dark');
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'the current revision is dark');
@@ -240,7 +240,7 @@ test('an older revision and a proposal preview follow the switch at once, in eve
   await picks('dark');
   await until(everyFrame, (l) => l.length > 0 && l.every((f) => f === FLIP), 'dark again in every frame of the older revision');
   await ctx.page.getByRole('button', { name: 'Back to current' }).click();
-  await until(() => shown(ctx), (s) => s.filter === FLIP, 'back at the current revision, still dark');
+  await until(newest, (f) => f === FLIP, 'back at the current revision, still dark');
   if (await ctx.page.locator('.grab').isVisible()) await ctx.page.locator('.grab').click();
   await ctx.page.getByRole('button', { name: /^proposals/ }).click();
   await ctx.page.getByRole('button', { name: 'Preview' }).click();
@@ -248,6 +248,16 @@ test('an older revision and a proposal preview follow the switch at once, in eve
   await until(newest, (f) => f === FLIP, 'a preview opens dark');
   await picks('');
   await until(everyFrame, (l) => l.length > 0 && l.every((f) => f === 'none'), 'as made in every frame of the preview');
+  // A pick made after a frame was asked for and before it arrives: the server answered with the look of that moment, and the frame still has to show the pick.
+  let asked; const answered = new Promise((r) => { asked = r; });
+  const held = /\/frame\//;
+  // The server answers a frame request only when it says it is for a frame.
+  await ctx.page.route(held, async (route) => { const answer = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-dest': 'iframe' } }); asked(); await new Promise((r) => setTimeout(r, 700)); await route.fulfill({ response: answer }); });
+  await ctx.page.getByRole('button', { name: 'Back to current' }).click();
+  await answered;
+  await picks('dark');
+  await until(everyFrame, (l) => l.length === 1 && l[0] === FLIP, 'the frame that arrives after the pick shows it, and the older one is gone');
+  await ctx.page.unroute(held);
   assert.equal((await owner.get(`/api/docs/${id}`)).body.rev, 2, 'no revision was made by looking');
   await ctx.context.close();
 });

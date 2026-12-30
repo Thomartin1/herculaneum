@@ -88,8 +88,9 @@ test('Firefox that enforces Connection-Allowlist runs a document\'s script nativ
   noPackets(await journey(true));
 });
 
-test('the same journey with Firefox not enforcing the header fails on a leak, which shows the journey can see one', only, async () => {
+test('the same journey with Firefox not enforcing the header fails on a leak, which shows the journey can see one', only, async (t) => {
   const o = await journey(false);
+  t.diagnostic(`with the switch off, what reached the listeners: ${JSON.stringify(o.sent)}`);
   assert.throws(() => noPackets(o), /no WebRTC packet or preconnect connection leaves/);
 });
 

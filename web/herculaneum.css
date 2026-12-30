@@ -42,9 +42,12 @@ aside{overflow:auto;padding:12px;border:1px solid var(--line);border-radius:var(
 .tabs .mark{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:var(--r);pointer-events:none;z-index:0}
 .tabs .lit{position:absolute;inset:0;display:flex;gap:inherit;pointer-events:none;z-index:2;color:var(--acc-ink)}
 .tabs .tabcopy{font:inherit;padding:3px 10px;border:1px solid transparent;border-radius:var(--r);display:inline-block}
+.tabs button,.tabs .tabcopy{white-space:nowrap}
 .tabs .cnt::before{content:" ("}.tabs .cnt::after{content:")"}
-@media(max-width:480px){:root[data-theme=minimal] .tabs button,:root[data-theme=minimal] .tabs .tabcopy{padding-left:5px;padding-right:5px;white-space:nowrap}}
+@media(max-width:480px){:root[data-theme=minimal] .tabs button,:root[data-theme=minimal] .tabs .tabcopy{padding-left:5px;padding-right:5px}}
 @media(max-width:382px){:root[data-theme=minimal] .tabs{gap:4px}:root[data-theme=minimal] .tabs button,:root[data-theme=minimal] .tabs .tabcopy{font-size:13px;padding-left:4px;padding-right:4px}}
+/* data-tight: app/tabs.jsx sets it when the labels at the usual spacing overflow the row, as a wider system font does. */
+:root[data-theme=minimal] .tabs[data-tight]{gap:4px}:root[data-theme=minimal] .tabs[data-tight] button,:root[data-theme=minimal] .tabs[data-tight] .tabcopy{font-size:13px;padding-left:4px;padding-right:4px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:10px;margin:0 0 10px}
 .card.focus{border-color:#d97706;box-shadow:0 0 0 1px #d97706}
 button{font:inherit;padding:3px 10px;border-radius:var(--r);border:1px solid var(--line2);background:transparent;color:inherit;cursor:pointer}
@@ -104,6 +107,7 @@ h3{font-size:15px;margin:22px 0 4px}
 :root:not([data-theme=minimal]) .tabs .tl{text-transform:capitalize}
 :root:not([data-theme=minimal]) .tabs .cnt{font-size:11px;padding:0 6px;margin-left:3px;border-radius:9px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--ink)}
 :root:not([data-theme=minimal]) .tabs .cnt::before,:root:not([data-theme=minimal]) .tabs .cnt::after{content:none}
+:root:not([data-theme=minimal]) .tabs[data-tight] button,:root:not([data-theme=minimal]) .tabs[data-tight] .tabcopy{padding-left:4px;padding-right:4px}
 /* 60vh is the frame's flex-basis, not its height: in the viewer's column, which has no set height here, flex:1's 0% basis falls back to an iframe's
    default 150px and ignores height. On the share page, whose stage has a set height, the frame still grows to fill it. */
 @media(max-width:800px){.split{grid-template-columns:1fr;height:auto;padding:8px;gap:8px}iframe{flex-basis:60vh}.frames{flex:1;height:auto;min-height:320px}#root:has(>.split){display:flex;flex-direction:column;min-height:100dvh}#root>.split{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}.stage:not(.shared):not(.full){min-height:0}.focusbtn{display:none}}

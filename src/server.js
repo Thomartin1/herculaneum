@@ -236,13 +236,16 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     return frameOut(req, res, d.html, opts, ancestor);
   }
 
-  /** Everything the frame domain answers: a document's frame (with a frame token), a read-only link's frame (with its link token). It reads no
+  /** Everything the frame domain answers: a document's frame (with a frame token), a read-only link's frame (with its link token), and the runner asset. It reads no
    * cookie and starts no session; any other path is sent to the app's own address, without its query, so a token never travels there. */
   function frameSiteRoute(req, res, url) {
     const toApp = () => redirect(res, `${appOrigin}${url.pathname}`);
     engine.syncExternal(); // the admin tool writes from another process: an access it just took away must end a token at once
     if (req.method !== 'GET') return send(res, 405, { error: 'not here' }, 'application/json', { allow: 'GET, HEAD' });
     let r;
+    // The runner, from this site itself: a redirect to the app would lose the ?v= query and land on an address cached for a year. Only the public assets, which
+    // carry no cross-origin policy, because the opaque-origin frame that loads this one sends no cookie.
+    if (url.pathname.startsWith('/assets/') && PUBLIC_ASSETS.has(url.pathname.slice('/assets/'.length))) return sendAsset(res, url.pathname);
     if ((r = /^\/frame\/(\w+)$/.exec(url.pathname))) {
       if (!framed(req)) return redirect(res, `${appOrigin}/d/${r[1]}`);
       const q = url.searchParams;

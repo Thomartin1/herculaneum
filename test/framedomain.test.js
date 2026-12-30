@@ -182,7 +182,7 @@ test('a read-only link\'s frame comes from the frame domain with its link token,
 });
 
 // Intent: the captain's ruling for HERC-256, "carry the look in the frame address and the frame token's view, so a frame on the second domain shows the chosen look".
-const DARK = /<style id="herc-look" data-look="dark">/;
+const DARK = /<style id="herc-look"(?: nonce="[^"]+")? data-look="dark">/;
 
 test('a frame on the frame domain shows the look the viewer chose, and the token only opens the look it was made for', async () => {
   const f = await framed();
@@ -236,7 +236,7 @@ test('on the frame domain a document is sealed in every browser but Chrome 152 a
     const ask = (ua) => f.ask(tokenPath.pathname + tokenPath.search, { ...FRAMED, ...(ua ? { 'sec-ch-ua': ua } : {}) });
     const sealed = await ask(null);
     const sd = directives(sealed.headers['content-security-policy']);
-    assert.match(sd['script-src'], /^'nonce-[\w+/=]+'$/, 'only the viewer\'s own script, by nonce');
+    assert.match(sd['script-src'], /^'nonce-[\w+/=]+' 'wasm-unsafe-eval'$/, 'the viewer\'s and the runner\'s scripts, by nonce, and WebAssembly for the runner');
     assert.equal(sealed.headers['x-dns-prefetch-control'], 'off');
     assert.equal(sealed.headers['connection-allowlist'], '()');
     for (const k of ['connect-src', 'form-action', 'frame-src', 'base-uri']) assert.equal(sd[k], "'none'", k);
@@ -269,7 +269,7 @@ test('Firefox gets the native route from the frame domain when the gate is met, 
   assert.match(native.ancestors, /^http:\/\/127\.0\.0\.1:\d+$/, 'still framed only by the app');
   for (const [why, geckoFrom, headers] of [['gate unset (the shipped default)', undefined, FIREFOX_134], ['version below the gate', 135, FIREFOX_134], ['Firefox on iOS', 1, FXIOS]]) {
     const r = await route(geckoFrom, headers);
-    assert.match(r.script, /^'nonce-[\w+/=]+'$/, `${why}: sealed`);
+    assert.match(r.script, /^'nonce-[\w+/=]+' 'wasm-unsafe-eval'$/, `${why}: sealed`);
     assert.equal(r.prefetch, 'off', why);
   }
 });
@@ -283,6 +283,28 @@ test('a frame on the app\'s own address stays sealed for Firefox even with the g
     assert.equal(res.status, 200);
     assert.match(directives(res.headers.get('content-security-policy'))['script-src'], /^'nonce-/);
   } finally { s.close(); }
+});
+
+// Intent: the runner must come from the frame domain itself; the frame domain's redirect to the app would drop the ?v= query and land on an address cached for a year.
+test('a sealed frame on the frame domain loads the runner from the frame domain itself, public and with its version, while other assets still go to the app', async () => {
+  const f = await framed();
+  try {
+    const at = new URL((await f.ana.post(`/api/docs/${f.doc}/frame`, {})).body.url);
+    const page = await f.ask(at.pathname + at.search);
+    const src = /<script nonce="[^"]+" src="([^"]+)"><\/script>/.exec(page.body)?.[1];
+    assert.match(src, /^\/assets\/runner\.js\?v=[\w-]+$/, 'a path on the frame domain, not the app\'s address');
+    const runner = await f.ask(src, {});
+    assert.equal(runner.status, 200);
+    assert.equal(runner.headers['content-type'].split(';')[0], 'text/javascript');
+    assert.equal(runner.headers['cross-origin-resource-policy'], undefined, 'the frame\'s opaque origin is cross-origin to every site');
+    assert.match(runner.headers['cache-control'], /immutable/);
+    assert.equal(runner.headers['set-cookie'], undefined);
+    assert.ok(runner.body.length > 100_000);
+    const css = await f.ask('/assets/herculaneum.css?v=x', {});
+    assert.equal(css.status, 302, 'another asset is not served on the frame domain');
+    const chromePage = await f.ask(at.pathname + at.search, { ...FRAMED, 'sec-ch-ua': '"Chromium";v="152"' });
+    assert.doesNotMatch(chromePage.body, /runner\.js/, 'Chrome 152 and later keep the native route');
+  } finally { f.close(); }
 });
 
 test('with no frame domain the viewer keeps its own address: no frame address is minted and the frame is served there', async () => {

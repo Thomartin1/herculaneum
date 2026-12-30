@@ -83,7 +83,7 @@ test('a light document turns dark and back at once, with no reload, and the choi
   await ctx.page.reload();
   await waitFrame(ctx);
   assert.equal((await shown(ctx)).filter, FLIP, 'a reload shows the kept choice');
-  assert.equal(await switchOf(ctx).locator('[aria-pressed=true]').innerText(), 'Dark');
+  assert.equal(await switchOf(ctx).locator('[aria-pressed=true]').getAttribute('aria-label'), 'Dark');
   await pick(ctx, '');
   await until(() => shown(ctx), (s) => s.filter === 'none', 'as made');
   assert.equal(await cookie(ctx), null);

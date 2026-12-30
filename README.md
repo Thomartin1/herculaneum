@@ -9,6 +9,7 @@ npm test                                   # the tests; npm run check = tests + 
 npm run try                                # a scratch server to try things by hand: own port, throwaway data (try.command: double-click)
 npm run test:browser                       # the viewer's journeys in Chrome for Testing, Firefox and WebKit, against a scratch server (about 7 minutes)
 npm run test:browser -- chrome             # the same journeys in Chrome for Testing alone (about 3.5 minutes; also firefox or webkit alone)
+npm run test:browser -- chrome browser/launch.test.js   # an engine (chrome, firefox or webkit), a CI shard (chrome-a, chrome-b) and/or test files
 npm run test:live                          # opt-in, needs internet: the password breach check against the real Have I Been Pwned
 npm link                                   # once: makes `pherc` available in any folder (adds `pherc up`, `down`, `status`, `logs` for the server in this checkout)
 pherc up                        # start the server on 127.0.0.1:4180 (background)

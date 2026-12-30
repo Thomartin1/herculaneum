@@ -158,8 +158,10 @@ test('a script that runs for over a second is stopped, and the viewer and the re
   for (const shared of [false, true]) {
     const { page, frame, context } = await open(doc, { shared });
     await page.locator('#scriptstopped').waitFor({ timeout: 8000 });
-    assert.equal(await page.locator('#scriptstopped').innerText(), 'A script in this document ran for over a second and was stopped. The rest of the page still shows.');
-    assert.equal((await runnerOf(frame)).state, 'stopped');
+    assert.equal(await page.locator('#scriptstopped').innerText(), 'A script in this document ran for over a second or used too much memory and was stopped. The rest of the page still shows.');
+    const r = await runnerOf(frame);
+    assert.equal(r.state, 'stopped');
+    assert.ok(r.errors.includes('stopped: time'), JSON.stringify(r.errors));
     assert.equal(await page.evaluate(() => 1 + 1), 2, 'the page answers');
     assert.equal(await frame.locator('#a').innerText(), 'still here');
     await context.close();
@@ -179,12 +181,38 @@ test('a runaway timer is stopped too, and a script that works for 300 ms is not'
   await b.context.close();
 });
 
-test('a script that asks for far more than 256 MB runs out of memory inside the engine; the page is untouched', { skip }, async () => {
-  const doc = await newDoc('runner: memory', '<!doctype html><p id="a">alive</p><script>var keep = []; for (;;) keep.push(new Array(1e6).fill(1));</script>');
+test('a loop that follows a focus() call is stopped too: the focus event re-enters the engine on the same clock', { skip }, async () => {
+  const doc = await newDoc('runner: nested loop', '<!doctype html><input id="i"><p id="a">still here</p><script>var i = document.getElementById("i"); i.addEventListener("focus", function () {}); i.focus(); while (true) {}</script>');
   const { page, frame, context } = await open(doc);
-  const r = await runnerOf(frame);
-  assert.ok(r.state === 'stopped' || r.errors.some((e) => /out of memory/i.test(e)), JSON.stringify(r));
-  assert.equal(await frame.locator('#a').innerText(), 'alive');
-  assert.equal(await page.evaluate(() => 1 + 1), 2);
+  await page.locator('#scriptstopped').waitFor({ timeout: 8000 });
+  assert.equal((await runnerOf(frame)).state, 'stopped');
+  assert.equal(await page.evaluate(() => 1 + 1), 2, 'the page answers');
+  await context.close();
+});
+
+test('an ArrayBuffer is outside QuickJS\'s own memory limit: one large request is refused and a stream of smaller ones stops the engine for memory, not time', { skip }, async () => {
+  const one = await newDoc('runner: one buffer', '<!doctype html><p id="a">x</p><script>var m; try { new ArrayBuffer(64 * 1024 * 1024); m = "allowed"; } catch (e) { m = e.name; } try { var k = new Uint8Array(4).buffer.constructor; new k(64 * 1024 * 1024); m += " allowed"; } catch (e) { m += " " + e.name; } document.getElementById("a").textContent = "buffer: " + m;</script>');
+  const many = await newDoc('runner: many buffers', '<!doctype html><p id="a">alive</p><script>var keep = []; for (;;) keep.push(new ArrayBuffer(16 * 1024 * 1024));</script>');
+  const a = await open(one);
+  await a.frame.locator('#a').filter({ hasText: /^buffer: / }).waitFor(WAIT);
+  assert.equal(await a.frame.locator('#a').innerText(), 'buffer: RangeError RangeError');
+  await a.context.close();
+  const b = await open(many);
+  await b.page.locator('#scriptstopped').waitFor({ timeout: 8000 });
+  const r = await runnerOf(b.frame);
+  assert.equal(r.state, 'stopped');
+  assert.ok(r.errors.includes('stopped: memory'), JSON.stringify(r.errors));
+  assert.equal(await b.frame.locator('#a').innerText(), 'alive');
+  assert.equal(await b.page.evaluate(() => 1 + 1), 2);
+  await b.context.close();
+});
+
+test('a script that reads a huge canvas back gets blank data, a small one its pixels, and the error list stays short', { skip }, async () => {
+  const doc = await newDoc('runner: canvas read', '<!doctype html><canvas id="c" width="2000" height="2000"></canvas><p id="a">x</p><script>var x = document.getElementById("c").getContext("2d"); x.fillStyle = "#ff0000"; x.fillRect(0, 0, 2000, 2000); var small = x.getImageData(0, 0, 10, 10).data[0], big = x.getImageData(0, 0, 2000, 2000).data[0]; document.getElementById("a").textContent = "read: " + small + " " + big; for (var i = 0; i < 500; i++) setTimeout(function () { throw new Error("e"); }, 0);</script>');
+  const { page, frame, context } = await open(doc);
+  await frame.locator('#a').filter({ hasText: /^read: / }).waitFor(WAIT);
+  assert.equal(await frame.locator('#a').innerText(), 'read: 255 0');
+  await page.waitForTimeout(1500);
+  assert.ok((await runnerOf(frame)).errors.length <= 100);
   await context.close();
 });

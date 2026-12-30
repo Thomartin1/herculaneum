@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
-import { makeGuard } from '../runner/guard.js';
+import { makeGuard, cssAddressRefused, attributeVerdict } from '../runner/guard.js';
 
 /** A frame page with one mirrored body (id 2) and the guard over it, as the runner builds them before the document's code runs. */
 function setup(markup = '<p id="kept">kept</p>') {
@@ -120,4 +120,45 @@ test('location may change only the fragment', () => {
     assert.equal(location.hash, '#part-3');
     assert.equal(g.refusals.length, 2);
   } finally { delete globalThis.location; }
+});
+
+// Review of the runner: each of these once passed the guard.
+test('an event handler attribute is refused on an SVG element, where it is the guard\'s only refusal', () => {
+  const { g, bodyId } = setup();
+  const svg = make(g, bodyId, 'svg', 'svg', 100);
+  g.apply([['attr', 100, 'onload', 'x()'], ['attr', 100, 'onclick', 'x()']]);
+  assert.equal(svg.hasAttribute('onload') || svg.hasAttribute('onclick'), false);
+  assert.equal(g.refusals.length, 2, g.refusals.join('\n'));
+});
+
+test('a MathML style that loads an outside address is refused', () => {
+  // linkedom does not keep the MathML namespace on a made element, so the verdict is read for an element that does.
+  const mi = { namespaceURI: 'http://www.w3.org/1998/Math/MathML', localName: 'mi' };
+  assert.equal(attributeVerdict(mi, 'style', 'background:url(https://example.test/a.png)'), 'outside address in url()');
+  assert.equal(attributeVerdict(mi, 'style', 'color:red'), null);
+});
+
+test('a CSS hex escape that ends in a CRLF still reads as the letter it stands for', () => {
+  assert.equal(cssAddressRefused('background:\\75\r\nrl(https://example.test/a.png)'), true);
+  assert.equal(cssAddressRefused('background:u/**/rl(https://example.test/a.png)'), true);
+  assert.equal(cssAddressRefused('background:url(#grad)'), false);
+});
+
+test('a canvas filter written with escapes is read as the address it is', () => {
+  assert.equal(cssAddressRefused('u\\72l(https://example.test/f.svg#a)'), true);
+  assert.equal(cssAddressRefused('blur(2px)'), false);
+});
+
+test('a style whose address is split across two text nodes is refused, and so is one completed by a later edit', () => {
+  const { g, bodyId, document } = setup();
+  make(g, bodyId, 'html', 'style', 100);
+  g.apply([['text', 101, 'a{background:ur'], ['text', 102, 'l(https://example.test/a.png)}'], ['children', 100, [101, 102]]]);
+  assert.equal(document.querySelector('style').textContent, '');
+  assert.match(g.refusals.join('\n'), /style text/);
+  const second = setup();
+  make(second.g, second.bodyId, 'html', 'style', 100);
+  second.g.apply([['text', 101, 'a{background:ur'], ['text', 102, 'x'], ['children', 100, [101, 102]]]);
+  assert.equal(second.document.querySelector('style').textContent, 'a{background:urx');
+  second.g.apply([['data', 102, 'l(https://example.test/a.png)}']]);
+  assert.equal(second.document.querySelector('style').textContent, 'a{background:urx');
 });

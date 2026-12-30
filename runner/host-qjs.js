@@ -1,13 +1,16 @@
 // Frame side of the runner: QuickJS compiled to WebAssembly runs the document's code on the frame's main thread.
 // The engine has no browser objects; the five functions below are its only way to the page, and every page change goes
-// through the guard. The frame's policy adds 'wasm-unsafe-eval' to the nonce for this one script, to compile the engine.
+// through the guard. The frame's policy adds 'wasm-unsafe-eval' to the nonce for the runner script, to compile the engine.
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core';
 import variant from '@jitl/quickjs-singlefile-browser-release-sync';
-import { makeGuard } from './guard.js';
+import { makeGuard, cssAddressRefused } from './guard.js';
 import { makeHost } from './host-common.js';
 const RUNTIME = __RUNTIME__;
 const BUDGET_MS = 1000; // longest one turn of the document's code may run; a longer one is a runaway script and the engine halts for good
+// QuickJS's own limit counts only some of what a script allocates (strings, but not arrays, objects or ArrayBuffer bytes), so the interrupt handler also halts the engine once its WebAssembly heap grows past the same size.
 const MEMORY_BYTES = 256 * 1024 * 1024;
+const MAX_ERRORS = 100; // the page's own heap holds the error list, outside the engine's memory limit
+const MAX_IMAGE_PIXELS = 512 * 512; // getImageData is copied out of the page, so it too stays small beside the engine's limit
 
 (function () {
   const me = document.currentScript, nonce = me && me.nonce;
@@ -24,11 +27,19 @@ const MEMORY_BYTES = 256 * 1024 * 1024;
     rtm.setMaxStackSize(1024 * 1024);
     let deadline = Infinity;
     let halted = false;
-    rtm.setInterruptHandler(() => { if (halted) return true; if (performance.now() > deadline) { halt(); return true; } return false; });
+    // A turn can re-enter the engine (a focus event fires inside a handler). The inner turn runs on the outer turn's clock, never its own.
+    let depth = 0;
+    const fail = (text) => { if (lab.errors.length < MAX_ERRORS) lab.errors.push(text); };
+    rtm.setInterruptHandler(() => {
+      if (halted) return true;
+      const over = Q.module.HEAPU8.byteLength > MEMORY_BYTES ? 'memory' : performance.now() > deadline ? 'time' : null;
+      if (over) halt(over);
+      return Boolean(over);
+    });
     // A turn over its budget is a runaway script: nothing of the document runs again, and the viewer is told so it can say it.
-    function halt() {
+    function halt(reason) {
       if (halted) return;
-      halted = true; lab.state = 'stopped';
+      halted = true; lab.state = 'stopped'; lab.errors.push('stopped: ' + reason);
       for (const t of timers.values()) { clearTimeout(t); clearInterval(t); }
       timers.clear();
       parent.postMessage({ herc: 1, stopped: true }, '*');
@@ -47,26 +58,30 @@ const MEMORY_BYTES = 256 * 1024 * 1024;
     // One way into the engine: call a runtime function with one argument, run its promise jobs, with a time budget.
     function enter(name, arg) {
       if (halted) return undefined;
-      const t0 = performance.now();
-      deadline = t0 + BUDGET_MS;
+      if (depth === 0) deadline = performance.now() + BUDGET_MS;
+      depth++;
       let out;
-      const f = vm.getProp(vm.global, name);
-      const a = typeof arg === 'number' ? vm.newNumber(arg) : vm.newString(String(arg));
-      const r = vm.callFunction(f, vm.undefined, a);
-      a.dispose(); f.dispose();
-      if (r.error) { lab.errors.push(name + ': ' + JSON.stringify(vm.dump(r.error)).slice(0, 300)); r.error.dispose(); }
-      else { out = vm.dump(r.value); r.value.dispose(); }
-      pump();
-      deadline = Infinity;
+      try {
+        const f = vm.getProp(vm.global, name);
+        const a = typeof arg === 'number' ? vm.newNumber(arg) : vm.newString(String(arg));
+        const r = vm.callFunction(f, vm.undefined, a);
+        a.dispose(); f.dispose();
+        if (r.error) { fail(name + ': ' + JSON.stringify(vm.dump(r.error)).slice(0, 300)); r.error.dispose(); }
+        else { out = vm.dump(r.value); r.value.dispose(); }
+        if (depth === 1) pump();
+      } finally { if (--depth === 0) deadline = Infinity; }
       return out;
     }
-    function pump() { for (let i = 0; i < 100; i++) { const j = rtm.executePendingJobs(1000); if (j.error) { lab.errors.push('job: ' + JSON.stringify(vm.dump(j.error)).slice(0, 200)); j.error.dispose(); } else if (j.value === 0) break; } }
+    function pump() { for (let i = 0; i < 100; i++) { const j = rtm.executePendingJobs(1000); if (j.error) { fail('job: ' + JSON.stringify(vm.dump(j.error)).slice(0, 200)); j.error.dispose(); } else if (j.value === 0) break; } }
     function evalCode(code, file) {
       if (halted) return;
-      deadline = performance.now() + BUDGET_MS;
-      const r = vm.evalCode(code, file);
-      if (r.error) { const e = vm.dump(r.error); lab.errors.push(file + ': ' + (e && e.name ? e.name + ': ' + e.message : JSON.stringify(e)).slice(0, 300)); r.error.dispose(); } else r.value.dispose();
-      pump(); deadline = Infinity;
+      if (depth === 0) deadline = performance.now() + BUDGET_MS;
+      depth++;
+      try {
+        const r = vm.evalCode(code, file);
+        if (r.error) { const e = vm.dump(r.error); fail(file + ': ' + (e && e.name ? e.name + ': ' + e.message : JSON.stringify(e)).slice(0, 300)); r.error.dispose(); } else r.value.dispose();
+        if (depth === 1) pump();
+      } finally { if (--depth === 0) deadline = Infinity; }
     }
     // Canvas drawing the engine recorded: replayed on the real canvas, method by method, from a fixed list.
     const ctxs = new WeakMap(), grads = new Map();
@@ -88,7 +103,7 @@ const MEMORY_BYTES = 256 * 1024 * 1024;
         if (!Array.isArray(c)) continue;
         const [m, ...a] = c;
         try {
-          if (m === 'set') { if (PROPS.has(a[0]) && !(a[0] === 'filter' && /url\(/i.test(String(a[1])))) ctx[a[0]] = arg(a[1]); }
+          if (m === 'set') { if (PROPS.has(a[0]) && !(a[0] === 'filter' && cssAddressRefused(String(a[1])))) ctx[a[0]] = arg(a[1]); }
           else if (m === 'grad') { const [n, kind, p] = a; const q = p.map(arg); const g = kind === 'linear' ? ctx.createLinearGradient(...q) : kind === 'radial' ? ctx.createRadialGradient(...q) : kind === 'conic' ? ctx.createConicGradient(...q) : q[0] ? ctx.createPattern(q[0], q[1]) : null; grads.set(n, g); }
           else if (m === 'stop') { const g = grads.get(a[0]); g && g.addColorStop(a[1], a[2]); }
           else if (METHODS.has(m)) { const q = a.map(arg); if (m === 'drawImage' && !q[0]) continue; if (m === 'setLineDash') ctx.setLineDash(Array.isArray(a[0]) ? a[0] : []); else ctx[m](...q); }
@@ -97,14 +112,14 @@ const MEMORY_BYTES = 256 * 1024 * 1024;
     }
     function answer(op, a) {
       if (op === 'measureText') { const ctx = ctxOf(a[0]); if (!ctx) return { width: 0 }; const t = ctx.measureText(String(a[1])); return { width: t.width, actualBoundingBoxAscent: t.actualBoundingBoxAscent, actualBoundingBoxDescent: t.actualBoundingBoxDescent, actualBoundingBoxLeft: t.actualBoundingBoxLeft, actualBoundingBoxRight: t.actualBoundingBoxRight, fontBoundingBoxAscent: t.fontBoundingBoxAscent, fontBoundingBoxDescent: t.fontBoundingBoxDescent }; }
-      if (op === 'getImageData') { const ctx = ctxOf(a[0]); if (!ctx) return null; return Array.from(ctx.getImageData(a[1], a[2], a[3], a[4]).data); }
+      if (op === 'getImageData') { const ctx = ctxOf(a[0]); if (!ctx || !(a[3] * a[4] <= MAX_IMAGE_PIXELS)) return null; return Array.from(ctx.getImageData(a[1], a[2], a[3], a[4]).data); }
       if (op === 'isPointInPath') { const ctx = ctxOf(a[0]); return ctx ? ctx.isPointInPath(...a[1].slice(0, 2)) : false; }
       return host.answer(op, a);
     }
     function onRuntime(m) {
       if (!m || typeof m !== 'object') return;
       if (m.t === 'draw') return draw(m.id, m.cmds);
-      if (m.t === 'error') { if (lab.errors.length < 100) lab.errors.push(String(m.message).slice(0, 300)); return; }
+      if (m.t === 'error') return fail(String(m.message).slice(0, 300));
       if (m.t === 'ready') { if (!halted) lab.state = 'ready'; return; }
       host.message(m);
     }

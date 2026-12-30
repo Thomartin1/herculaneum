@@ -47,8 +47,8 @@ const isCustom = (tag) => /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/.test(tag) && !set('
 const onlyData = (v) => /^\s*data:/i.test(v) && !/^\s*data:\s*text\/html/i.test(v);
 const fragment = (v) => /^#[^\s"'<>]*$/.test(v);
 // CSS may spell a function with escapes (u\72l(), so the value is read after them. Every url() must name an id (#a); the other functions that take an address as a string are refused.
-const unescapeCss = (v) => v.replace(/\\([0-9a-f]{1,6})\s?/gi, (m, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, '$1');
-const cssAddressRefused = (v) => { const c = unescapeCss(v); return /image-set\(|-webkit-image-set\(|@import|\bsrc\(/i.test(c) || [...c.matchAll(/url\(\s*(['"]?)([^)'"]*)/gi)].some((m) => !m[2].startsWith('#')); };
+const unescapeCss = (v) => v.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\\([0-9a-f]{1,6})(?:\r\n|\s)?/gi, (m, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, '$1');
+export const cssAddressRefused = (v) => { const c = unescapeCss(v); return /image-set\(|-webkit-image-set\(|@import|\bsrc\(/i.test(c) || [...c.matchAll(/url\(\s*(['"]?)([^)'"]*)/gi)].some((m) => !m[2].startsWith('#')); };
 
 export function elementAllowed(ns, tag) {
   if (ns === 0) return HTML_OK.has(tag) || isCustom(tag);
@@ -75,7 +75,7 @@ export function attributeVerdict(el, name, value) {
     if (value !== null && cssAddressRefused(value)) return 'outside address in url()';
     return null;
   }
-  if (ns === 2) return MATH_ATTRS.has(n) || n.startsWith('data-') ? null : 'MathML attribute not allowed';
+  if (ns === 2) return !(MATH_ATTRS.has(n) || n.startsWith('data-')) ? 'MathML attribute not allowed' : value !== null && cssAddressRefused(value) ? 'outside address in url()' : null;
   if (n === 'style' && value !== null && cssAddressRefused(value)) return 'outside address in url()';
   if (n.startsWith('aria-') || /^data-[a-z0-9_.-]+$/.test(n)) return null;
   if (GLOBAL_ATTRS.has(n)) return null;
@@ -159,9 +159,13 @@ export function makeGuard(doc, { foreign, log }) {
       const c = nodes.get(k);
       if (!c) continue;
       if (pinned(c) && c.parentNode !== parent) { refuse(`move <${c.localName}>`, 'refused element stays where the page put it'); continue; }
-      if (c.nodeType === 3 && c.parentNode !== parent && parent.localName === 'style' && cssAddressRefused(c.data)) { refuse('style text', 'outside address'); continue; }
       if (c.nodeType === 1 && parent.localName === 'html' && c.localName !== 'head' && c.localName !== 'body') continue;
       want.push(c);
+    }
+    // A style's rules are read from all its text nodes joined, so an address split across nodes is checked whole.
+    if (parent.localName === 'style' && cssAddressRefused(want.filter((c) => c.nodeType === 3).map((c) => c.data).join(''))) {
+      refuse('style text', 'outside address');
+      for (let j = want.length - 1; j >= 0; j--) if (want[j].nodeType === 3) want.splice(j, 1);
     }
     const keep = new Set(want);
     for (const c of [...parent.childNodes]) if (ids.has(c) && !keep.has(c)) parent.removeChild(c);
@@ -205,7 +209,7 @@ export function makeGuard(doc, { foreign, log }) {
       else if (k === 'text') { if (ID.test(String(id)) && !nodes.has(id)) adopt(id, doc.createTextNode(String(a))); }
       else if (k === 'comment') { if (ID.test(String(id)) && !nodes.has(id)) adopt(id, doc.createComment('')); }
       else if (k === 'attr') { attr(id, a, b); if (b === null) removedAttr(id, a); }
-      else if (k === 'data') { const n = nodes.get(id); if (n && n.nodeType === 3) { if (n.parentNode && n.parentNode.localName === 'style' && cssAddressRefused(String(a))) refuse('style text', 'outside address'); else n.data = String(a); } }
+      else if (k === 'data') { const n = nodes.get(id); if (n && n.nodeType === 3) { if (n.parentNode && n.parentNode.localName === 'style' && cssAddressRefused([...n.parentNode.childNodes].map((c) => (c === n ? String(a) : c.nodeType === 3 ? c.data : '')).join(''))) refuse('style text', 'outside address'); else n.data = String(a); } }
       else if (k === 'children') children(id, a);
       else if (k === 'shadow') shadow(id, a);
     }

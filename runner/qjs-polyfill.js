@@ -35,3 +35,12 @@ if (typeof globalThis.Intl === 'undefined') {
   Date.prototype.toLocaleTimeString = function (l, o) { return new DateTimeFormat(l, o || dateOpts.time).format(this); };
   Date.prototype.toLocaleString = function (l, o) { return new DateTimeFormat(l, o || { ...dateOpts.date, ...dateOpts.time }).format(this); };
 }
+
+// QuickJS does not count an ArrayBuffer's bytes against its memory limit, so one request is capped here; a stream of smaller ones is stopped by the host's heap check.
+// The prototype's constructor is replaced too, or the document could get the original back from any buffer.
+{
+  const Native = globalThis.ArrayBuffer;
+  const Capped = new Proxy(Native, { construct(t, a, nt) { if (Number(a[0]) > 16 * 1024 * 1024) throw new RangeError('out of memory'); return Reflect.construct(t, a, nt === Capped ? t : nt); } });
+  Object.defineProperty(Native.prototype, 'constructor', { value: Capped, writable: true, configurable: true });
+  globalThis.ArrayBuffer = Capped;
+}

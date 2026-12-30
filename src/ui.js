@@ -157,10 +157,11 @@ const brand = `<b class="brand">${wordmark('span')}</b>`;
 /** What someone holding a share link sees: the document alone, read-only, without signing in. */
 export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto', look = null } = {}) {
   look = lookFrom(look);
+  const shownBg = look ? shownBackground(d, look) : null; // the frame element's own colour: a filtered page sits on it
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${lookMenu(look)}${themeMenu(theme)}</span></header>
-<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
+<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${shownBg ? ` style="background:${shownBg}"` : ''}${token ? ` src="/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
 <footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
-document.addEventListener('change',ev=>{const s=ev.target;if(!s.matches||!s.matches('select[data-look-menu]'))return;const f=document.getElementById('frame');if(f&&f.getAttribute('src'))f.src=f.getAttribute('src').split('?')[0]+(s.value==='light'||s.value==='dark'?'?look='+s.value:'')});
+document.addEventListener('change',ev=>{if(ev.target.matches&&ev.target.matches('select[data-look-menu]'))location.reload()});
 ` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, shownBackground(d, look));
 }
 

@@ -50,7 +50,8 @@ const shown = (ctx) => ctx.frame.locator('html').evaluate((el) => ({ filter: get
 const until = async (fn, ok, what) => { const end = Date.now() + 10000; let v; while (Date.now() < end) { v = await fn(); if (ok(v)) return v; await new Promise((r) => setTimeout(r, 100)); } assert.fail(`${what}: ${JSON.stringify(v)}`); };
 const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const cookie = (ctx) => ctx.context.cookies().then((l) => l.find((c) => c.name === 'herc_look')?.value ?? null);
-const shot = (ctx, name) => SHOTS && ctx.page.screenshot({ path: path.join(SHOTS, `${ENGINE}-${name}.png`) });
+// The surround's colour change is a short transition; a picture waits for it to end.
+const shot = async (ctx, name) => SHOTS && (await ctx.page.waitForTimeout(900), ctx.page.screenshot({ path: path.join(SHOTS, `${ENGINE}-${name}.png`) }));
 const waitFrame = async (ctx) => { await ctx.frame.locator('body').waitFor(WAIT); await until(() => ctx.frame.locator('html').evaluate(() => !!document.getElementById('herc-look')), Boolean, 'the bridge style'); };
 
 test('a light document turns dark and back at once, with no reload, and the choice is kept in a cookie', async () => {
@@ -64,7 +65,7 @@ test('a light document turns dark and back at once, with no reload, and the choi
   await until(() => ctx.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--doc-bg').trim()), (v) => v === 'rgb(0, 0, 0)', 'the surround takes the shown colour');
   assert.equal(await cookie(ctx), 'dark');
   assert.equal(await ctx.page.evaluate(() => window.__same), true, 'the page was not reloaded');
-  assert.equal(await ctx.page.locator('#frame').evaluate((el) => el.style.colorScheme), 'dark');
+  assert.equal(await ctx.page.locator('#frame').evaluate((el) => el.style.colorScheme), '', 'the frame element keeps its colour scheme: a different one paints an opaque canvas outside the filter');
   await shot(ctx, 'viewer-note-dark');
   await ctx.page.getByRole('button', { name: 'Light', exact: true }).click();
   await until(() => shown(ctx), (s) => s.filter === 'none', 'light page stays as made');
@@ -105,6 +106,8 @@ test('first paint: with the cookie set, a document arrives already shown that wa
     await waitFrame(ctx);
     const s = await until(() => shown(ctx), (v) => (key === 'card' ? v.filter === 'none' && lum(v.bg) < 0.1 : v.filter === FLIP), `${key} first paint`);
     assert.ok(s);
+    // A document with no background of its own sits on the frame element's colour, which then has to be the shown one.
+    if (key === 'note') await until(() => ctx.page.locator('#frame').evaluate((el) => getComputedStyle(el).backgroundColor), (c) => lum(c) < 0.05, 'the frame element takes the shown colour');
     await ctx.context.close();
   }
 });
@@ -131,6 +134,7 @@ test('smart invert keeps pictures, turns canvas with the page, and the highlight
   const dash = await open(`/d/${ids.dashboard}`, { cookies: jar });
   await waitFrame(dash);
   await until(() => shown(dash), (s) => s.filter === FLIP, 'dashboard dark');
+  await until(() => dash.page.locator('#frame').evaluate((el) => getComputedStyle(el).backgroundColor), (c) => lum(c) < 0.05, 'the frame element under a page with no background of its own is dark');
   await shot(dash, 'viewer-dashboard-dark');
   await dash.context.close();
 });
@@ -167,6 +171,7 @@ test('the read-only link page: the switch sits beside the theme menu and the sea
   await menu.selectOption('dark');
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'the link frame is dark');
   assert.match(await ctx.page.locator('#frame').getAttribute('src'), /\/frame\?look=dark$/);
+  assert.ok(lum(await ctx.page.locator('#frame').evaluate((el) => getComputedStyle(el).backgroundColor)) < 0.05, 'the frame element is dark too');
   await shot(ctx, 'link-note-dark');
   await ctx.page.reload();
   await until(() => shown(ctx), (s) => s.filter === FLIP, 'the kept choice shows on the next visit');

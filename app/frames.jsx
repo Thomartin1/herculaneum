@@ -9,9 +9,10 @@ export const Frames = forwardRef(function Frames(_, ref) {
   const [list, setList] = useState([{ key: 0, url: null }]);
   const els = useRef(new Map()), meta = useRef(new Map()), front = useRef(null), n = useRef(0), live = useRef([{ key: 0, url: null }]);
   const publish = (l) => { live.current = l; setList(l); };
-  // The look the person picked: the frame element's own colour scheme and background (what shows beyond the page, and what a filtered page sits on), kept for frames still to come.
+  // The look the person picked: the frame element's background, which a filtered page without a background of its own sits on (kept for frames still to come).
+  // Its color-scheme is left alone: a scheme unlike the document's makes the browser paint an opaque canvas under the page, outside the filter.
   const dressing = useRef({ look: null, bg: null });
-  const dress = (el) => { const { look, bg } = dressing.current; el.style.colorScheme = look || ''; el.style.background = look && bg ? bg : ''; };
+  const dress = (el) => { const { look, bg } = dressing.current; el.style.background = look && bg ? bg : ''; };
   const frontEl = () => els.current.get(front.current);
 
   const drop = useCallback((key) => { els.current.delete(key); meta.current.delete(key); publish(live.current.filter((x) => x.key !== key)); }, []);
@@ -53,9 +54,9 @@ export const Frames = forwardRef(function Frames(_, ref) {
       if (waiting) { waiting.fresh = ids; return; }
       try { frontEl().contentWindow.postMessage({ herc: 1, fresh: ids }, '*'); } catch { /* the frame is gone */ } },
     /** Show every frame in `look` ('light', 'dark' or null) at once, with no reload: the document's bridge applies it. `bg` is the colour that is then shown. */
-    look(look, bg) {
+    look(look, bg, tell = true) {
       dressing.current = { look, bg };
-      for (const el of els.current.values()) { dress(el); try { el.contentWindow.postMessage({ herc: 1, look }, '*'); } catch { /* the frame is gone */ } }
+      for (const el of els.current.values()) { dress(el); if (tell) try { el.contentWindow.postMessage({ herc: 1, look }, '*'); } catch { /* the frame is gone */ } }
     },
     /** The colour a frame reports as shown, for the frame element to take. */
     shade(bg) { dressing.current = { ...dressing.current, bg }; for (const el of els.current.values()) dress(el); },

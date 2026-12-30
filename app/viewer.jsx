@@ -296,6 +296,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     };
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
   };
+  // The look kept in the cookie dresses the frame element from the start; the frame itself already comes from the server in that look.
+  useLayoutEffect(() => { frames.current && frames.current.look(look, bg, false); }, []);
   const pickLook = (v) => { saveLook(v); setLook(v); frames.current && frames.current.look(v, null); };
   const toggleFocus = () => { touched.current = true; setFocus((v) => !v); setSheet(false); };
   // A released drag lands on the nearer end, pushed by how fast it was let go; the move is made here because a target that did not change would not move the sheet back. The release also ends the click that follows it, which must not toggle the sheet.

@@ -11,12 +11,13 @@ import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { OpError } from './ops.js';
 import { ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
-import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY, hasScripts } from './ui.js';
+import { renderIndex, renderDoc, renderShared, renderLogin, renderDevice, renderLinkPassword, renderAccount, renderWorkspaces, renderLegal, renderFront, renderFrame, pagePolicy, chromeFamily, FRAME_HEADER_CSP, frameHeaderCsp, sealedHeaderCsp, FRAME_CONNECTIONS, FRAME_VARY, hasScripts } from './ui.js';
 import { shownBackground } from './docbg.js';
 import { lookFrom, lookFromCookie } from './look.js';
 import { Workspaces } from './workspaces.js';
 import { eraseAccount } from './erase.js';
 import { serverSettings, TERMS_VERSION } from './settings.js';
+import { frameKey, frameSite, frameTokens, viewOf } from './framedomain.js';
 import { RateLimit, addressKey } from './limits.js';
 import { searchDocs, indexOne } from './search.js';
 import { loadTemplates } from './templates.js';
@@ -65,26 +66,36 @@ function sealAuthAnswer(res) {
 
 const LEGAL_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'legal');
 const send = (res, code, body, type = 'application/json', headers = {}) => {
-  res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin', ...headers });
+  const all = { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin', ...headers };
+  res.writeHead(code, Object.fromEntries(Object.entries(all).filter(([, v]) => v != null))); // a header given as null is left out
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 };
 /** Every HTML page goes out through here: a fresh nonce for its own scripts, and the policy that says so (see pagePolicy in ui.js). */
 // The theme comes from the browser's cookie (themeFrom accepts only the four known names) and is set on <html> in the page itself, so nothing flashes.
-const sendPage = (res, render, { frames = false, captcha = false, indexable = false } = {}) => {
+const sendPageBase = (res, render, { frames = false, captcha = false, indexable = false, frameOrigin = '' } = {}) => {
   const nonce = randomBytes(16).toString('base64');
   const theme = themeFrom(res.req?.headers.cookie);
-  send(res, 200, render({ nonce, theme, look: lookFromCookie(res.req?.headers.cookie) }), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
+  send(res, 200, render({ nonce, theme, look: lookFromCookie(res.req?.headers.cookie), ...(frames && frameOrigin ? { frameOrigin } : {}) }), 'text/html', { 'content-security-policy': pagePolicy(nonce, { frames, captcha, frameOrigin: frames ? frameOrigin : '' }), ...(indexable ? { 'x-robots-tag': 'index, follow' } : {}) });
 };
 /** A document on its own address: the policy that seals it, and a frame only this app may embed. Chrome 152 and later keep the document's
  * scripts and close its connections with Connection-Allowlist; any other browser gets no document scripts, no DNS prefetch and no hint links. */
-const sendFrame = (req, res, html, opts) => {
+// `ancestor` is the app's origin when the frame comes from a second domain: a frame on another site is framed by that one origin, and X-Frame-Options (which can
+// only say same origin or nobody) is left out, so frame-ancestors alone decides.
+const sendFrame = (req, res, html, opts, ancestor = null) => {
   const sealed = !chromeFamily(req.headers);
   const nonce = sealed && opts?.bridge ? randomBytes(16).toString('base64') : '';
   send(res, 200, renderFrame(html, { ...opts, sealed, nonce }), 'text/html', {
-    'content-security-policy': sealed ? sealedHeaderCsp(nonce) : FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': 'SAMEORIGIN', vary: FRAME_VARY,
+    'content-security-policy': sealed ? sealedHeaderCsp(nonce, ancestor ?? "'self'") : ancestor ? frameHeaderCsp(ancestor) : FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': ancestor ? null : 'SAMEORIGIN', vary: FRAME_VARY,
     ...(sealed ? { 'x-dns-prefetch-control': 'off' } : {}),
   });
 };
+
+function sendAsset(res, pathname) {
+  const a = ASSETS.get(pathname);
+  if (!a) return send(res, 404, { error: 'not found' });
+  res.writeHead(200, { 'content-type': a.type, 'content-length': a.body.length, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'cross-origin-resource-policy': 'same-origin' });
+  return res.end(a.body);
+}
 
 /** A document's own address is for the viewer's iframe only: opened as a page, Firefox and WebKit let a link, target=_top or a meta refresh inside it
  * leave for an outside site, with the document's own text as the page. Chrome blocks that, so only a browser that says it is framing is served. */
@@ -94,8 +105,13 @@ const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').sl
 const redirect = (res, to) => { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); };
 const LOCAL_OWNER = 'local.me';
 
-export function createHandler({ engine, auth, settings = serverSettings({}), templates = loadTemplates(), operatorMail = null }) {
+export function createHandler({ engine, auth, settings = serverSettings({}), templates = loadTemplates(), operatorMail = null, dataDir = null }) {
   const store = engine.store;
+  // Frames from a second domain (HERC_FRAME_DOMAIN, decision 0036): `frame` is that site, null when frames stay on the app's own address.
+  const frame = frameSite(settings.frameDomain, auth.url);
+  const frameKeyed = frame && frameTokens({ key: frameKey(dataDir), now: () => engine.now() });
+  const appOrigin = new URL(auth.url).origin;
+  const sendPage = (res, render, o = {}) => sendPageBase(res, render, { ...o, frameOrigin: frame?.origin ?? '' });
   const workspaces = new Workspaces(store, { mode: settings.mode, admins: settings.admins, maxOwned: settings.maxWorkspaces, now: engine.now });
   const rate = new RateLimit();
   const stats = { requests: {}, seconds: 0, started: Date.now() };
@@ -201,12 +217,53 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     itemViews: p.status === 'open' ? engine.itemViews(p.id) : [],
   });
 
+  /** The document's head, an older revision (?rev=) or a proposal as it would look (?preview=&items=), in the viewer's frame. `ancestor` is set on the frame domain. */
+  function documentFrame(req, res, url, d, ancestor = null, look = null) {
+    const rev = url.searchParams.get('rev'), pv = url.searchParams.get('preview');
+    const opts = { bridge: true, look };
+    if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(req, res, h, opts, ancestor) : send(res, 404, { error: 'no such revision' }); }
+    if (pv) {
+      const p = engine.proposal(pv);
+      if (!p || p.docId !== d.id) return send(res, 404, { error: 'no such proposal' });
+      const items = url.searchParams.get('items');
+      const out = engine.preview(p.id, { items: items ? items.split(',').map(Number) : undefined });
+      return out.ok ? sendFrame(req, res, out.html, opts, ancestor) : send(res, 409, out);
+    }
+    return sendFrame(req, res, d.html, opts, ancestor);
+  }
+
+  /** Everything the frame domain answers: a document's frame (with a frame token), a read-only link's frame (with its link token). It reads no
+   * cookie and starts no session; any other path is sent to the app's own address, without its query, so a token never travels there. */
+  function frameSiteRoute(req, res, url) {
+    const toApp = () => redirect(res, `${appOrigin}${url.pathname}`);
+    engine.syncExternal(); // the admin tool writes from another process: an access it just took away must end a token at once
+    if (req.method !== 'GET') return send(res, 405, { error: 'not here' }, 'application/json', { allow: 'GET, HEAD' });
+    let r;
+    if ((r = /^\/frame\/(\w+)$/.exec(url.pathname))) {
+      if (!framed(req)) return redirect(res, `${appOrigin}/d/${r[1]}`);
+      const q = url.searchParams;
+      const reader = frameKeyed.check(q.get('ft'), { doc: r[1], view: viewOf({ rev: q.get('rev'), preview: q.get('preview'), items: q.get('items'), look: q.get('look') }) });
+      const d = reader && !store.isSuspended(reader) ? engine.doc(r[1]) : null;
+      if (!d || !engine.canRead(d, reader)) return send(res, 404, { error: 'no such document, or the frame address has ended' });
+      return documentFrame(req, res, url, d, appOrigin, lookFrom(q.get('look'))); // the look is part of the token's view, so only the one the app chose is honoured
+    }
+    if ((r = /^\/s\/([\w-]{20,64})\/frame$/.exec(url.pathname))) {
+      if (!rate.ok(`link:${addressKey(req.headers['x-forwarded-for'])}`, 120, 60_000)) return send(res, 429, { error: 'too many requests, try again in a minute' });
+      const d = settings.publicLinks ? engine.byLink(r[1]) : null;
+      if (!d) return send(res, 404, { error: 'this link does not work, or is no longer shared' });
+      return framed(req) ? sendFrame(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }, appOrigin) : redirect(res, `${appOrigin}/s/${r[1]}`);
+    }
+    return toApp();
+  }
+
   async function route(req, res) {
     const url = new URL(req.url, 'http://x');
     // HEAD asks for the headers GET would answer (RFC 9110, 9.3.2), and the routes below are written for GET, so a HEAD request is routed as GET.
     // No page is sent: Node marks a response bodiless when it creates it for a HEAD request, before this runs. The access log keeps the method sent.
     // The sign-in system keeps the method it was sent, so a HEAD request, such as a mail scanner's, never uses up a sign-in link.
     if (req.method === 'HEAD' && !url.pathname.startsWith('/api/auth/')) req.method = 'GET';
+    // The frame domain answers its own few paths, whoever asks, and sends everything else to the app.
+    if (frame && String(req.headers.host ?? '').toLowerCase() === frame.host) return frameSiteRoute(req, res, url);
     // Local mode checks no password, so it only answers to loopback names (stops DNS rebinding from a web page).
     if (auth.local) {
       let h = null; try { h = new URL(`http://${req.headers.host}`).hostname; } catch { /* malformed */ }
@@ -221,12 +278,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/health') return store.ping() ? send(res, 200, { ok: true }) : send(res, 500, { ok: false });
     if (req.method === 'GET' && url.pathname === '/metrics') return metrics(req, res);
     // The look's files: found by their exact path in a fixed list, never by joining a path to a folder.
-    if (req.method === 'GET' && url.pathname.startsWith('/assets/')) {
-      const a = ASSETS.get(url.pathname);
-      if (!a) return send(res, 404, { error: 'not found' });
-      res.writeHead(200, { 'content-type': a.type, 'content-length': a.body.length, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'cross-origin-resource-policy': 'same-origin' });
-      return res.end(a.body);
-    }
+    if (req.method === 'GET' && url.pathname.startsWith('/assets/')) return sendAsset(res, url.pathname);
     // Only the front page may be indexed: every other page and answer carries noindex (see send), and robots.txt asks crawlers to stop there.
     if (req.method === 'GET' && url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nAllow: /$\nDisallow: /\n', 'text/plain');
     if (req.method === 'GET' && url.pathname === '/.well-known/security.txt' && settings.securityContact) {
@@ -256,7 +308,10 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       const d = settings.publicLinks ? engine.byLink(r[1]) : null;
       if (!d) return send(res, 404, { error: 'this link does not work, or is no longer shared' });
       if (req.method === 'GET' && !r[2]) return sendPage(res, (o) => renderShared(d, { token: r[1], legal: !!legal, ...o }), { frames: true });
-      if (req.method === 'GET' && r[2] === '/frame') return framed(req) ? sendFrame(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }) : redirect(res, `/s/${r[1]}`);
+      if (req.method === 'GET' && r[2] === '/frame') {
+        if (frame) return send(res, 403, { error: 'this address no longer serves frames' }); // with a frame domain the app's own address never serves one: a frame here would share the app page's site
+        return framed(req) ? sendFrame(req, res, d.html, { look: lookFrom(url.searchParams.get('look')) }) : redirect(res, `/s/${r[1]}`);
+      }
       if (req.method === 'POST' && r[2] === '/report') {
         if (crossSite(req)) return send(res, 403, { error: 'cross-site request refused' });
         if (!rate.ok(`report:${ip}`, 5, 3_600_000)) return send(res, 429, { error: 'too many reports from here' });
@@ -265,6 +320,9 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         return send(res, 201, { ok: true });
       }
     }
+
+    // With a frame domain the app's own address never serves a document's frame (the link's frame is refused above): a frame here would share the app page's site.
+    if (frame && req.method === 'GET' && /^\/frame\/\w+$/.test(url.pathname)) return send(res, 403, { error: 'this address no longer serves frames' });
 
     const who = await whoIs(req);
     const user = who?.id;
@@ -409,7 +467,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     if (req.method === 'GET' && url.pathname === '/api/me') return send(res, 200, { id: user, name: who.name, email: who.email ?? null, db: store.dbId(), channel, agent, token: who.token ? { kind: who.token.kind, name: who.token.name, ends: new Date(who.token.ends).toISOString() } : null });
     if (req.method === 'GET' && url.pathname === '/') {
       const q = url.searchParams.get('q') ?? '';
-      return sendPage(res, (o) => renderIndex({ docs: find(q).map((x) => ({ ...x, bg: shownBackground(engine.doc(x.id), o.look) })), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }), { frames: true }); // Home may frame our own sealed frame address: a tile opens the viewer in this page
+      return sendPage(res, (o) => renderIndex({ docs: find(q).map((x) => ({ ...x, bg: shownBackground(engine.doc(x.id), o.look) })), q, templates: templates.map(({ id, title }) => ({ id, title })), notifications: inbox(false), workspaces: workspaces.list(user), invitations: invitations() }, who, { legal: !!legal, ...o }), { frames: true }); // Home may frame our own sealed frame address (the frame domain's when set): a tile opens the viewer in this page
     }
     if (req.method === 'GET' && (r = m(/^\/d\/(\w+)$/))) {
       const d = readable(r[1]);
@@ -422,17 +480,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (!framed(req)) return redirect(res, `/d/${r[1]}`);
       const d = readable(r[1]);
       if (!d) return send(res, 404, { error: 'no such document, or it has not been shared with you' });
-      const rev = url.searchParams.get('rev'), pv = url.searchParams.get('preview');
-      const look = lookFromCookie(req.headers.cookie); // the browser's one choice
-      if (rev) { const h = engine.at(d.id, Number(rev)); return h ? sendFrame(req, res, h, { bridge: true, look }) : send(res, 404, { error: 'no such revision' }); }
-      if (pv) {
-        const p = engine.proposal(pv);
-        if (!p || p.docId !== d.id) return send(res, 404, { error: 'no such proposal' });
-        const items = url.searchParams.get('items');
-        const out = engine.preview(p.id, { items: items ? items.split(',').map(Number) : undefined });
-        return out.ok ? sendFrame(req, res, out.html, { bridge: true, look }) : send(res, 409, out);
-      }
-      return sendFrame(req, res, d.html, { bridge: true, look });
+      return documentFrame(req, res, url, d, null, lookFromCookie(req.headers.cookie)); // the browser's one choice
     }
 
     if (req.method === 'GET' && url.pathname === '/api/docs') return send(res, 200, find(url.searchParams.get('q')));
@@ -484,6 +532,18 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
       if (req.method === 'GET' && !sub) return send(res, 200, { ...docSummary(d, user), html: d.html, meta: d.meta, policy: d.policy });
       // What the viewer needs to open this document in place from Home: its title, its page background (the server's reading) and whether it carries scripts.
       if (req.method === 'GET' && sub === 'look' && !a3) return send(res, 200, { title: d.title, rev: d.rev, bg: shownBackground(d, lookFromCookie(req.headers.cookie)), scripts: hasScripts(d.html) });
+      // The frame's address on the frame domain, with a frame token for this reader and this view; 404 where frames stay on the app's own address.
+      // The frame there gets no cookie, so the browser's look (the herc_look cookie, which this request carries) goes into the address and the token's view.
+      if (req.method === 'POST' && sub === 'frame' && !a3) {
+        if (!frame) return send(res, 404, { error: 'frames are served from this address' });
+        const b = await readBody(req);
+        const pick = (k, re) => (b[k] === undefined ? null : re.test(String(b[k])) ? String(b[k]) : false);
+        const v = { rev: pick('rev', /^\d{1,9}$/), preview: pick('preview', /^\w{1,40}$/), items: pick('items', /^[\d,]{0,200}$/), head: pick('head', /^\d{1,9}$/), look: lookFromCookie(req.headers.cookie) };
+        if (Object.values(v).includes(false)) return send(res, 400, { error: 'rev, preview, items and head are numbers or ids' });
+        const query = new URLSearchParams(Object.entries(v).filter(([, x]) => x !== null));
+        query.set('ft', frameKeyed.mint({ doc: d.id, view: viewOf(v), reader: user }));
+        return send(res, 200, { url: `${frame.origin}/frame/${d.id}?${query}` });
+      }
       if (req.method === 'GET' && sub === 'history') return send(res, 200, engine.history(d.id));
       if (req.method === 'GET' && sub === 'rev' && a3) { const h = engine.at(d.id, Number(a3)); return h ? send(res, 200, h, 'text/plain') : send(res, 404, { error: 'no such revision' }); }
       if (req.method === 'GET' && sub === 'revision' && a3) { const v = engine.revision(d.id, Number(a3)); return v ? send(res, 200, v) : send(res, 404, { error: 'no such revision' }); }
@@ -650,7 +710,7 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
     for (const r of auth.repaired) { store.setDisplayName(r.id, r.name); }
     const mailOut = config.smtp ? (mailer ?? createMailer(config.smtp.url, config.smtp.from, config.smtp.replyTo)) : null;
     const to = config.notify || (isEmail(settings.contact) ? settings.contact : '');
-    handler = createHandler({ engine, auth, settings, operatorMail: mailOut && to ? (m) => mailOut({ to, ...m }) : null });
+    handler = createHandler({ engine, auth, settings, dataDir, operatorMail: mailOut && to ? (m) => mailOut({ to, ...m }) : null });
     // Keep the search text current between requests, one document at a time, so that no search has a backlog to do.
     let timer = null;
     const indexSoon = (ms) => {

@@ -27,14 +27,14 @@ export async function signIn(base, email, name) {
   return { email, cookie, get: (p) => go('GET', p), post: (p, b = {}) => go('POST', p, b) };
 }
 
-/** Starts the scratch server. Resolves { base, port, dir, people, docs, signIn(email), stop() }; `stop` closes it and removes the data. */
-export async function startScratch({ seed = true } = {}) {
+/** Starts the scratch server. `frameDomain` (a name that is another site than 127.0.0.1, such as `localhost`) serves the documents' frames from it, on the same port. Resolves { base, port, dir, people, docs, signIn(email), stop() }; `stop` closes it and removes the data. */
+export async function startScratch({ seed = true, frameDomain = '' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-try-'));
   let app;
   try {
     // Port 0 asks the system for a free port; the default port is refused so a running real server is never mistaken for this one.
     for (let tries = 0; ; tries++) {
-      app = await startServer({ port: 0, dbFile: path.join(dir, 'herculaneum.db'), dataDir: dir, config: authConfig({}), settings: serverSettings({}) });
+      app = await startServer({ port: 0, dbFile: path.join(dir, 'herculaneum.db'), dataDir: dir, config: authConfig({}), settings: serverSettings({ HERC_FRAME_DOMAIN: frameDomain }) });
       if (app.port !== DEFAULT_PORT) break;
       app.server.close();
       if (tries > 5) throw new Error(`could not get a free port other than ${DEFAULT_PORT}`);
@@ -59,7 +59,7 @@ export async function startScratch({ seed = true } = {}) {
       await new Promise((r) => { app.server.close(r); app.server.closeAllConnections(); });
       fs.rmSync(dir, { recursive: true, force: true });
     };
-    return { base, port: app.port, dir, people: PEOPLE, docs, signIn: (email, name) => signIn(base, email, name), stop };
+    return { base, port: app.port, dir, frameDomain, people: PEOPLE, docs, signIn: (email, name) => signIn(base, email, name), stop };
   } catch (e) {
     app?.server.close();
     fs.rmSync(dir, { recursive: true, force: true });

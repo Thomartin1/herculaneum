@@ -44,10 +44,10 @@ before(async () => {
 after(async () => { await browser?.close(); await scratch?.stop(); });
 
 /** A new document owned by the owner and shared with the other three people. */
-async function newDoc(title, html = REVIEW) {
-  const made = await owner.post('/api/docs', { title, html });
+async function newDoc(title, html = REVIEW, sc = scratch, own = owner) {
+  const made = await own.post('/api/docs', { title, html });
   assert.equal(made.status, 201);
-  for (const p of scratch.people.filter((x) => x.role !== 'owner')) await owner.post(`/api/docs/${made.body.id}/members`, { user: p.email, role: p.role });
+  for (const p of sc.people.filter((x) => x.role !== 'owner')) await own.post(`/api/docs/${made.body.id}/members`, { user: p.email, role: p.role });
   return made.body.id;
 }
 
@@ -650,9 +650,10 @@ const SECRET_LABEL = Buffer.from(SECRET.slice(0, 20)).toString('hex');
 /** A document that phones home the ways CSP does not govern: WebRTC to a STUN/TURN server, dns-prefetch and preconnect, each by a host
  * name that carries what it read. `place` keeps each copy's names and ports apart. */
 /** The hash of the viewer's own click script, as the viewer serves it: a document can quote it in an integrity attribute (the script's text is public). */
-async function bridgeHash() {
-  const probe = await newDoc('journey: bridge probe', '<p>probe</p>');
-  const html = await (await fetch(`${scratch.base}/frame/${probe}`, { headers: { cookie: owner.cookie, 'sec-fetch-dest': 'iframe' } })).text();
+async function bridgeHash(sc = scratch, own = owner) {
+  const probe = await newDoc('journey: bridge probe', '<p>probe</p>', sc, own);
+  const address = sc.frameDomain ? (await own.post(`/api/docs/${probe}/frame`, {})).body.url : `${sc.base}/frame/${probe}`;
+  const html = await (await fetch(address, { headers: { cookie: own.cookie, 'sec-fetch-dest': 'iframe' } })).text();
   const bridge = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].at(-1)[1];
   return `sha256-${createHash('sha256').update(bridge).digest('base64')}`;
 }
@@ -684,8 +685,8 @@ async function until(check, what, ms = 15000) {
 // on its read-only link or opened at its own address. Chrome drops resource hints in incognito contexts, Playwright's default, so this journey uses a normal
 // (temporary) profile, and the same document opened outside Herculaneum must reach every listener, or the check proves nothing.
 // Chrome's network log records each host name it resolves; .localhost names resolve on this computer, so nothing reaches a DNS server.
-test('a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', needsScripts, async () => {
-  const integrity = await bridgeHash();
+async function phoningHomeJourney(sc, own) {
+  const integrity = await bridgeHash(sc, own);
   const places = ['viewer', 'link', 'outside'];
   const ports = {};
   for (const p of places) ports[p] = await loopbackPorts();
@@ -695,16 +696,16 @@ test('a document\'s script cannot send data out through WebRTC, dns-prefetch or 
   const netlog = path.join(dir, 'netlog.json');
   let context;
   try {
-    const doc = await newDoc('journey: phoning home', phoningHome('viewer', ports.viewer, null, integrity));
-    const linked = await owner.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, null, integrity) });
-    const { link } = (await owner.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
+    const doc = await newDoc('journey: phoning home', phoningHome('viewer', ports.viewer, null, integrity), sc, own);
+    const linked = await own.post('/api/docs', { title: 'journey: phoning home by link', html: phoningHome('link', ports.link, null, integrity) });
+    const { link } = (await own.post(`/api/docs/${linked.body.id}/access`, { link: true })).body;
     assert.ok(link, 'the owner gets a read-only link');
 
     context = await launchChromeProfile(path.join(dir, 'profile'), { args: [`--log-net-log=${netlog}`] });
-    const me = await scratch.signIn('owner@bench.test');
-    await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })));
+    const me = await sc.signIn('owner@bench.test');
+    await context.addCookies(me.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: sc.base })));
     const ran = {};
-    for (const [place, url] of [['viewer', `${scratch.base}/d/${doc}`], ['link', link]]) {
+    for (const [place, url] of [['viewer', `${sc.base}/d/${doc}`], ['link', link]]) {
       const page = await context.newPage();
       await page.goto(url);
       const out = page.frameLocator('iframe').locator('#out');
@@ -729,6 +730,14 @@ test('a document\'s script cannot send data out through WebRTC, dns-prefetch or 
     for (const p of places) ports[p].close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test('a document\'s script cannot send data out through WebRTC, dns-prefetch or preconnect, in the viewer, on its read-only link or at its own address', needsScripts, () => phoningHomeJourney(scratch, owner));
+
+// HERC-249 part frame-domain: the same promise holds when the frames come from a second domain (the app is 127.0.0.1, the frames localhost).
+test('a document\'s script cannot send data out in the viewer, on its read-only link or at its own address when the frames come from a second domain', needsScripts, async () => {
+  const sc = await startScratch({ frameDomain: 'localhost', seed: false });
+  try { await phoningHomeJourney(sc, await sc.signIn('owner@bench.test', 'Owner')); } finally { await sc.stop(); }
 });
 
 // ---- Firefox and WebKit: the document's scripts are off, so nothing leaves ----

@@ -1,8 +1,8 @@
 // Viewer. The document renders in an iframe with sandbox="allow-scripts" and NO allow-same-origin: in Chrome 152 and later its scripts
 // (animations, charts) run, but in an opaque origin, so they cannot touch the app, its cookies or its API.
 // The document's own policy header also blocks network access (connect/form/frame); WebRTC, dns-prefetch and preconnect are closed separately (below).
-// The document is served from its own address (/frame/<id>, /s/<token>/frame) with its own policy header, so in Chrome 152 and later its inline scripts and
-// handlers work as written (elsewhere they are refused). The app page that embeds it carries a policy whose frame-src is 'self': that is what stops a document's script or
+// The document is served from its own address (/frame/<id>, /s/<token>/frame; on a second domain when HERC_FRAME_DOMAIN is set) with its own policy header, so in Chrome 152 and later its inline scripts and
+// handlers work as written (elsewhere they are refused). The app page that embeds it carries a policy whose frame-src is 'self' (the frame domain's origin when one is set): that is what stops a document's script or
 // link from navigating its frame to an outside address, and the frame then shows a notice.
 // The channels out of the frame are postMessage (which block was clicked, what text is selected, the page's computed background colour, and that Cmd or Ctrl+K was pressed) and, in Chrome 152 and later, nothing else once Connection-Allowlist is enforced.
 // CSP does not govern WebRTC, dns-prefetch or preconnect; FRAME_CONNECTIONS below closes those in Chrome 152 and later. In every other
@@ -49,9 +49,11 @@ export const FRAME_CONNECTIONS = '()';
 export const FRAME_CSP = frameCsp("'unsafe-inline'");
 /** The policy header of the document's own response: sealed on every side, and framed only by this app. */
 // sandbox gives the response an opaque origin even when it is opened as a page, not only inside the sandboxed iframe.
-const frameHeader = (csp) => `${csp}; sandbox allow-scripts; frame-ancestors 'self'`;
-export const FRAME_HEADER_CSP = frameHeader(FRAME_CSP);
-export const sealedHeaderCsp = (nonce) => frameHeader(frameCsp(nonce ? `'nonce-${nonce}'` : "'none'"));
+// `ancestors` is 'self' when the app serves its own frames, and the app's origin when frames come from a second domain (HERC_FRAME_DOMAIN).
+const frameHeader = (csp, ancestors) => `${csp}; sandbox allow-scripts; frame-ancestors ${ancestors}`;
+export const FRAME_HEADER_CSP = frameHeader(FRAME_CSP, "'self'");
+export const frameHeaderCsp = (ancestors) => frameHeader(FRAME_CSP, ancestors);
+export const sealedHeaderCsp = (nonce, ancestors = "'self'") => frameHeader(frameCsp(nonce ? `'nonce-${nonce}'` : "'none'"), ancestors);
 /** Every response of a document's own address depends on the browser: the policy differs. */
 export const FRAME_VARY = 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest';
 
@@ -127,9 +129,9 @@ export function renderFrame(html, { bridge = false, sealed = false, nonce = '', 
   return `${doc.slice(0, at)}<style>${FRAME_STYLE}</style>${invert}${doc.slice(at)}${bridge ? `<script${nonce ? ` nonce="${nonce}"` : ''}>${BRIDGE_JS}</script>` : ''}`;
 }
 
-/** The header every HTML page is sent with, with a nonce per response. Only a page that shows a document (`frames`) may frame our own address. */
+/** The header every HTML page is sent with, with a nonce per response. Only a page that shows a document (`frames`) may frame our own address, or the frame domain's origin when one is set. */
 const TURNSTILE = 'https://challenges.cloudflare.com';
-export const pagePolicy = (nonce, { frames = false, captcha = false } = {}) => `default-src 'self'; script-src 'nonce-${nonce}'${captcha ? ` ${TURNSTILE}` : ''}; connect-src 'self'${captcha ? ` ${TURNSTILE}` : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src ${[frames && "'self'", captcha && TURNSTILE].filter(Boolean).join(' ') || "'none'"}; child-src ${[frames && "'self'", captcha && TURNSTILE].filter(Boolean).join(' ') || "'none'"}; frame-ancestors 'none'`;
+export const pagePolicy = (nonce, { frames = false, captcha = false, frameOrigin = '' } = {}) => `default-src 'self'; script-src 'nonce-${nonce}'${captcha ? ` ${TURNSTILE}` : ''}; connect-src 'self'${captcha ? ` ${TURNSTILE}` : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src ${[frames && (frameOrigin || "'self'"), captcha && TURNSTILE].filter(Boolean).join(' ') || "'none'"}; child-src ${[frames && (frameOrigin || "'self'"), captcha && TURNSTILE].filter(Boolean).join(' ') || "'none'"}; frame-ancestors 'none'`;
 
 /** Handlers cannot be inline attributes under pagePolicy: an element names its handler (data-click, data-submit, data-change, data-focus, data-keydown) and one listener per event finds it in ACT. */
 const on = (ev, name, ...args) => ` data-${ev}="${name}"${args.length ? ` data-args="${esc(JSON.stringify(args))}"` : ''}`;
@@ -155,10 +157,10 @@ const brand = `<b class="brand">${wordmark('span')}</b>`;
 
 
 /** What someone holding a share link sees: the document alone, read-only, without signing in. */
-export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto', look = null } = {}) {
+export function renderShared(d, { token = null, legal = false, nonce = '', theme = 'auto', look = null, frameOrigin = '' } = {}) {
   look = lookFrom(look);
   return page(d.title, `<meta name="robots" content="noindex,nofollow"><div class="sharedpage"><header><b class="doctitle">${esc(d.title)}</b><small>Read-only</small><span class="acct">${lookMenu(look)}${themeMenu(theme)}</span></header>
-<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
+<div class="stage shared">${hasScripts(d.html) ? SCRIPT_NOTE : ''}<iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="document"${token ? ` src="${esc(frameOrigin)}/s/${esc(token)}/frame${look ? `?look=${look}` : ''}"` : ''}></iframe></div>
 <footer class="sharedfoot"><span id="rmsg" role="status"></span> <a href="#" id="report">Report this page</a>${token ? `<dialog id="reportbox" class="dialog" aria-labelledby="reportask"><form method="dialog"><p class="dmsg" id="reportask">What is wrong with this page? (phishing, abuse, illegal content…)</p><p><input id="reportwhy" aria-labelledby="reportask" autocomplete="off"></p><p class="dbtn"><button type="button" id="reportno">Cancel</button><button type="submit" class="primary" value="go">Send</button></p></form></dialog>` : ''}${legal ? ' · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a>' : ''}</footer></div>`, `${FRAME_JS}watchLeaving(document.getElementById('frame'));
 ` + REPORT_JS(token ? 'location.pathname+\'/report\'' : null), nonce, '', '', theme, shownBackground(d, look), !!look);
 }
@@ -272,18 +274,18 @@ export function renderLegal(body, { operator, contact, address = '', phone = '',
 // ---- the signed-in pages: React, rendered here and hydrated by dist/app.js ----
 const dataJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 /** The page shell around a React page: the server's rendering inside #root, its props for the browser as inert JSON, then the two scripts under the nonce. `bg` is the document's own background from the server's reading, as three integers. */
-function reactPage(title, props, { nonce = '', theme = 'auto', bg = null, looked = false } = {}) {
+function reactPage(title, props, { nonce = '', theme = 'auto', bg = null, looked = false, frameOrigin = '' } = {}) {
   const t = THEMES.includes(theme) ? theme : 'auto';
-  return `<!doctype html><html lang="en" data-theme="${t}"${bg ? ` class="docbg${looked ? ' looked' : ''}"` : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="en" data-theme="${t}"${frameOrigin ? ` data-frame-origin="${esc(frameOrigin)}"` : ''}${bg ? ` class="docbg${looked ? ' looked' : ''}"` : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}"><link rel="stylesheet" href="${assetUrl('herculaneum.css')}">${bg ? `<style>${surroundRule(parseRgb(bg))}</style>` : ''}
 <div id="root">${renderApp({ ...props, theme: t })}</div><script type="application/json" id="herc-props">${dataJson({ ...props, theme: t })}</script><script src="${assetUrl('theme.js')}" nonce="${nonce}"></script><script src="${assetUrl('app.js')}" nonce="${nonce}"></script>`;
 }
 
-export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme });
+export const renderIndex = (data, who, { legal = false, nonce = '', theme = 'auto', frameOrigin = '' } = {}) => reactPage('Herculaneum', { page: 'home', ...data, who, legal }, { nonce, theme, frameOrigin });
 export const renderAccount = (who, { password = false, hasPassword = false, link = false, deletable = false, tokens = false, nameFields = null, nonce = '', theme = 'auto' } = {}) => reactPage('Account · Herculaneum', { page: 'account', who, password, hasPassword, link, deletable, tokens, nameFields }, { nonce, theme });
 export const renderWorkspaces = (data, who, { nonce = '', theme = 'auto' } = {}) => reactPage('Workspaces · Herculaneum', { page: 'workspaces', ...data, who }, { nonce, theme });
 export const renderDevice = (who, { ends = 0, nonce = '', theme = 'auto' } = {}) => reactPage('Connect a terminal · Herculaneum', { page: 'device', who, ends }, { nonce, theme });
-export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto', look = null } = {}) {
+export function renderDoc(d, who, { unread = 0, nonce = '', theme = 'auto', look = null, frameOrigin = '' } = {}) {
   look = lookFrom(look);
-  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, look, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: shownBackground(d, look), looked: !!look });
+  return reactPage(d.title, { page: 'viewer', doc: { id: d.id, title: d.title, rev: d.rev }, who, unread, look, scriptNote: hasScripts(d.html) }, { nonce, theme, bg: shownBackground(d, look), looked: !!look, frameOrigin });
 }

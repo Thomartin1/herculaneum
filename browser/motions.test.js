@@ -146,8 +146,12 @@ test('a: hovering a Home tile prepares the viewer and its data, and pressing it 
 });
 
 // ---- b. two sealed frames ----
-// On the Linux runner the click, the revision's fetch and the new frame's load together ran past 1.1 s, so the watch spans 4 s to see both frames.
+// The readings start when the second frame is added (fromChange): it loads out of sight first, then moves, and the span leaves it 4 s for both.
 const SWAP_SPAN = 4000;
+// How far the frame coming in sits from where a frame rests, on each reading with two frames. It is told from the one leaving by its id, which
+// passes to it as it starts to move. A fixed page position is no measure: in WebKit the newer frame was past 40 px only on its first three frames
+// (48, 45, 41, then 36 px), which a slow machine can skip.
+const comingIn = (readings) => { const rest = readings[0][0].left; return readings.filter((fs) => fs.length === 2).map((fs) => fs.find((f) => f.id === 'frame')).filter(Boolean).map((f) => f.left - rest); };
 const oneFrameLeft = (page, why) => page.waitForFunction(() => document.querySelectorAll('iframe[data-frame]').length === 1, null, WAIT).catch((e) => { if (e.name !== 'TimeoutError') throw e; throw new assert.AssertionError({ message: `only one frame is left: ${why}` }); });
 test('b: a revision loads in a second sealed frame that comes in from the older side or the newer side, and the old frame is removed', needsClicks, async () => {
   const doc = await threeRevisions('motion b: swap');
@@ -155,15 +159,15 @@ test('b: a revision loads in a second sealed frame that comes in from the older 
   await loaded(c);
   await c.page.getByRole('button', { name: /^history/ }).click();
   const card = (n) => c.page.locator(`#rv-${n}`);
-  const older = await watch(c.page, 'frames', null, () => card(1).getByRole('button', { name: 'View' }).click(), SWAP_SPAN);
+  const older = await watch(c.page, 'frames', null, () => card(1).getByRole('button', { name: 'View' }).click(), SWAP_SPAN, { fromChange: true });
   const both = older.filter((fs) => fs.length === 2);
   assert.ok(both.length >= 2, 'for a while two frames are in the page');
   for (const fs of both) for (const f of fs) assert.deepEqual([f.sandbox, f.referrer], ['allow-scripts', 'no-referrer'], 'both frames are sealed alike');
-  assert.ok(both.some((fs) => fs.some((f) => f.left < 0)), 'the older revision comes in from the left');
+  assert.ok(comingIn(older).some((d) => d < -2), `the older revision comes in from the left (${JSON.stringify(comingIn(older))})`);
   await oneFrameLeft(c.page, 'the old frame is removed once the revision has loaded and its move has ended');
   assert.equal(await c.frame.getByText('Third revision text.').count(), 0, 'the frame that is left shows the older revision');
-  const newer = await watch(c.page, 'frames', null, () => c.page.getByRole('button', { name: 'Back to current' }).click(), SWAP_SPAN);
-  assert.ok(newer.some((fs) => fs.length === 2 && fs.some((f) => f.left > 40)), 'the newer revision comes in from the right');
+  const newer = await watch(c.page, 'frames', null, () => c.page.getByRole('button', { name: 'Back to current' }).click(), SWAP_SPAN, { fromChange: true });
+  assert.ok(comingIn(newer).some((d) => d > 2), `the newer revision comes in from the right (${JSON.stringify(comingIn(newer))})`);
   await oneFrameLeft(c.page, 'the old frame is removed once the revision has loaded and its move has ended');
   await c.frame.getByText('Third revision text.').waitFor(WAIT);
   await noPolicyErrors(c.page);

@@ -1,5 +1,5 @@
 import { securityContact } from './securitytxt.js';
-export const TERMS_VERSION = '2026-12-30';
+export const TERMS_VERSION = '2026-12-31';
 // Server settings that are not about sign-in (those are in auth.js). Read from the environment; see .env.example.
 export function serverSettings(env = process.env) {
   const s = (k) => (env[k] ?? '').trim();

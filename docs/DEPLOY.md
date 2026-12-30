@@ -13,7 +13,7 @@ Then open http://localhost:4180. Only this machine can reach it. Without Docker,
 
 ## On a server (any Linux machine with Docker)
 
-1. Point a domain at the server and open ports 80 and 443 (TCP, and UDP 443 for HTTP/3). Caddy runs on the machine's own network, so a firewall on the server itself (ufw, for example) filters it too: without UDP 443 open there, browsers fall back to HTTP/2.
+1. Point a domain at the server and open ports 80 and 443 (TCP, and UDP 443 for HTTP/3). Caddy runs on the machine's own network, so a firewall on the server itself (ufw, for example) filters it too: without UDP 443 open there, browsers fall back to HTTP/2. With ufw, keep the rule that lets your SSH session in before turning it on; `sudo ufw allow 80/tcp`, `sudo ufw allow 443/tcp` and `sudo ufw allow 443/udp` add each rule for IPv4 and IPv6. To check HTTP/3, load the site twice in one Chrome window with the developer tools' Network panel open and its Protocol column shown: the first load learns from Caddy's `Alt-Svc` header that HTTP/3 is offered and says `h2`, the second says `h3`.
 2. `cp .env.example .env`, set `HERC_DOMAIN`, and at least one way to sign in (`HERC_PASSWORD=1`, a mail server,
    Google, Claude or OIDC). Set `ALLOWED_DOMAINS` if only your company should get in.
 3. `docker compose -f compose.cloud.yaml up -d --build`

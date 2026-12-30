@@ -192,7 +192,7 @@ test('a loop that follows a focus() call is stopped too: the focus event re-ente
 
 test('a script that asks for far more than 256 MB runs out of memory inside the engine, whatever it allocates, and the page is untouched', { skip }, async () => {
   // QuickJS's own limit counts no allocation's bytes in this build; the engine's WebAssembly memory has a 256 MB maximum. 16 MB buffers fill it in a few allocations,
-  // far inside the turn budget; without the maximum the loop holds about 31 of them (2 GB) before the engine fails.
+  // far inside the turn budget; without the maximum the loop holds about 127 of them (2 GB) before the engine fails.
   const script = (alloc) => `<!doctype html><p id="a">alive</p><script>var keep = []; try { for (;;) keep.push(${alloc}); } catch (e) { var n = keep.length, why = e.message; keep = null; document.getElementById("a").textContent = "limit: " + n + " " + why; }</script>`;
   for (const [what, alloc, most] of [['buffers', 'new ArrayBuffer(16 * 1024 * 1024)', 16], ['typed arrays', 'new Uint8Array(16 * 1024 * 1024).fill(1)', 16], ['arrays', 'new Array(1e6).fill(1)', 40]]) {
     const { page, frame, context } = await open(await newDoc('runner: memory ' + what, script(alloc)));

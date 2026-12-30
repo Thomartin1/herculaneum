@@ -7,8 +7,11 @@ import { spring } from './motion.js';
 export function FocusRing() {
   const ring = useRef(null);
   useEffect(() => {
-    const el = ring.current; let cur = null;
-    const hide = () => { cur = null; cancelAnimationFrame(frame); animate(el, { opacity: 0 }, spring()); };
+    // `shown` is whether the ring was last asked to show, not its drawn opacity: a hide still on its way reads above 0 (Motion starts a move
+    // on the next frame, and a fade takes a spring's time), so a keyboard focus that came in then would only move the ring and let the hide
+    // finish under it, as a Tab pressed right after a click did.
+    const el = ring.current; let cur = null, shown = false;
+    const hide = () => { cur = null; shown = false; cancelAnimationFrame(frame); animate(el, { opacity: 0 }, spring()); };
     let frame = 0;
     // A control that moves after it took focus (a dialog entering, a header that widens) is followed on each frame while the ring shows.
     const track = () => {
@@ -23,7 +26,7 @@ export function FocusRing() {
     const place = (jump) => {
       if (!cur || !cur.isConnected) return hide();
       const r = cur.getBoundingClientRect(), to = { x: r.left - 3, y: r.top - 3, width: r.width + 6, height: r.height + 6 };
-      if (jump || getComputedStyle(el).opacity === '0') { animate(el, { ...to, opacity: 1 }, { duration: 0 }); return; }
+      if (jump || !shown) { shown = true; animate(el, { ...to, opacity: 1 }, { duration: 0 }); return; }
       animate(el, to, spring());
     };
     const onIn = (ev) => {

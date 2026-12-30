@@ -16,9 +16,23 @@ export function Tabs({ tabs, active, counts, pulse = 0, onPick }) {
       if (snap || first.current) { left.jump(b.offsetLeft); width.jump(b.offsetWidth); first.current = false; return; }
       animate(left, b.offsetLeft, spring()); animate(width, b.offsetWidth, spring());
     };
-    place(false);
-    const ro = new ResizeObserver(() => place(true)); ro.observe(row.current);
-    return () => ro.disconnect();
+    // A label never wraps, so the row's overflow at the usual spacing says whether the labels fit. The system font decides how wide
+    // they are, so no breakpoint can: at 390 px in Minimal they take 356 px with a Mac's font and 381 px with DejaVu Sans on Linux,
+    // in a 364 px row. Too wide, and the row takes the tight spacing (.tabs[data-tight]). Answers whether that changed.
+    const fit = () => {
+      const r = row.current; if (!r) return false;
+      const was = r.hasAttribute('data-tight');
+      r.removeAttribute('data-tight');
+      r.toggleAttribute('data-tight', r.scrollWidth > r.clientWidth);
+      return was !== r.hasAttribute('data-tight');
+    };
+    fit(); place(false);
+    // The tight spacing can change the row's height, and a size changed inside a ResizeObserver callback is reported as a loop error,
+    // so a resize refits on the next frame.
+    let raf = 0;
+    const ro = new ResizeObserver(() => { place(true); cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (fit()) place(true); }); });
+    ro.observe(row.current);
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
   }, [active, counts, left, width, total]);
   // A change that lands in History (an accepted proposal, a restored version) nudges its tab, so the eye follows where it went.
   useLayoutEffect(() => { if (pulse && btn.current.history) animate(btn.current.history, { scale: [1, 1.12, 1] }, spring()); }, [pulse]);

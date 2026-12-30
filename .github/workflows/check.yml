@@ -1,7 +1,7 @@
 # Runs npm run check (the tests and the bench) on every pull request and on every push to main, on the Node the project pins.
 # Needs no secret and runs nothing from a fork with write access: never switch this trigger to pull_request_target.
-# Jobs chrome-a, chrome-b, firefox and webkit run the browser journeys (npm run test:browser with an engine and its files) side by side,
-# each installing only its own Playwright build. Job browser, the check's name, passes only when all four shards succeeded.
+# The shards run the browser journeys (npm run test:browser with a shard or an engine) side by side, each installing only its own Playwright build;
+# scripts/browser.js names which files each one runs. Job browser, the check's name, passes only when every shard succeeded.
 name: check
 on:
   pull_request:
@@ -25,9 +25,22 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci
       - run: npm run check
-  chrome-a:
+  shards:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: chrome-a
+            install: chromium
+          - name: chrome-b
+            install: chromium
+          - name: firefox
+            install: firefox
+          - name: webkit
+            install: webkit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,64 +50,18 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci
       # The version is the one in package-lock.json, so the build matches the playwright-core that npm ci installed.
-      - run: npx playwright-core install --with-deps --no-shell chromium
-      - run: npm run test:browser -- chrome browser/themes.test.js browser/signup.test.js browser/launch.test.js
-  chrome-b:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-      - run: npm ci
-      - run: npx playwright-core install --with-deps --no-shell chromium
-      - run: npm run test:browser -- chrome browser/journeys.test.js browser/motions.test.js browser/extra.test.js
-  firefox:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-      - run: npm ci
-      - run: npx playwright-core install --with-deps --no-shell firefox
-      - run: npm run test:browser -- firefox browser/journeys.test.js browser/motions.test.js browser/extra.test.js
-  webkit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-      - run: npm ci
-      - run: npx playwright-core install --with-deps --no-shell webkit
-      - run: npm run test:browser -- webkit browser/journeys.test.js browser/motions.test.js browser/extra.test.js
+      - run: npx playwright-core install --with-deps --no-shell ${{ matrix.install }}
+      - run: npm run test:browser -- ${{ matrix.name }}
   browser:
     # always(): without it a failed shard skips this job, and a skipped check reads as passed.
-    needs: [chrome-a, chrome-b, firefox, webkit]
+    needs: shards
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every browser shard succeeded
         env:
-          CHROME_A: ${{ needs.chrome-a.result }}
-          CHROME_B: ${{ needs.chrome-b.result }}
-          FIREFOX: ${{ needs.firefox.result }}
-          WEBKIT: ${{ needs.webkit.result }}
+          SHARDS: ${{ needs.shards.result }}
         run: |
-          status=0
-          for pair in "chrome-a $CHROME_A" "chrome-b $CHROME_B" "firefox $FIREFOX" "webkit $WEBKIT"; do
-            echo "$pair"
-            [ "${pair#* }" = success ] || status=1
-          done
-          exit $status
+          echo "browser shards: $SHARDS"
+          [ "$SHARDS" = success ]

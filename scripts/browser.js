@@ -1,6 +1,7 @@
-// npm run test:browser [chrome|firefox|webkit ...] [browser/*.test.js ...]: the viewer's journeys in Playwright's Chrome for Testing (never the installed Google Chrome, see browser/launch.js),
-// then again in Playwright's Firefox and WebKit (a document's own scripts are off there), against a scratch server. With no engine it runs all three, each with its default files;
-// the files, when given, run in every engine named. CI runs one engine per job. Without the builds of the engines it runs, it says so and fails.
+// npm run test:browser [chrome|firefox|webkit|chrome-a|chrome-b ...] [browser/*.test.js ...]: the viewer's journeys in Playwright's Chrome for Testing (never the installed Google Chrome, see browser/launch.js),
+// then again in Playwright's Firefox and WebKit (a document's own scripts are off there), against a scratch server. Chrome's files are split into two shards, which CI runs as two jobs.
+// With no argument it runs all three engines with their default files; an engine runs its default files, a shard its own, and test files given run in the engines whose
+// defaults hold them (in Chrome when none does). Without the builds of the engines it runs, it says so and fails.
 import { spawn } from 'node:child_process';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from '../browser/launch.js';
@@ -8,56 +9,74 @@ import { guard } from './guard.js';
 import { runNode } from './test.js';
 import { buildApp } from './build.js';
 
-const DEFAULT_FILES = {
-  chrome: ['browser/launch.test.js', 'browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/signup.test.js', 'browser/themes.test.js'],
-  firefox: ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'],
-  webkit: ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'],
+const CHROME_SHARDS = {
+  'chrome-a': ['browser/themes.test.js', 'browser/signup.test.js', 'browser/launch.test.js'],
+  'chrome-b': ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'],
 };
+const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'];
+const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: JOURNEYS, webkit: JOURNEYS };
 const INSTALL = { chrome: 'chromium', firefox: 'firefox', webkit: 'webkit' };
 
 const engines = [];
+const shards = [];
 const files = [];
 for (const arg of process.argv.slice(2)) {
-  if (Object.hasOwn(DEFAULT_FILES, arg)) engines.push(arg);
+  if (Object.hasOwn(CHROME_SHARDS, arg)) shards.push(arg);
+  else if (Object.hasOwn(DEFAULT_FILES, arg)) engines.push(arg);
   else if (arg.endsWith('.test.js')) files.push(arg);
   else {
-    console.error(`npm run test:browser takes engines (${Object.keys(DEFAULT_FILES).join(', ')}) and test files (browser/*.test.js), not ${arg}`);
+    console.error(`npm run test:browser takes engines (${Object.keys(DEFAULT_FILES).join(', ')}), shards (${Object.keys(CHROME_SHARDS).join(', ')}) and test files (browser/*.test.js), not ${arg}`);
     process.exit(2);
   }
 }
-const selected = engines.length ? engines : Object.keys(DEFAULT_FILES);
+
+// The files each engine runs, in order: chrome first, then the others.
+const plan = new Map();
+const add = (engine, list) => plan.set(engine, [...new Set([...(plan.get(engine) ?? []), ...list])]);
+if (engines.length === 0 && shards.length === 0) {
+  for (const engine of Object.keys(DEFAULT_FILES)) if (files.length === 0) add(engine, DEFAULT_FILES[engine]);
+  for (const file of files) {
+    const homes = Object.keys(DEFAULT_FILES).filter((engine) => DEFAULT_FILES[engine].includes(file));
+    for (const engine of homes.length ? homes : ['chrome']) add(engine, [file]);
+  }
+} else {
+  for (const shard of shards) add('chrome', CHROME_SHARDS[shard]);
+  for (const engine of engines) add(engine, files.length ? files : DEFAULT_FILES[engine]);
+  if (shards.length && files.length) add('chrome', files);
+}
+const builds = [...plan.keys()].map((engine) => INSTALL[engine]).join(' ');
 
 if (guard()) process.exit(1);
 // On a Mac, Playwright's WebKit sends clicks to the wrong place once the display sleeps (microsoft/playwright#44960), so the display
 // stays awake until this run ends (-w). A display already asleep is left asleep: the WebKit journeys then skip those that click.
 if (process.platform === 'darwin') spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore' }).on('error', () => {}).unref();
 await buildApp();
-if (selected.includes('chrome')) {
+if (plan.has('chrome')) {
   try {
     const b = await launchChrome();
     console.log(`Chrome for Testing ${b.version()}`);
     await b.close();
   } catch (e) {
-    console.error(`npm run test:browser runs Chrome for Testing from Playwright's builds (npx playwright-core install --no-shell ${INSTALL.chrome}), and could not start it: ${String(e.message).split('\n')[0]}`);
+    console.error(`npm run test:browser runs Chrome for Testing from Playwright's builds (npx playwright-core install --no-shell ${builds}), and could not start it: ${String(e.message).split('\n')[0]}`);
     process.exit(1);
   }
 }
 for (const [engine, name, type] of [['firefox', 'Firefox', firefox], ['webkit', 'WebKit', webkit]]) {
-  if (!selected.includes(engine)) continue;
+  if (!plan.has(engine)) continue;
   try {
     const b = await type.launch({ headless: true });
     console.log(`${name} ${b.version()}`);
     await b.close();
   } catch (e) {
-    console.error(`npm run test:browser also runs ${name} from Playwright's builds (npx playwright-core install --no-shell ${INSTALL[engine]}), and could not start it: ${String(e.message).split('\n')[0]}`);
+    console.error(`npm run test:browser also runs ${name} from Playwright's builds (npx playwright-core install --no-shell ${builds}), and could not start it: ${String(e.message).split('\n')[0]}`);
     process.exit(1);
   }
 }
 let code = 0;
-for (const engine of selected) {
+for (const [engine, list] of plan) {
   if (engine !== 'chrome') console.log(`\njourneys in ${engine}`);
   const env = engine === 'chrome' ? {} : { HERC_BROWSER: engine };
-  const result = (await runNode(['--test', ...(files.length ? files : DEFAULT_FILES[engine])], { env })).code;
+  const result = (await runNode(['--test', ...list], { env })).code;
   code = code || result;
 }
 process.exit(code);

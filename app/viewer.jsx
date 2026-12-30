@@ -620,7 +620,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   );
   return (
     <>
-      <header><a href="/">←</a><b className="doctitle" title={doc.title}>{doc.title}</b><small>{doc.id}</small>
+      <header><a href="/">←</a><b className="doctitle viewtitle" title={doc.title}>{doc.title}</b><small>{doc.id}</small>
         <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{(D ? D.un : unread) ? <a href="/" id="unread"><Roll value={D ? D.un : unread} />{' unread'}</a> : null}<Live news={news} onOpen={(n) => { setNews(null); onTab(n.tab); }} />
         <button id="focusbtn" className="focusbtn" aria-pressed={focus} onClick={toggleFocus}>Focus</button>
         <span className="lookswitch icons" role="group" aria-label="Show the document">{LOOKS.map(([v, name, icon]) => <button key={name} data-look-set={v || ''} aria-label={name} title={name} aria-pressed={look === v} onClick={() => pickLook(v)}><span className="lt">{name}</span><span className="li" aria-hidden="true">{icon}</span></button>)}</span><Account who={who} theme={theme} /></header>

@@ -281,7 +281,7 @@ test('an older revision opens in the kept look, with no pick made in this page',
 
 // Intent: the display switch must not push the viewer header onto a second line. A long document title is cut with an ellipsis and keeps
 // its full text as a tooltip; browser/themes.test.js owns the one-line header at its own window size.
-test('a long document title is cut in the viewer header', async () => {
+test('a long document title is cut in the viewer header and stays whole on the link page', async () => {
   const title = 'Quarterly revision of the nightly rebalancing schedule across every region and every shift pattern we run';
   const id = (await owner.post('/api/docs', { title, html: '<p>x</p>' })).body.id;
   const ctx = await open(`/d/${id}`);
@@ -292,4 +292,11 @@ test('a long document title is cut in the viewer header', async () => {
   assert.ok(m.clipped, 'the long title is clipped');
   assert.equal(m.tip, title);
   await ctx.context.close();
+
+  // The read-only link page has no tooltip, so its title stays whole there, as it was before the switch.
+  const link = (await owner.post(`/api/docs/${id}/access`, { link: true })).body.link;
+  const shared = await open(new URL(link).pathname, { signedIn: false });
+  const s = await shared.page.locator('header .doctitle').evaluate((el) => ({ clipped: el.scrollWidth > el.clientWidth, w: el.getBoundingClientRect().width, em: parseFloat(getComputedStyle(el).fontSize) }));
+  assert.ok(!s.clipped && s.w > s.em * 20, `the link page shows the title whole, not cut at ${s.w}px`);
+  await shared.context.close();
 });

@@ -279,18 +279,17 @@ test('an older revision opens in the kept look, with no pick made in this page',
   await ctx.context.close();
 });
 
-// Intent: the display switch must not push the viewer header onto a second line. A long document title is cut with an ellipsis
-// (the wrap seen on a runner whose fonts are wider than the developer's) and keeps its full text as a tooltip.
-test('a long document title is cut in the viewer header and the header stays on one line', async () => {
+// Intent: the display switch must not push the viewer header onto a second line. A long document title is cut with an ellipsis and keeps
+// its full text as a tooltip; browser/themes.test.js owns the one-line header at its own window size.
+test('a long document title is cut in the viewer header', async () => {
   const title = 'Quarterly revision of the nightly rebalancing schedule across every region and every shift pattern we run';
   const id = (await owner.post('/api/docs', { title, html: '<p>x</p>' })).body.id;
   const ctx = await open(`/d/${id}`);
   const t = ctx.page.locator('header .doctitle');
   await t.waitFor(WAIT);
-  const m = await t.evaluate((el) => ({ w: el.getBoundingClientRect().width, em: parseFloat(getComputedStyle(el).fontSize), clipped: el.scrollWidth > el.clientWidth, tip: el.title, head: el.closest('header').getBoundingClientRect().height }));
+  const m = await t.evaluate((el) => ({ w: el.getBoundingClientRect().width, em: parseFloat(getComputedStyle(el).fontSize), clipped: el.scrollWidth > el.clientWidth, tip: el.title }));
   assert.ok(m.w <= m.em * 20 + 1, `the title is at most 20em wide, not ${m.w}px`);
   assert.ok(m.clipped, 'the long title is clipped');
   assert.equal(m.tip, title);
-  assert.ok(m.head <= 49, `the header is one line, not ${m.head}px`);
   await ctx.context.close();
 });

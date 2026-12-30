@@ -3,7 +3,9 @@
 // The world (mail in a list, stand-ins for Turnstile and Have I Been Pwned) is in helpers-signup.js; everything else is the real server over HTTP.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { startServer } from '../src/server.js';
 import { serverSettings } from '../src/settings.js';
@@ -469,6 +471,39 @@ test('taking a document down emails its owner the reason and how to contest it, 
     await run(['takedown', doc, 'again'], { env, out: (x) => said.push(x), mailer: async () => { throw new Error('smtp down'); } });
     assert.match(said.at(-1), /0 of 1 owners emailed, 1 failed/);
     assert.equal((await fetch(link)).status, 404, 'still down');
+  } finally { w.close(); }
+});
+
+// The terms promise that the operator announces a new version by email; version 2026-12-30 is the first to need it.
+test('admin terms-notice emails each account that accepted an earlier version of the terms once, saying what changed; without --send it sends nothing', async () => {
+  const w = await world({ env: { HERC_PASSWORD: '1' } });
+  try {
+    const ann = await w.join('ann.lefevre@example.org'); const bob = await w.join('bob.martin@example.org');
+    await w.join('chloe.durand@example.org');
+    await w.admin('add-user', 'dan.moreau@example.org');
+    // Ann and Bob signed up before this version, as the alpha's first accounts did under version 2026-12-26.
+    const db = new DatabaseSync(path.join(w.dir, 'herculaneum.db'));
+    for (const id of [ann.id, bob.id]) db.prepare('UPDATE kv SET v = ? WHERE k = ?').run(JSON.stringify({ version: '2026-12-26', at: Date.parse('2026-12-28T09:30:00Z') }), `terms.${id}`);
+    db.close();
+    const env = { HERC_DATA: w.dir, HERC_WORKSPACES: 'multi', SMTP_URL: 'smtp://unused', MAIL_FROM: 'herculaneum@example.org', HERC_OPERATOR: 'Maison Lumière SAS', HERC_CONTACT: 'contact@example.org', HERC_PUBLIC_URL: 'https://herculaneum.example' };
+    const sent = []; const said = [];
+    const notice = (args, mailer) => run(['terms-notice', ...args], { env, out: (x) => said.push(x), mailer });
+
+    await notice([], async (m) => { sent.push(m); });
+    assert.equal(sent.length, 0, 'a dry run sends nothing');
+    assert.match(said.at(-1), /^To: ann\.lefevre@example\.org, bob\.martin@example\.org$/m);
+    await notice(['--send'], async (m) => { if (m.to === 'bob.martin@example.org') throw new Error('451 4.7.1 try again later'); sent.push(m); });
+    assert.match(said.at(-1), /emailed 1 of 2; not sent to bob\.martin@example\.org/);
+    await notice(['--send'], async (m) => { sent.push(m); });
+    await notice(['--send'], async (m) => { sent.push(m); });
+    assert.deepEqual(sent.map((m) => m.to), ['ann.lefevre@example.org', 'bob.martin@example.org'], 'one mail each; Chloe accepted this version and Dan has accepted none');
+    const changes = fs.readFileSync(new URL(`../legal/changes/${TERMS_VERSION}.txt`, import.meta.url), 'utf8').trim();
+    for (const m of sent) {
+      assert.equal(m.subject, `Herculaneum's terms of use have a new version, ${TERMS_VERSION}`);
+      assert.ok(m.text.includes(`What changed\n\n${changes}\n`), 'the mail says what changed');
+      assert.match(m.text, /^The terms: https:\/\/herculaneum\.example\/terms$/m);
+      assert.equal(m.replyTo, 'contact@example.org');
+    }
   } finally { w.close(); }
 });
 

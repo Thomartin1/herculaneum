@@ -119,15 +119,20 @@ details>summary{cursor:pointer}.sect{margin:12px 0 6px;font-weight:600}a.badge{t
 
 /* ---- the open document's own colour ----
    The server writes --doc-* into the first paint and the viewer's bridge keeps them current (app/colour.js); class docbg is on <html> only on the document page.
-   Everything else reads the theme's variables, so pointing those at the document's colours takes the header, side panel and edges with it. The cinnabar line and the primary buttons stay. */
-html.docbg:root{--bg:var(--doc-bg);--surface:var(--doc-panel);--ink:var(--doc-ink);--muted:var(--doc-muted);--line:var(--doc-line);--line2:var(--doc-line);--input-bg:var(--doc-bg);--head-bg:var(--doc-bg);--head-ink:var(--doc-ink);
---acc-t:var(--doc-acc-t);--link:var(--doc-acc-t);--warn:var(--doc-warn);--bad:var(--doc-bad);--ok:var(--doc-ok);background-image:none;color:var(--doc-ink)}
-/* A tint of the cinnabar behind text would lower the ink's contrast below what was computed for the document's colour, so on a document page these carry none. */
-html.docbg:root .banner,html.docbg:root .at{background:none}
-/* Fresco only: in Minimal the selected tab is filled with cinnabar and its count keeps the tab's own ink. */
-html.docbg:root:not([data-theme=minimal]) .tabs .cnt{color:var(--doc-ink);background:none;border:1px solid var(--doc-line)}
+   Everything else reads the theme's variables, so pointing those at the document's colours on <body> takes the header, the stage's edges and the pop-ups with it. The cinnabar line and the primary buttons stay.
+   The side panel and its @ list keep the theme's colours. A custom property can only be pointed back at a value an ancestor still holds, so the theme's own values are
+   copied under --t-* on <html>, which the document's colours never reach, and the panel points the variables back at those copies. */
+:root{--t-bg:var(--bg);--t-surface:var(--surface);--t-ink:var(--ink);--t-muted:var(--muted);--t-line:var(--line);--t-line2:var(--line2);--t-input-bg:var(--input-bg);
+--t-acc-t:var(--acc-t);--t-link:var(--link);--t-warn:var(--warn);--t-bad:var(--bad);--t-ok:var(--ok)}
+html.docbg:root{background-color:var(--doc-bg);background-image:none}
+html.docbg body{--bg:var(--doc-bg);--surface:var(--doc-panel);--ink:var(--doc-ink);--muted:var(--doc-muted);--line:var(--doc-line);--line2:var(--doc-line);--input-bg:var(--doc-bg);--head-bg:var(--doc-bg);--head-ink:var(--doc-ink);
+--acc-t:var(--doc-acc-t);--link:var(--doc-acc-t);--warn:var(--doc-warn);--bad:var(--doc-bad);--ok:var(--doc-ok)}
+html.docbg aside,html.docbg #sug{--bg:var(--t-bg);--surface:var(--t-surface);--ink:var(--t-ink);--muted:var(--t-muted);--line:var(--t-line);--line2:var(--t-line2);--input-bg:var(--t-input-bg);
+--acc-t:var(--t-acc-t);--link:var(--t-link);--warn:var(--t-warn);--bad:var(--t-bad);--ok:var(--t-ok);color:var(--ink)}
+/* A tint of the cinnabar behind text would lower the ink's contrast below what was computed for the document's colour, so the banner on a document page carries none. */
+html.docbg:root .banner{background:none}
 @media(prefers-reduced-motion:no-preference){
-  html.docbg,html.docbg header,html.docbg aside,html.docbg .card,html.docbg .stage{transition:background-color 260ms ease,color 260ms ease,border-color 260ms ease}
+  html.docbg,html.docbg header,html.docbg .stage{transition:background-color 260ms ease,color 260ms ease,border-color 260ms ease}
 }
 @media(prefers-reduced-motion:reduce){*,::before,::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 

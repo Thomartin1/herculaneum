@@ -16,14 +16,15 @@ const mix = (a, b, t) => a.map((n, i) => Math.round(n * (1 - t) + b[i] * t));
 const css = (c) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 const DARK = [27, 22, 19], LIGHT = [245, 239, 230];
 
-/** The colours the viewer takes from a document background: ink at 4.5:1 or more on it, a quieter ink that keeps 4.5:1 on the page and on the panel, a panel a little apart, a line. */
+/** The colours the viewer takes from a document background: ink at 4.5:1 or more on it, a quieter ink that keeps 4.5:1 on the page and on the panel, a panel a little apart, a line.
+ * The panel colour is for a surface drawn on the document's colour; the viewer's side panel keeps the theme's colours. */
 export function surround(bg) {
   // The softer inks first; a mid-tone background that neither reaches 4.5:1 on gets pure black or white, one of which always does (4.58 at worst).
   const soft = [DARK, LIGHT].sort((a, b) => contrast(bg, b) - contrast(bg, a))[0];
   const ink = contrast(bg, soft) >= 4.5 ? soft : [[0, 0, 0], [255, 255, 255]].sort((a, b) => contrast(bg, b) - contrast(bg, a))[0];
   let panel = mix(bg, ink, 0.05);
   if (contrast(panel, ink) < 4.5) panel = bg;
-  // Most of the quieter ink sits on the panel, so it has to read there as well as on the page.
+  // A surface on the document's colour takes the panel colour, so the quieter ink has to read there as well as on the page.
   let muted = ink;
   for (const t of [0.35, 0.25, 0.15]) { const m = mix(ink, bg, t); if (Math.min(contrast(bg, m), contrast(panel, m)) >= 4.5) { muted = m; break; } }
   // Text colours with a meaning (accent, warning, error, ok) are pulled toward the ink until they read at 4.5:1 on both the page and the panel.

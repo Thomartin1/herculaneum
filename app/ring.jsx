@@ -32,6 +32,9 @@ export function FocusRing() {
     const onIn = (ev) => {
       const t = ev.target;
       if (!(t instanceof Element) || !t.matches(':focus-visible')) { if (cur) hide(); return; }
+      // The ring sits outside the side panel, which keeps the theme's colours on a page that takes the document's (web/herculaneum.css):
+      // it takes the accent of the control it rings, so it reads on whichever of the two it is drawn over.
+      el.style.borderColor = getComputedStyle(t).getPropertyValue('--acc-t');
       cur = t; last = key(t); place(false); cancelAnimationFrame(frame); frame = requestAnimationFrame(track);
     };
     const onOut = (ev) => { if (!ev.relatedTarget && cur) hide(); };

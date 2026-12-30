@@ -1029,18 +1029,18 @@ test('Account > Delete my account asks for the address, then signs the person ou
 const PAPER = (extra = '') => `<!doctype html><title>paper</title><style>body{background:#102030;color:#eee}</style><p>first paragraph</p>${extra}`;
 const paint = (page) => page.evaluate(() => {
   const bg = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
-  return { docbg: document.documentElement.classList.contains('docbg'), page: bg('html'), header: bg('header'), side: document.querySelector('#side') ? bg('#side') : null, ink: getComputedStyle(document.querySelector('header')).color };
+  const side = document.querySelector('#side');
+  return { docbg: document.documentElement.classList.contains('docbg'), page: bg('html'), header: bg('header'), side: side ? bg('#side') : null, sideInk: side ? getComputedStyle(side).color : null, ink: getComputedStyle(document.querySelector('header')).color };
 });
 const lum = (c) => { const [r, g, b] = c.match(/\d+/g).slice(0, 3).map((n) => { n /= 255; return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
 
-test('a document that sets its own background gives it to the viewer\'s header, side panel and edges at once, with ink that stays readable, and to its read-only link', async () => {
+test('a document that sets its own background gives it to the viewer\'s header and edges at once, with ink that stays readable, and to its read-only link', async () => {
   const doc = await newDoc('journey: paper', PAPER());
   const { page, frame, context } = await openAs('owner@bench.test', doc);
   await frame.locator('p').first().waitFor(WAIT);
   const v = await paint(page);
   assert.equal(v.docbg, true); assert.equal(v.page, 'rgb(16, 32, 48)'); assert.equal(v.header, 'rgb(16, 32, 48)');
-  assert.notEqual(v.side, 'rgb(16, 32, 48)', 'the panel stands a little apart from the page'); assert.match(v.side, /^rgb\(/);
   assert.ok(ratio(v.ink, v.header) >= 4.5, `ink ${v.ink} on ${v.header}`);
   await context.close();
   const reader = await browser.newContext();
@@ -1055,6 +1055,28 @@ test('a document that sets its own background gives it to the viewer\'s header, 
   await o.frame.locator('p').first().waitFor(WAIT);
   assert.equal((await paint(o.page)).docbg, false, 'a document without a background leaves the viewer in its theme');
   await o.context.close();
+});
+
+// README, the document's colour: the side panel keeps the theme's colours, the same as on a document that sets no background.
+test('on a document that sets its own background the side panel keeps the theme\'s background and ink in every theme, and the keyboard focus ring reads on it', async () => {
+  const doc = await newDoc('journey: paper panel', PAPER());
+  const plain = await newDoc('journey: plain panel', '<!doctype html><title>plain</title><p>text</p>');
+  for (const theme of ['fresco-light', 'fresco-dark', 'minimal']) {
+    const { page, context } = await openAs('owner@bench.test', plain);
+    await context.addCookies([{ name: 'herc_theme', value: theme, url: scratch.base }]);
+    const look = async (id) => { await page.goto(`${scratch.base}/d/${id}`); await page.frameLocator('#frame').locator('p').first().waitFor(WAIT); await page.locator('.tabs button').first().waitFor(WAIT); return paint(page); };
+    const themed = await look(plain);
+    const v = await look(doc);
+    assert.equal(themed.docbg, false, theme); assert.equal(v.docbg, true, theme);
+    assert.equal(v.header, 'rgb(16, 32, 48)', `${theme}: the header takes the document's colour`);
+    assert.equal(v.side, themed.side, `${theme}: the panel's background`); assert.equal(v.sideInk, themed.sideInk, `${theme}: the panel's ink`);
+    // WCAG 2.2 asks 3:1 for a focus indicator against what it is drawn on.
+    await page.locator('.tabs button', { hasText: /comments/i }).click();
+    await page.locator('#nc').focus();
+    const ring = await page.evaluate(() => getComputedStyle(document.querySelector('.ring')).borderTopColor);
+    assert.ok(ratio(ring, v.side) >= 3, `${theme}: focus ring ${ring} on the panel ${v.side}`);
+    await context.close();
+  }
 });
 
 test('the viewer follows a background the document changes while it runs, and refuses a colour that is not rgb(n, n, n) or does not come from its frame', needsScripts, async () => {

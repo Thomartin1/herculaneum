@@ -158,7 +158,7 @@ test('a script that runs for over a second is stopped, and the viewer and the re
   for (const shared of [false, true]) {
     const { page, frame, context } = await open(doc, { shared });
     await page.locator('#scriptstopped').waitFor({ timeout: 8000 });
-    assert.equal(await page.locator('#scriptstopped').innerText(), 'A script in this document ran for over a second or used too much memory and was stopped. The rest of the page still shows.');
+    assert.equal(await page.locator('#scriptstopped').innerText(), 'A script in this document ran for over a second and was stopped. The rest of the page still shows.');
     const r = await runnerOf(frame);
     assert.equal(r.state, 'stopped');
     assert.ok(r.errors.includes('stopped: time'), JSON.stringify(r.errors));
@@ -190,21 +190,22 @@ test('a loop that follows a focus() call is stopped too: the focus event re-ente
   await context.close();
 });
 
-test('an ArrayBuffer is outside QuickJS\'s own memory limit: one large request is refused and a stream of smaller ones stops the engine for memory, not time', { skip }, async () => {
-  const one = await newDoc('runner: one buffer', '<!doctype html><p id="a">x</p><script>var m; try { new ArrayBuffer(64 * 1024 * 1024); m = "allowed"; } catch (e) { m = e.name; } try { var k = new Uint8Array(4).buffer.constructor; new k(64 * 1024 * 1024); m += " allowed"; } catch (e) { m += " " + e.name; } document.getElementById("a").textContent = "buffer: " + m;</script>');
-  const many = await newDoc('runner: many buffers', '<!doctype html><p id="a">alive</p><script>var keep = []; for (;;) keep.push(new ArrayBuffer(16 * 1024 * 1024));</script>');
-  const a = await open(one);
-  await a.frame.locator('#a').filter({ hasText: /^buffer: / }).waitFor(WAIT);
-  assert.equal(await a.frame.locator('#a').innerText(), 'buffer: RangeError RangeError');
-  await a.context.close();
-  const b = await open(many);
-  await b.page.locator('#scriptstopped').waitFor({ timeout: 8000 });
-  const r = await runnerOf(b.frame);
-  assert.equal(r.state, 'stopped');
-  assert.ok(r.errors.includes('stopped: memory'), JSON.stringify(r.errors));
-  assert.equal(await b.frame.locator('#a').innerText(), 'alive');
-  assert.equal(await b.page.evaluate(() => 1 + 1), 2);
-  await b.context.close();
+test('a script that asks for far more than 256 MB runs out of memory inside the engine, whatever it allocates, and the page is untouched', { skip }, async () => {
+  // QuickJS's own limit counts no allocation's bytes in this build; the engine's WebAssembly memory has a 256 MB maximum. 16 MB buffers fill it in a few allocations,
+  // far inside the turn budget; without the maximum the loop holds about 31 of them (2 GB) before the engine fails.
+  const script = (alloc) => `<!doctype html><p id="a">alive</p><script>var keep = []; try { for (;;) keep.push(${alloc}); } catch (e) { var n = keep.length, why = e.message; keep = null; document.getElementById("a").textContent = "limit: " + n + " " + why; }</script>`;
+  for (const [what, alloc, most] of [['buffers', 'new ArrayBuffer(16 * 1024 * 1024)', 16], ['typed arrays', 'new Uint8Array(16 * 1024 * 1024).fill(1)', 16], ['arrays', 'new Array(1e6).fill(1)', 40]]) {
+    const { page, frame, context } = await open(await newDoc('runner: memory ' + what, script(alloc)));
+    await frame.locator('#a').filter({ hasText: /^limit: \d+ .*memory/i }).waitFor(WAIT);
+    const held = Number((await frame.locator('#a').innerText()).match(/^limit: (\d+)/)[1]);
+    assert.ok(held >= 1 && held <= most, `${what}: the engine held ${held} before it ran out of memory`);
+    const r = await runnerOf(frame);
+    assert.notEqual(r.state, 'stopped', JSON.stringify(r));
+    assert.ok(await frame.evaluate(() => window.hercRunner.heapBytes) <= 256 * 1024 * 1024, `${what}: the engine's memory stayed within 256 MB`);
+    assert.equal(await page.locator('#scriptstopped').count(), 0);
+    assert.equal(await page.evaluate(() => 1 + 1), 2);
+    await context.close();
+  }
 });
 
 test('a script that reads a huge canvas back gets blank data, a small one its pixels, and the error list stays short', { skip }, async () => {

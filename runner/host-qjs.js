@@ -1,13 +1,13 @@
 // Frame side of the runner: QuickJS compiled to WebAssembly runs the document's code on the frame's main thread.
 // The engine has no browser objects; the five functions below are its only way to the page, and every page change goes
 // through the guard. The frame's policy adds 'wasm-unsafe-eval' to the nonce for the runner script, to compile the engine.
-import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core';
-import variant from '@jitl/quickjs-singlefile-browser-release-sync';
+import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
+import baseVariant from '@jitl/quickjs-singlefile-browser-release-sync';
 import { makeGuard, cssAddressRefused } from './guard.js';
 import { makeHost } from './host-common.js';
 const RUNTIME = __RUNTIME__;
 const BUDGET_MS = 1000; // longest one turn of the document's code may run; a longer one is a runaway script and the engine halts for good
-// QuickJS's own limit counts only some of what a script allocates (strings, but not arrays, objects or ArrayBuffer bytes), so the interrupt handler also halts the engine once its WebAssembly heap grows past the same size.
+// The engine's WebAssembly memory cannot grow past this, so any allocation beyond it fails inside the engine as an out-of-memory error. In this build QuickJS's own setMemoryLimit counts no allocation's bytes and refuses only a single request above it.
 const MEMORY_BYTES = 256 * 1024 * 1024;
 const MAX_ERRORS = 100; // the page's own heap holds the error list, outside the engine's memory limit
 const MAX_IMAGE_PIXELS = 512 * 512; // getImageData is copied out of the page, so it too stays small beside the engine's limit
@@ -21,7 +21,9 @@ const MAX_IMAGE_PIXELS = 512 * 512; // getImageData is copied out of the page, s
   const guard = makeGuard(document, { foreign });
   lab.refusals = guard.refusals;
   const snap = guard.snapshot();
-  newQuickJSWASMModuleFromVariant(variant).then((Q) => {
+  const memory = new WebAssembly.Memory({ initial: 256, maximum: MEMORY_BYTES / 65536 });
+  Object.defineProperty(lab, 'heapBytes', { get: () => memory.buffer.byteLength }); // what the checks read: it never passes MEMORY_BYTES
+  newQuickJSWASMModuleFromVariant(newVariant(baseVariant, { wasmMemory: memory })).then((Q) => {
     const rtm = Q.newRuntime();
     rtm.setMemoryLimit(MEMORY_BYTES);
     rtm.setMaxStackSize(1024 * 1024);
@@ -30,16 +32,11 @@ const MAX_IMAGE_PIXELS = 512 * 512; // getImageData is copied out of the page, s
     // A turn can re-enter the engine (a focus event fires inside a handler). The inner turn runs on the outer turn's clock, never its own.
     let depth = 0;
     const fail = (text) => { if (lab.errors.length < MAX_ERRORS) lab.errors.push(text); };
-    rtm.setInterruptHandler(() => {
-      if (halted) return true;
-      const over = Q.module.HEAPU8.byteLength > MEMORY_BYTES ? 'memory' : performance.now() > deadline ? 'time' : null;
-      if (over) halt(over);
-      return Boolean(over);
-    });
+    rtm.setInterruptHandler(() => { if (halted) return true; if (performance.now() > deadline) { halt(); return true; } return false; });
     // A turn over its budget is a runaway script: nothing of the document runs again, and the viewer is told so it can say it.
-    function halt(reason) {
+    function halt() {
       if (halted) return;
-      halted = true; lab.state = 'stopped'; lab.errors.push('stopped: ' + reason);
+      halted = true; lab.state = 'stopped'; lab.errors.push('stopped: time');
       for (const t of timers.values()) { clearTimeout(t); clearInterval(t); }
       timers.clear();
       parent.postMessage({ herc: 1, stopped: true }, '*');

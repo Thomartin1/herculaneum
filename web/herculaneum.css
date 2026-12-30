@@ -81,6 +81,7 @@ h3{font-size:15px;margin:22px 0 4px}
 .lookswitch button[aria-pressed=true]{background:color-mix(in srgb,currentColor 18%,transparent);font-weight:600;position:relative}
 /* The header rule below clears every header button's background; the picked part keeps its tint, which is all that marks it where only symbols are drawn. */
 :root header .lookswitch button[aria-pressed=true]{background:color-mix(in srgb,currentColor 18%,transparent)}
+.doctitle{max-width:20em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wordmark{font-weight:700;line-height:1.2}.wordmark .lk{display:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 

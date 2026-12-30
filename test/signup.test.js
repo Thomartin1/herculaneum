@@ -385,6 +385,16 @@ test('the legal notice is an Impressum, the terms choose German law and Berlin c
   } finally { person.close(); }
 });
 
+// Since passwords (F68) the emailed link signs nobody in: the terms must say how a person signs in now, or they tell readers something false.
+test('the terms say sign-in is by password, and the emailed link proves the address and opens the page where the password is chosen', async () => {
+  const w = await world({ env: { HERC_OPERATOR: 'Lumière Digital GmbH' } });
+  try {
+    const terms = await legalText(w, '/terms');
+    assert.match(terms, /You sign in with your email address and a password/);
+    assert.match(terms, /A link sent to your email address proves that it is yours and opens the page where you choose your password; if you forget your password, ask for a new link\./);
+  } finally { w.close(); }
+});
+
 // The host and the mail provider are named only from HERC_HOST and HERC_MAIL_PROVIDER (F24, F58): unset, the privacy page says so.
 test('the privacy page names the host and the mail provider only from their settings', async () => {
   const w = await world({ env: { ...DETAILS, HERC_OPERATOR: 'Lumière Digital GmbH', HERC_HOST: '', HERC_MAIL_PROVIDER: '' } });

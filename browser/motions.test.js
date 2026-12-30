@@ -12,7 +12,6 @@ import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
 import { clickInFrame, pointInFrame } from './frame-click.js';
 import { needsClicks } from './webkit-clicks.js';
-import { warmUp } from './warm-up.js';
 import { startScratch } from '../scripts/try.js';
 import { said, waitSaid } from './said.js';
 
@@ -30,7 +29,6 @@ before(async () => {
   scratch = await startScratch();
   owner = await scratch.signIn('owner@bench.test', 'Owner');
   browser = await LAUNCH[ENGINE]();
-  if (ENGINE === 'webkit') await warmUp(browser, scratch, owner);
   if (RECORD) fs.mkdirSync(RECORD, { recursive: true });
 });
 after(async () => { await browser?.close(); await scratch?.stop(); });

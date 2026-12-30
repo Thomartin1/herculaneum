@@ -1,0 +1,207 @@
+// Document frames from a second registrable domain (HERC_FRAME_DOMAIN, decision 0036). Intent: the captain's brief for HERC-249 part frame-domain,
+// "frame-token tests (expired, other document, other reader, use on the app domain refused)", and "the frame domain answers only frame and runner-asset
+// paths and sends everything else to the app". The app is reached as 127.0.0.1 and the frame domain as localhost: two names, two sites, one scratch server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { boot } from './helpers.js';
+import { FRAME_TOKEN_SECONDS, frameKey, frameSite, frameTokens, viewOf } from '../src/framedomain.js';
+
+const FRAMED = { 'sec-fetch-dest': 'iframe' };
+const directives = (csp) => Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
+
+/** A request to the scratch server under another Host name, which fetch cannot do. */
+const asHost = (s, host, p, { method = 'GET', headers = {} } = {}) => new Promise((resolve, reject) => {
+  const req = http.request({ host: '127.0.0.1', port: s.port, path: p, method, headers: { host, ...headers } }, (res) => {
+    let body = ''; res.setEncoding('utf8'); res.on('data', (c) => { body += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+  });
+  req.on('error', reject); req.end();
+});
+
+const NOW = Date.UTC(2026, 11, 30, 12, 0, 0);
+const KEY = Buffer.alloc(32, 7);
+
+test('a frame token names its document, view and reader, and ends after a few minutes', () => {
+  let t = NOW;
+  const tokens = frameTokens({ key: KEY, now: () => t });
+  const token = tokens.mint({ doc: 'abc123', view: viewOf({}), reader: 'user-1' });
+  assert.equal(tokens.check(token, { doc: 'abc123', view: 'head' }), 'user-1');
+  assert.equal(tokens.check(token, { doc: 'other', view: 'head' }), null, 'another document');
+  assert.equal(tokens.check(token, { doc: 'abc123', view: viewOf({ rev: '3' }) }), null, 'another view of the same document');
+  t = NOW + (FRAME_TOKEN_SECONDS - 1) * 1000;
+  assert.equal(tokens.check(token, { doc: 'abc123', view: 'head' }), 'user-1', 'still good one second before its end');
+  t = NOW + FRAME_TOKEN_SECONDS * 1000;
+  assert.equal(tokens.check(token, { doc: 'abc123', view: 'head' }), null, 'ended');
+  assert.equal(FRAME_TOKEN_SECONDS, 300, 'a few minutes');
+});
+
+test('a frame token with its reader changed, another key or a broken shape is refused', () => {
+  const tokens = frameTokens({ key: KEY, now: () => NOW });
+  const token = tokens.mint({ doc: 'abc123', view: 'head', reader: 'user-1' });
+  const [body, mac] = token.split('.');
+  const asMallory = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url')), r: 'user-2' })).toString('base64url');
+  assert.equal(tokens.check(`${asMallory}.${mac}`, { doc: 'abc123', view: 'head' }), null, 'the reader is under the signature');
+  assert.equal(frameTokens({ key: Buffer.alloc(32, 8), now: () => NOW }).check(token, { doc: 'abc123', view: 'head' }), null, 'another server\'s key');
+  for (const bad of [null, undefined, '', 'x', `${body}.`, `.${mac}`, `${token}.x`, `${body}.${mac.slice(1)}`, 'x'.repeat(700)]) assert.equal(tokens.check(bad, { doc: 'abc123', view: 'head' }), null, String(bad).slice(0, 20));
+});
+
+test('the signing key is made once, kept in the data folder for its owner alone, and read back', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-framekey-'));
+  try {
+    const first = frameKey(dir);
+    assert.equal(first.length, 32);
+    assert.equal(fs.statSync(path.join(dir, 'frame-key')).mode & 0o777, 0o600);
+    assert.deepEqual(frameKey(dir), first);
+    fs.writeFileSync(path.join(dir, 'frame-key'), 'not a key');
+    assert.throws(() => frameKey(dir), /32-byte hex key/);
+    assert.notDeepEqual(frameKey(null), frameKey(null), 'with no data folder every process has its own key');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the frame domain must be another site than the app', () => {
+  assert.deepEqual(frameSite('', 'https://herculaneum.app'), null);
+  assert.deepEqual(frameSite('Herculaneum-Frames.Example', 'https://herculaneum.app'), { host: 'herculaneum-frames.example', origin: 'https://herculaneum-frames.example' });
+  assert.deepEqual(frameSite('localhost', 'http://127.0.0.1:4180'), { host: 'localhost:4180', origin: 'http://localhost:4180' });
+  for (const [frame, app] of [['herculaneum.app', 'https://herculaneum.app'], ['frames.herculaneum.app', 'https://herculaneum.app'], ['frames.example.co.uk', 'https://app.example.co.uk'], ['127.0.0.1', 'http://127.0.0.1:4180']]) {
+    assert.throws(() => frameSite(frame, app), /same site/, `${frame} against ${app}`);
+  }
+  assert.doesNotThrow(() => frameSite('other.co.uk', 'https://app.example.co.uk'));
+  for (const bad of ['https://frames.example', 'frames.example/x', 'frames.example:8443', '-x.example', 'a b']) assert.throws(() => frameSite(bad, 'https://herculaneum.app'), /HERC_FRAME_DOMAIN must be a host name/, bad);
+});
+
+/** A server with frames from `localhost` (the app is `127.0.0.1`), a document with a script, one more document, and an owner and a stranger. */
+async function framed() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-framed-'));
+  const s = await boot({ HERC_FRAME_DOMAIN: 'localhost' }, { dataDir: dir });
+  const ana = await s.signIn('ana@example.com'), bob = await s.signIn('bob@example.com');
+  const made = await ana.post('/api/docs', { title: 'Scripted', html: '<p id="p">hi</p><script>document.getElementById("p").textContent = "ran"</script>' });
+  const other = await ana.post('/api/docs', { title: 'Other', html: '<p>other</p>' });
+  const cookie = async (email) => (await fetch(`${s.base}/api/auth/sign-in/local`, { method: 'POST', headers: { 'content-type': 'application/json', origin: s.base }, body: JSON.stringify({ email }) })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const host = `localhost:${s.port}`;
+  const tokens = (now) => frameTokens({ key: frameKey(dir), now });
+  return { s, cookie, ana, bob, doc: made.body.id, other: other.body.id, host, dir, tokens, ask: (p, headers = FRAMED) => asHost(s, host, p, { headers }), close: () => { s.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('the viewer asks for a frame address and gets one on the frame domain, with a token for this document and view', async () => {
+  const f = await framed();
+  try {
+    const head = await f.ana.post(`/api/docs/${f.doc}/frame`, { head: 4 });
+    assert.equal(head.status, 200);
+    const u = new URL(head.body.url);
+    assert.equal(u.origin, `http://${f.host}`);
+    assert.equal(u.pathname, `/frame/${f.doc}`);
+    assert.equal(u.searchParams.get('head'), '4');
+    const asked = await f.ask(u.pathname + u.search);
+    assert.equal(asked.status, 200);
+    assert.match(asked.body, /ran"/, 'the document and its script are in the frame');
+    assert.equal(asked.headers['set-cookie'], undefined, 'the frame domain starts no session');
+    const d = directives(asked.headers['content-security-policy']);
+    assert.equal(d['frame-ancestors'], `http://127.0.0.1:${f.s.port}`, 'framed by the app only');
+    assert.equal(d.sandbox, 'allow-scripts');
+    assert.equal(asked.headers['x-frame-options'], undefined, 'X-Frame-Options could only say same origin, which the app is not');
+    const rev = await f.ana.post(`/api/docs/${f.doc}/frame`, { rev: 1 });
+    assert.equal((await f.ask(new URL(rev.body.url).pathname + new URL(rev.body.url).search)).status, 200);
+    assert.equal((await f.ana.post(`/api/docs/${f.doc}/frame`, { rev: '1; drop' })).status, 400);
+    assert.equal((await f.bob.post(`/api/docs/${f.doc}/frame`, {})).status, 404, 'someone who cannot read the document gets no token');
+  } finally { f.close(); }
+});
+
+test('a frame token is refused when it is old, for another document or view, forged, or its reader lost access, and on the app domain', async () => {
+  const f = await framed();
+  try {
+    const q = (reader, doc = f.doc, now = Date.now, view = 'head', extra = '') => `/frame/${doc}?${extra}ft=${f.tokens(now).mint({ doc, view, reader })}`;
+    const ana = f.ana.id;
+    assert.equal((await f.ask(q(ana))).status, 200, 'the same minting works, so each refusal below is its own');
+    assert.equal((await f.ask(q(ana, f.doc, () => Date.now() - (FRAME_TOKEN_SECONDS + 1) * 1000))).status, 404, 'expired');
+    const forDoc = q(ana, f.other).split('?')[1];
+    assert.equal((await f.ask(`/frame/${f.doc}?${forDoc}`)).status, 404, 'a token for another document');
+    assert.equal((await f.ask(`${q(ana)}&rev=1`)).status, 404, 'a token for the head does not open a revision');
+    assert.equal((await f.ask(`/frame/${f.doc}`)).status, 404, 'no token');
+    assert.equal((await f.ask(`/frame/${f.doc}?ft=abc.def`)).status, 404, 'forged');
+    assert.equal((await f.ask(q(f.bob.id))).status, 404, 'a reader who cannot read this document');
+    await f.ana.post(`/api/docs/${f.doc}/members`, { user: 'bob@example.com', role: 'viewer' });
+    const bobs = q(f.bob.id);
+    assert.equal((await f.ask(bobs)).status, 200, 'once shared, the reader\'s token works');
+    await f.ana.post(`/api/docs/${f.doc}/members/remove`, { user: f.bob.id });
+    assert.equal((await f.ask(bobs)).status, 404, 'access taken away ends the token before its time');
+    // On the app's own address the token is worth nothing, and the frame is not served there at all.
+    const onApp = await asHost(f.s, `127.0.0.1:${f.s.port}`, q(ana), { headers: FRAMED });
+    assert.equal(onApp.status, 403);
+    assert.equal((await asHost(f.s, `127.0.0.1:${f.s.port}`, `/frame/${f.doc}`, { headers: { ...FRAMED, cookie: await f.cookie('ana@example.com') } })).status, 403);
+  } finally { f.close(); }
+});
+
+test('the frame domain answers frames and sends every other path to the app, with no query and no cookie', async () => {
+  const f = await framed();
+  try {
+    const app = `http://127.0.0.1:${f.s.port}`;
+    for (const p of ['/', '/login', '/api/docs', '/api/me', '/d/abc', '/account', '/assets/herculaneum.css', '/health']) {
+      const r = await f.ask(`${p}?ft=secret`);
+      assert.equal(r.status, 302, p);
+      assert.equal(r.headers.location, `${app}${p}`, `${p} goes to the app without the query`);
+      assert.equal(r.headers['set-cookie'], undefined);
+    }
+    assert.equal((await asHost(f.s, f.host, '/api/docs', { method: 'POST' })).status, 405);
+    const open = await f.ask(`/frame/${f.doc}`, {});
+    assert.equal(open.status, 302, 'opened as a page, a frame address goes to the viewer');
+    assert.equal(open.headers.location, `${app}/d/${f.doc}`);
+  } finally { f.close(); }
+});
+
+test('a read-only link\'s frame comes from the frame domain with its link token, and the pages that show frames name the frame origin', async () => {
+  const f = await framed();
+  try {
+    const { link } = (await f.ana.post(`/api/docs/${f.doc}/access`, { link: true })).body;
+    const token = new URL(link).pathname.split('/')[2];
+    const page = await (await fetch(link)).text();
+    assert.match(page, new RegExp(`<iframe[^>]* src="http://${f.host}/s/${token}/frame"`));
+    const policy = directives((await fetch(link)).headers.get('content-security-policy'));
+    assert.equal(policy['frame-src'], `http://${f.host}`);
+    assert.equal(policy['child-src'], `http://${f.host}`);
+    const framedLink = await f.ask(`/s/${token}/frame`);
+    assert.equal(framedLink.status, 200);
+    assert.equal(directives(framedLink.headers['content-security-policy'])['frame-ancestors'], `http://127.0.0.1:${f.s.port}`);
+    assert.equal(framedLink.headers['x-frame-options'], undefined);
+    assert.equal((await fetch(`${link}/frame`, { headers: FRAMED })).status, 403, 'not on the app\'s address');
+    assert.equal((await f.ask(`/s/${token}/frame`, {})).status, 302, 'opened as a page');
+    assert.equal((await f.ask(`/s/${'x'.repeat(24)}/frame`)).status, 404);
+    const viewer = await fetch(`${f.s.base}/d/${f.doc}`, { headers: { cookie: await f.cookie('ana@example.com') } });
+    assert.equal(directives(viewer.headers.get('content-security-policy'))['frame-src'], `http://${f.host}`);
+    assert.match(await viewer.text(), new RegExp(`<html[^>]* data-frame-origin="http://${f.host}"`));
+  } finally { f.close(); }
+});
+
+test('on the frame domain a document is sealed in every browser but Chrome 152 and later, as on the app\'s own address', async () => {
+  const f = await framed();
+  try {
+    const tokenPath = new URL((await f.ana.post(`/api/docs/${f.doc}/frame`, {})).body.url);
+    const ask = (ua) => f.ask(tokenPath.pathname + tokenPath.search, { ...FRAMED, ...(ua ? { 'sec-ch-ua': ua } : {}) });
+    const sealed = await ask(null);
+    const sd = directives(sealed.headers['content-security-policy']);
+    assert.match(sd['script-src'], /^'nonce-[\w+/=]+'$/, 'only the viewer\'s own script, by nonce');
+    assert.equal(sealed.headers['x-dns-prefetch-control'], 'off');
+    assert.equal(sealed.headers['connection-allowlist'], '()');
+    for (const k of ['connect-src', 'form-action', 'frame-src', 'base-uri']) assert.equal(sd[k], "'none'", k);
+    const chrome = await ask('"Chromium";v="152", "Google Chrome";v="152", "Not?A_Brand";v="99"');
+    assert.equal(directives(chrome.headers['content-security-policy'])['script-src'], "'unsafe-inline'");
+    assert.equal(chrome.headers['connection-allowlist'], '()');
+    assert.equal(chrome.headers.vary, 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest');
+  } finally { f.close(); }
+});
+
+test('with no frame domain the viewer keeps its own address: no frame address is minted and the policy says self', async () => {
+  const s = await boot({});
+  try {
+    const ana = await s.signIn('ana@example.com');
+    const made = await ana.post('/api/docs', { title: 'T', html: '<p>hi</p>' });
+    assert.equal((await ana.post(`/api/docs/${made.body.id}/frame`, {})).status, 404);
+    assert.equal((await ana.get(`/frame/${made.body.id}`, FRAMED)).status, 200);
+  } finally { s.close(); }
+});
+
+test('a frame domain on the app\'s own site stops the server from starting', async () => {
+  await assert.rejects(boot({ HERC_FRAME_DOMAIN: '127.0.0.1' }), /same site/);
+});

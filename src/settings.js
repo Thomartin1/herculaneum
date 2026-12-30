@@ -32,6 +32,7 @@ export function serverSettings(env = process.env) {
     director: s('HERC_DIRECTOR'), // for a company, the person who represents it in the legal notice; unset for an individual
     host: s('HERC_HOST'), // hosting provider, named on the privacy page as receiving the data
     mailProvider: s('HERC_MAIL_PROVIDER'),
+    frameDomain: s('HERC_FRAME_DOMAIN').toLowerCase(), // a second registrable domain that serves the documents' frames; unset keeps them on the app's own address
     cacheBytes: n('HERC_CACHE_MB', 64) * 1e6,
   };
 }

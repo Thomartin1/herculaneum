@@ -42,11 +42,12 @@ services:
     # forwarding every IPv6 visitor arrived as the bridge's gateway address, which put them all under one limit.
     # Ports 80 and 443 (TCP and UDP) are therefore opened by Caddy itself, not by a ports: entry.
     network_mode: host
-    # The configuration is written from HERC_DOMAIN and the optional HERC_WWW_HOST (deploy/caddy-config.sh), so that
+    # The configuration is written from HERC_DOMAIN and the optional HERC_WWW_HOST and HERC_FRAME_DOMAIN (deploy/caddy-config.sh), so that
     # the www host gets its own certificate and redirects to the main address, with no host name in this file.
     environment:
       HERC_DOMAIN: ${HERC_DOMAIN:?set HERC_DOMAIN in .env}
       HERC_WWW_HOST: ${HERC_WWW_HOST:-}
+      HERC_FRAME_DOMAIN: ${HERC_FRAME_DOMAIN:-}
     command: sh -c "sh /caddy-config.sh > /tmp/Caddyfile && exec caddy run --config /tmp/Caddyfile --adapter caddyfile"
     # Binding ports 80 and 443 is the only capability Caddy keeps.
     cap_add: [NET_BIND_SERVICE]

@@ -5,6 +5,15 @@
 import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
 import { IN, leave, move } from './motion.js';
 
+/** The frame's address on the frame domain: the server mints a frame token for this reader and this view (head, a revision or a preview) and answers the full address. */
+async function frameAddress(url) {
+  const u = new URL(url, location.origin);
+  const id = /^\/frame\/(\w+)$/.exec(u.pathname)?.[1];
+  const r = await fetch(`/api/docs/${id}/frame`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(u.searchParams)) });
+  if (!r.ok) throw new Error(`frame address refused: ${r.status}`);
+  return (await r.json()).url;
+}
+
 export const Frames = forwardRef(function Frames(_, ref) {
   const [list, setList] = useState([{ key: 0, url: null }]);
   const els = useRef(new Map()), meta = useRef(new Map()), front = useRef(null), n = useRef(0), live = useRef([{ key: 0, url: null }]);
@@ -29,18 +38,25 @@ export const Frames = forwardRef(function Frames(_, ref) {
     move(oldEl, { opacity: 0, x: out.x * 1.5, filter: out.filter }).then(() => drop(old));
   }, [drop]);
 
+  const place = (url, { pos = 0, mark = [], scroll = false } = {}) => {
+    // The frame the server drew is the first one to be used: it is already in place, so a click on it is not lost to a layer that is still being made.
+    const blank = live.current.length === 1 && live.current[0].key === 0 && live.current[0].url === null && !meta.current.has(0);
+    const key = blank ? 0 : ++n.current;
+    // A frame still loading is replaced, never stacked: a drag through revisions starts many, and only the last one is wanted.
+    const stale = blank ? [] : live.current.filter((x) => x.key !== front.current && !meta.current.get(x.key)?.done).map((x) => x.key);
+    for (const k of stale) { els.current.delete(k); meta.current.delete(k); }
+    meta.current.set(key, { pos, mark, scroll, done: false });
+    if (blank) { const el = els.current.get(0); live.current = [{ key: 0, url }]; if (el) { el.removeAttribute('srcdoc'); el.src = url; } return; }
+    publish([...live.current.filter((x) => !stale.includes(x.key)), { key, url }]);
+  };
+  const asked = useRef(0);
   useImperativeHandle(ref, () => ({
-    /** Load `url` in a new frame; `pos` orders it among revisions (a preview sits just above the head), `mark` lists blocks to outline. */
-    show(url, { pos = 0, mark = [], scroll = false } = {}) {
-      // The frame the server drew is the first one to be used: it is already in place, so a click on it is not lost to a layer that is still being made.
-      const blank = live.current.length === 1 && live.current[0].key === 0 && live.current[0].url === null && !meta.current.has(0);
-      const key = blank ? 0 : ++n.current;
-      // A frame still loading is replaced, never stacked: a drag through revisions starts many, and only the last one is wanted.
-      const stale = blank ? [] : live.current.filter((x) => x.key !== front.current && !meta.current.get(x.key)?.done).map((x) => x.key);
-      for (const k of stale) { els.current.delete(k); meta.current.delete(k); }
-      meta.current.set(key, { pos, mark, scroll, done: false });
-      if (blank) { const el = els.current.get(0); live.current = [{ key: 0, url }]; if (el) { el.removeAttribute('srcdoc'); el.src = url; } return; }
-      publish([...live.current.filter((x) => !stale.includes(x.key)), { key, url }]);
+    /** Load `url` in a new frame; `pos` orders it among revisions (a preview sits just above the head), `mark` lists blocks to outline.
+     * With a frame domain the page names its origin (data-frame-origin), and the address comes from the server with a frame token; only the newest ask is used. */
+    show(url, opts) {
+      if (!document.documentElement.dataset.frameOrigin) return place(url, opts);
+      const mine = ++asked.current;
+      frameAddress(url).then((full) => { if (mine === asked.current) place(full, opts); }, () => { if (mine === asked.current) place(url, opts); });
     },
     mark(ids, scroll) {
       // A frame still loading takes the outline when it arrives; one already in front takes it now.

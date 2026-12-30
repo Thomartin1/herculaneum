@@ -12,10 +12,10 @@ import { runNode } from './test.js';
 import { buildApp } from './build.js';
 
 const CHROME_SHARDS = {
-  'chrome-a': ['browser/themes.test.js', 'browser/signup.test.js', 'browser/launch.test.js', 'browser/look.test.js'],
+  'chrome-a': ['browser/themes.test.js', 'browser/signup.test.js', 'browser/launch.test.js', 'browser/look.test.js', 'browser/framedomain.test.js'],
   'chrome-b': ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'],
 };
-const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/look.test.js'];
+const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/look.test.js', 'browser/framedomain.test.js'];
 // The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them.
 const READS_MOVES = ['browser/motions.test.js', 'browser/extra.test.js'];
 const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: JOURNEYS, webkit: JOURNEYS };

@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from '../browser/launch.js';
+import { warmUp } from '../browser/warm-up.js';
 import { guard } from './guard.js';
 import { runNode } from './test.js';
 import { buildApp } from './build.js';
@@ -15,6 +16,8 @@ const CHROME_SHARDS = {
   'chrome-b': ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'],
 };
 const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'];
+// The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them.
+const READS_MOVES = ['browser/motions.test.js', 'browser/extra.test.js'];
 const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: JOURNEYS, webkit: JOURNEYS };
 const INSTALL = { chrome: 'chromium', firefox: 'firefox', webkit: 'webkit' };
 
@@ -76,8 +79,21 @@ for (const [engine, name, type] of [['firefox', 'Firefox', firefox], ['webkit', 
 let code = 0;
 for (const [engine, list] of plan) {
   if (engine !== 'chrome') console.log(`\njourneys in ${engine}`);
+  if (engine === 'webkit' && list.some((f) => READS_MOVES.includes(f))) await warmWebKit();
   const env = engine === 'chrome' ? {} : { HERC_BROWSER: engine };
   const result = (await runNode(['--test', ...list], { env })).code;
   code = code || result;
 }
 process.exit(code);
+
+/** A throwaway WebKit, on a scratch server of its own, draws each kind of move once before WebKit's files start (browser/warm-up.js). */
+async function warmWebKit() {
+  // try.js loads the server, which loads the build buildApp makes above, so it is imported only now.
+  const { startScratch } = await import('./try.js');
+  const scratch = await startScratch(), t = Date.now();
+  try {
+    const browser = await webkit.launch({ headless: true });
+    try { await warmUp(browser, scratch, await scratch.signIn('owner@bench.test')); } finally { await browser.close(); }
+    console.log(`WebKit drew each move once in ${Date.now() - t} ms`);
+  } finally { await scratch.stop(); }
+}

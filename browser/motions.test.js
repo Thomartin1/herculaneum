@@ -1,6 +1,6 @@
 // The fourteen motions of HERC-72's plan card (options a to n, the theme circle included), one journey each, and one with reduced motion.
 // They run in Google Chrome, and again in Firefox and WebKit (HERC_BROWSER), where what a motion does is checked and only the engine-specific parts
-// (view transitions) are skipped. A move is seen the way a person sees it: the element's position, size or opacity is read on every animation frame
+// (view transitions) are skipped; in WebKit on a Mac whose display is asleep, the journeys that click, hover or drag are skipped too (browser/webkit-clicks.js). A move is seen the way a person sees it: the element's position, size or opacity is read on every animation frame
 // while the move runs, so a cut (one value) and a spring (many values in between) are told apart.
 // HERC_RECORD=<folder> records each journey as a .webm named after it.
 import { test, before, after } from 'node:test';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
 import { clickInFrame, pointInFrame } from './frame-click.js';
+import { needsClicks } from './webkit-clicks.js';
 import { startScratch } from '../scripts/try.js';
 import { said, waitSaid } from './said.js';
 
@@ -117,7 +118,7 @@ const distinct = (xs) => new Set(xs.map((x) => JSON.stringify(x))).size;
 const noPolicyErrors = async (page) => assert.deepEqual(await page.evaluate(() => window.__violations), [], 'the page policy was not violated');
 
 // ---- a. a Home tile grows into the viewer ----
-test('a: hovering a Home tile prepares the viewer and its data, and pressing it opens the viewer in the same page', async () => {
+test('a: hovering a Home tile prepares the viewer and its data, and pressing it opens the viewer in the same page', needsClicks, async () => {
   const doc = await newDoc('motion a: tile');
   const c = await openAs('owner@bench.test', '/');
   const tile = c.page.locator('a.tile', { hasText: 'motion a: tile' });
@@ -139,7 +140,7 @@ test('a: hovering a Home tile prepares the viewer and its data, and pressing it 
 });
 
 // ---- b. two sealed frames ----
-test('b: a revision loads in a second sealed frame that comes in from the older side or the newer side, and the old frame is removed', async () => {
+test('b: a revision loads in a second sealed frame that comes in from the older side or the newer side, and the old frame is removed', needsClicks, async () => {
   const doc = await threeRevisions('motion b: swap');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -161,7 +162,7 @@ test('b: a revision loads in a second sealed frame that comes in from the older 
 });
 
 // ---- c. the history slider ----
-test('c: the history slider shows one revision per step, from the keyboard and from a drag, and its end is the current version', async () => {
+test('c: the history slider shows one revision per step, from the keyboard and from a drag, and its end is the current version', needsClicks, async () => {
   const doc = await threeRevisions('motion c: slider');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -187,7 +188,7 @@ test('c: the history slider shows one revision per step, from the keyboard and f
 });
 
 // ---- d. sliding tabs ----
-test('d: the marker slides to the picked tab and the label changes colour under it by the same clip, on every frame', async () => {
+test('d: the marker slides to the picked tab and the label changes colour under it by the same clip, on every frame', needsClicks, async () => {
   const doc = await newDoc('motion d: tabs');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -204,7 +205,7 @@ test('d: the marker slides to the picked tab and the label changes colour under 
 });
 
 // ---- e. comments ----
-test('e: a sent comment shows at once and settles in the thread, resolving moves it into the Resolved fold, and a card leaves faded and blurred by 2 px', async () => {
+test('e: a sent comment shows at once and settles in the thread, resolving moves it into the Resolved fold, and a card leaves faded and blurred by 2 px', needsClicks, async () => {
   const doc = await newDoc('motion e: comments');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -243,7 +244,7 @@ async function proposal(doc, intent, text) {
   const editor = await scratch.signIn('editor@bench.test');
   return (await editor.post(`/api/docs/${doc}/proposals`, { intent, ops: [{ op: 'replace', block: await firstBlockId(doc), html: text }] })).body.proposal.id;
 }
-test('f: accepting a proposal folds its card away and rolls the revision number, and rejecting one slides it out', async () => {
+test('f: accepting a proposal folds its card away and rolls the revision number, and rejecting one slides it out', needsClicks, async () => {
   const doc = await newDoc('motion f: accept');
   const keep = await proposal(doc, 'Say it shorter', 'A shorter opening.');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
@@ -270,7 +271,7 @@ test('f: accepting a proposal folds its card away and rolls the revision number,
 });
 
 // ---- g. in-page dialogs and notices ----
-test('g: a confirm, a prompt and a refusal are shown in the page, Escape cancels, focus returns, and no browser dialog opens', async () => {
+test('g: a confirm, a prompt and a refusal are shown in the page, Escape cancels, focus returns, and no browser dialog opens', needsClicks, async () => {
   const doc = await newDoc('motion g: dialogs');
   assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);
   const c = await openAs('owner@bench.test', `/d/${doc}`); // any browser dialog makes openAs' handler throw
@@ -308,7 +309,7 @@ test('g: a confirm, a prompt and a refusal are shown in the page, Escape cancels
 });
 
 // ---- h. the command palette ----
-test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, also from inside the document, and Escape closes it', async () => {
+test('h: Cmd or Ctrl+K opens a palette that opens tabs, themes and documents, also from inside the document, and Escape closes it', needsClicks, async () => {
   const other = await newDoc('motion h: other document');
   const doc = await newDoc('motion h: palette');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
@@ -405,7 +406,7 @@ test('h: a document\'s own script cannot open the command palette while the pers
 });
 
 // ---- i. focus mode ----
-test('i: focus mode slides the side panel away and the document takes the width; a second press turns the move around', async () => {
+test('i: focus mode slides the side panel away and the document takes the width; a second press turns the move around', needsClicks, async () => {
   const doc = await newDoc('motion i: focus');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
@@ -428,7 +429,7 @@ test('i: focus mode slides the side panel away and the document takes the width;
 });
 
 // ---- j. Home tiles in each document's own colour ----
-test('j: Home shows documents as tiles in their own colours, with ink that reads at 4.5:1', async () => {
+test('j: Home shows documents as tiles in their own colours, with ink that reads at 4.5:1', needsClicks, async () => {
   await newDoc('motion j: night sky', PAGE_BG); await newDoc('motion j: plain note', '<!doctype html><title>plain</title><p>Nothing set.</p>');
   const c = await openAs('owner@bench.test', '/');
   const tile = c.page.locator('a.tile', { hasText: 'motion j: night sky' });
@@ -453,7 +454,7 @@ test('j: Home shows documents as tiles in their own colours, with ink that reads
 });
 
 // ---- k. the theme spreads as a circle ----
-test('k: a theme change spreads as a circle driven by a Motion spring, and the theme and its cookie change', async () => {
+test('k: a theme change spreads as a circle driven by a Motion spring, and the theme and its cookie change', needsClicks, async () => {
   const c = await openAs('owner@bench.test', '/account');
   await c.page.locator('button.thm').first().waitFor(WAIT);
   await c.page.locator('button.thm').first().click();
@@ -485,7 +486,7 @@ test('l: placeholders are in the first paint, only the switch to content moves, 
 });
 
 // ---- m. hovering a comment lights its block ----
-test('m: hovering a comment lights its block in the document, and leaving puts it out', async () => {
+test('m: hovering a comment lights its block in the document, and leaving puts it out', needsClicks, async () => {
   const doc = await newDoc('motion m: glow');
   const first = await firstBlockId(doc);
   await (await scratch.signIn('commenter@bench.test')).post(`/api/docs/${doc}/comments`, { body: 'About this paragraph.', blockId: first });
@@ -501,7 +502,7 @@ test('m: hovering a comment lights its block in the document, and leaving puts i
 });
 
 // ---- n. the phone's drag-up sheet ----
-test('n: on a phone the side panel is a sheet that follows a drag and settles open or closed, and the document frame is tall', async () => {
+test('n: on a phone the side panel is a sheet that follows a drag and settles open or closed, and the document frame is tall', needsClicks, async () => {
   const doc = await newDoc('motion n: sheet');
   const c = await openAs('owner@bench.test', `/d/${doc}`, { viewport: { width: 390, height: 844 } });
   await c.frame.locator('[data-b]:not(style):not(script)').first().waitFor(WAIT);
@@ -530,7 +531,7 @@ test('n: on a phone the side panel is a sheet that follows a drag and settles op
 });
 
 // ---- reduced motion ----
-test('reduced motion: every move is a cut, the shimmer stops, and no animation is running after each press', async () => {
+test('reduced motion: every move is a cut, the shimmer stops, and no animation is running after each press', needsClicks, async () => {
   const doc = await threeRevisions('motion reduced');
   await proposal(doc, 'Say it differently', 'Something different.');
   assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);

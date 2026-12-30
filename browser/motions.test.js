@@ -213,10 +213,11 @@ test('e: a sent comment shows at once and settles in the thread, resolving moves
   // Clicking a block anchors the New comment box to it and rings the box once, then it rests.
   const block = c.frame.locator('[data-b]:not(style):not(script)').first();
   await pointInFrame(c.page, block); // the readings start before the click, so the pointer reaches the document first
-  const rung = await watch(c.page, 'boxShadow', '#ncbox', () => clickInFrame(c.page, block), 1100);
+  // The box rings once the document has seen the click and the page has its message, which on a slow machine is later than a span counted from the start.
+  const rung = await watch(c.page, 'boxShadow', '#ncbox', () => clickInFrame(c.page, block), 1100, { fromChange: true });
   const spread = (s) => { const px = (s || '').match(/(-?[\d.]+)px/g) || []; return px.length >= 4 ? Number(px[3].replace('px', '')) : 0; };
   assert.ok(rung.some((s) => spread(s) >= 2), `the New comment box rings when a block is clicked (${JSON.stringify([...new Set(rung)])})`);
-  assert.ok(spread(rung.at(-1)) < 0.5, 'and rests again afterwards');
+  assert.ok(spread(rung.at(-1)) < 0.5, `and rests again afterwards (${rung.at(-1)})`);
   await c.page.getByRole('button', { name: 'Clear anchor' }).click();
   await c.page.route('**/api/docs/*/comments', async (r) => { if (r.request().method() === 'POST') await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
   await c.page.getByLabel('New comment').fill('Where does this number come from?');

@@ -477,8 +477,10 @@ test('z: keyboard focus glides from control to control; a mouse press shows no r
   const first = await c.page.evaluate(() => { const r = document.querySelector('.ring').getBoundingClientRect(), e = document.activeElement.getBoundingClientRect(); return { op: getComputedStyle(document.querySelector('.ring')).opacity, dx: Math.abs(r.left - (e.left - 3)), dy: Math.abs(r.top - (e.top - 3)) }; });
   assert.equal(first.op, '1'); assert.ok(first.dx < 1.5 && first.dy < 1.5, `the ring sits around the focused control (${first.dx}, ${first.dy})`);
   const glide = await watch(c.page, 'ring', null, () => c.page.keyboard.press('Tab'), 800);
-  const xs = glide.filter(Boolean).map((s) => Number(s.split(',')[0]));
-  assert.ok(distinct(xs) >= 3, `the ring travels through places between two controls (${distinct(xs)} positions)`);
+  // A place is the ring's left and top: WebKit on macOS moves Tab only between form fields, and the first two on Account (first name,
+  // last name) sit in one column, so the ring glides straight down.
+  const places = glide.filter(Boolean).map((s) => s.split(',').slice(0, 2).join());
+  assert.ok(distinct(places) >= 3, `the ring travels through places between two controls (${distinct(places)} positions)`);
   await c.page.waitForTimeout(400);
   const landed = await c.page.evaluate(() => { const r = document.querySelector('.ring').getBoundingClientRect(), e = document.activeElement.getBoundingClientRect(); return Math.abs(r.left - (e.left - 3)) + Math.abs(r.top - (e.top - 3)); });
   assert.ok(landed < 3, 'and lands on the new one');

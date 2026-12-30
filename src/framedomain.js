@@ -1,5 +1,5 @@
 // Document frames from a second registrable domain (HERC_FRAME_DOMAIN, decision 0036). A frame on another site has no session cookie, so the page
-// that embeds it asks the server for a frame token: an HMAC over the document, the view (head, one revision or one preview), the reader and an end time,
+// that embeds it asks the server for a frame token: an HMAC over the document, the view (head, one revision or one preview, and the display look), the reader and an end time,
 // checked before the frame is served. The key is generated on first use and kept in the data folder.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -24,7 +24,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
 // The label keeps a signature made for a frame token from being valid for anything else the key may sign later.
 const sign = (key, body) => createHmac('sha256', key).update(`herc-frame-token-1\n${body}`).digest();
 
-/** The view a frame request asks for, written one way for the mint and the check: the head, one revision, or one proposal's preview with its chosen items. */
+/** The view a frame request asks for, written one way for the mint and the check: the head, one revision, or one proposal's preview with its chosen items, then the display look when one is chosen. */
 export function viewOf({ rev = null, preview = null, items = null, look = null }) {
   const shown = lookFrom(look) ? `|look:${lookFrom(look)}` : ''; // an unknown look is no look, in the token and in the address alike
   if (rev !== null && rev !== '') return `rev:${rev}${shown}`;

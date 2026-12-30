@@ -71,8 +71,9 @@ async function finish(ctx, name) {
 }
 const loaded = async (ctx) => { await ctx.frame.locator('[data-b]:not(style):not(script)').first().waitFor(WAIT); await ctx.page.getByRole('button', { name: /^proposals/ }).waitFor(WAIT); };
 
-/** Playwright runs this in the page: it reads one thing on every animation frame for `span` ms and resolves the readings. */
-const sampler = ({ name, arg, span }) => new Promise((done) => {
+/** Playwright runs this in the page: it reads one thing on every animation frame for `span` ms and resolves the readings.
+ * With `fromChange` the `span` ms start at the first reading that differs from the first one, and with no change it stops after `wait` ms. */
+const sampler = ({ name, arg, span, fromChange, wait }) => new Promise((done) => {
   const q = (sel) => document.querySelector(sel);
   const R = {
     left: (sel) => { const e = q(sel); return e ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null; },
@@ -95,11 +96,15 @@ const sampler = ({ name, arg, span }) => new Promise((done) => {
     cardTop: (text) => [...document.querySelectorAll('.card')].filter((c) => c.textContent.includes(text)).map((c) => Math.round(c.getBoundingClientRect().top)),
     transformX: (sel) => { const e = q(sel); return e ? Math.round(new DOMMatrix(getComputedStyle(e).transform).m41) : null; },
   };
-  const out = [], t0 = performance.now();
-  (function tick() { out.push(R[name](arg)); if (performance.now() - t0 < span) requestAnimationFrame(tick); else done(out); })();
+  const out = [], t0 = performance.now(); let from = fromChange ? null : t0;
+  (function tick() {
+    const now = performance.now(); out.push(R[name](arg));
+    if (from === null && JSON.stringify(out.at(-1)) !== JSON.stringify(out[0])) from = now;
+    if (from === null ? now - t0 < wait : now - from < span) requestAnimationFrame(tick); else done(out);
+  })();
 });
-async function watch(page, name, arg, act, span = 900) {
-  const run = page.evaluate(sampler, { name, arg, span });
+async function watch(page, name, arg, act, span = 900, { fromChange = false } = {}) {
+  const run = page.evaluate(sampler, { name, arg, span, fromChange, wait: WAIT.timeout });
   await act();
   return run;
 }
@@ -245,7 +250,8 @@ test('f: accepting a proposal folds its card away and rolls the revision number,
   await loaded(c);
   await c.page.getByText('Say it shorter').waitFor(WAIT);
   assert.equal(await said(c.page, '#rev'), 'rev 1');
-  const rev = await watch(c.page, 'rolling', '#rev', () => c.page.locator(`#acc-${keep}`).click(), 1200);
+  // Both moves start once the server has answered and the panel has read the document again, which on a slow machine is later than a span counted from the click.
+  const rev = await watch(c.page, 'rolling', '#rev', () => c.page.locator(`#acc-${keep}`).click(), 1200, { fromChange: true });
   assert.ok(distinct(rev) >= 3, `the number is seen rolling through places in between, not changed in one frame (${distinct(rev)} positions)`);
   await waitSaid(c.page, '#rev', 'rev 2');
   await c.page.getByText('Say it shorter').waitFor({ state: 'detached', ...WAIT });
@@ -255,7 +261,7 @@ test('f: accepting a proposal folds its card away and rolls the revision number,
   await proposal(doc, 'Say it longer', 'A rather longer opening paragraph.');
   await c.page.getByRole('button', { name: /^proposals/ }).click();
   await c.page.getByText('Say it longer').waitFor({ timeout: 15000 });
-  const xs = await watch(c.page, 'transformX', '.pane .card', () => c.page.getByRole('button', { name: 'Reject' }).click(), 900);
+  const xs = await watch(c.page, 'transformX', '.pane .card', () => c.page.getByRole('button', { name: 'Reject' }).click(), 900, { fromChange: true });
   assert.ok(xs.some((x) => x > 0), `a rejected card slides to the side (${JSON.stringify([...new Set(xs)])})`);
   await c.page.getByText('Say it longer').waitFor({ state: 'detached', ...WAIT });
   assert.equal(await said(c.page, '#rev'), 'rev 2', 'rejecting changes no revision');

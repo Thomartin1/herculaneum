@@ -57,6 +57,27 @@ test('the viewer and the read-only link page load their frame from the second do
   }
 });
 
+// Intent: the captain's ruling for HERC-256, a frame on the second domain shows the look chosen in the viewer.
+test('a frame on the second domain shows the look chosen in the viewer when it loads', async () => {
+  const made = await owner.post('/api/docs', { title: 'journey: frame domain look', html: '<!doctype html><meta charset="utf-8"><body style="background:#fff;color:#111"><p id="m">plain page</p>' });
+  const context = await browser.newContext();
+  await context.addCookies([...owner.cookie.split('; ').map((c) => ({ name: c.slice(0, c.indexOf('=')), value: c.slice(c.indexOf('=') + 1), url: scratch.base })), { name: 'herc_look', value: 'dark', url: scratch.base }]);
+  const page = await context.newPage();
+  await page.goto(`${scratch.base}/d/${made.body.id}`);
+  const frame = page.frameLocator('iframe').first();
+  await frame.locator('#m').waitFor(WAIT);
+  const sub = page.frames().find((f) => f !== page.mainFrame() && new URL(f.url()).host === `localhost:${scratch.port}`);
+  assert.ok(sub, 'the frame is on the second domain');
+  assert.equal(new URL(sub.url()).searchParams.get('look'), 'dark', 'the chosen look is in the frame address');
+  const FLIP = 'invert(1) hue-rotate(180deg)';
+  const filter = () => frame.locator('html').evaluate((el) => getComputedStyle(el).filter);
+  const deadline = Date.now() + 15000;
+  let got = await filter();
+  while (got !== FLIP && Date.now() < deadline) { await new Promise((r) => setTimeout(r, 100)); got = await filter(); }
+  assert.equal(got, FLIP, 'the second domain\'s frame is shown dark');
+  await context.close();
+});
+
 test('when the server cannot give the frame address, the viewer says the document could not be loaded, not that it tried to leave', async () => {
   const made = await owner.post('/api/docs', { title: 'journey: no frame address', html: SCRIPTED });
   const context = await browser.newContext();

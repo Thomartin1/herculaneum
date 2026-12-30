@@ -181,6 +181,54 @@ test('a read-only link\'s frame comes from the frame domain with its link token,
   } finally { f.close(); }
 });
 
+// Intent: the captain's ruling for HERC-256, "carry the look in the frame address and the frame token's view, so a frame on the second domain shows the chosen look".
+const DARK = /<style id="herc-look" data-look="dark">/;
+
+test('a frame on the frame domain shows the look the viewer chose, and the token only opens the look it was made for', async () => {
+  const f = await framed();
+  try {
+    const session = await f.cookie('ana@example.com');
+    const mint = async (body, look) => new URL((await (await fetch(`${f.s.base}/api/docs/${f.doc}/frame`, { method: 'POST', headers: { 'content-type': 'application/json', origin: f.s.base, cookie: look ? `${session}; herc_look=${look}` : session }, body: JSON.stringify(body) })).json()).url);
+    const at = (u) => f.ask(u.pathname + u.search);
+
+    const plain = await mint({});
+    assert.equal(plain.searchParams.get('look'), null, 'no look chosen, none in the address');
+    assert.doesNotMatch((await at(plain)).body, /data-look=/);
+
+    const dark = await mint({}, 'dark');
+    assert.equal(dark.searchParams.get('look'), 'dark', 'the look is in the frame address');
+    assert.match((await at(dark)).body, DARK, 'and the frame on the second domain is shown dark');
+    assert.match((await at(await mint({ rev: 1 }, 'dark'))).body, DARK, 'an older revision too');
+
+    const sepia = await mint({}, 'sepia');
+    assert.equal(sepia.searchParams.get('look'), null, 'a look the app does not know is the document as made');
+
+    // The look is under the token's signature: the address cannot be edited to show another look, or to drop it.
+    const withLook = new URL(`${plain.origin}${plain.pathname}?${plain.searchParams}`); withLook.searchParams.set('look', 'dark');
+    assert.equal((await at(withLook)).status, 404, 'a token made for the document as made does not open it dark');
+    const without = new URL(dark); without.searchParams.delete('look');
+    assert.equal((await at(without)).status, 404, 'a token made for dark does not open it as made');
+    const light = new URL(dark); light.searchParams.set('look', 'light');
+    assert.equal((await at(light)).status, 404, 'nor in the other look');
+    assert.equal(f.tokens().check(dark.searchParams.get('ft'), { doc: f.doc, view: viewOf({ look: 'dark' }) }), f.ana.id);
+    assert.notEqual(viewOf({ look: 'dark' }), viewOf({}));
+    assert.equal(viewOf({ look: 'sepia' }), viewOf({}));
+  } finally { f.close(); }
+});
+
+test('a read-only link\'s frame on the frame domain shows the look in its address', async () => {
+  const f = await framed();
+  try {
+    const { link } = (await f.ana.post(`/api/docs/${f.doc}/access`, { link: true })).body;
+    const token = new URL(link).pathname.split('/')[2];
+    const page = await (await fetch(link, { headers: { cookie: 'herc_look=dark' } })).text();
+    assert.match(page, new RegExp(`<iframe[^>]* src="http://${f.host}/s/${token}/frame\\?look=dark"`));
+    assert.match((await f.ask(`/s/${token}/frame?look=dark`)).body, DARK);
+    assert.doesNotMatch((await f.ask(`/s/${token}/frame`)).body, /data-look=/);
+    assert.doesNotMatch((await f.ask(`/s/${token}/frame?look=sepia`)).body, /data-look=/);
+  } finally { f.close(); }
+});
+
 test('on the frame domain a document is sealed in every browser but Chrome 152 and later, as on the app\'s own address', async () => {
   const f = await framed();
   try {

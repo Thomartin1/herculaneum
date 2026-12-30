@@ -9,6 +9,9 @@ export const Frames = forwardRef(function Frames(_, ref) {
   const [list, setList] = useState([{ key: 0, url: null }]);
   const els = useRef(new Map()), meta = useRef(new Map()), front = useRef(null), n = useRef(0), live = useRef([{ key: 0, url: null }]);
   const publish = (l) => { live.current = l; setList(l); };
+  // The look the person picked: the frame element's own colour scheme and background (what shows beyond the page, and what a filtered page sits on), kept for frames still to come.
+  const dressing = useRef({ look: null, bg: null });
+  const dress = (el) => { const { look, bg } = dressing.current; el.style.colorScheme = look || ''; el.style.background = look && bg ? bg : ''; };
   const frontEl = () => els.current.get(front.current);
 
   const drop = useCallback((key) => { els.current.delete(key); meta.current.delete(key); publish(live.current.filter((x) => x.key !== key)); }, []);
@@ -49,6 +52,13 @@ export const Frames = forwardRef(function Frames(_, ref) {
       const waiting = live.current.map((x) => meta.current.get(x.key)).filter((x) => x && !x.done).pop();
       if (waiting) { waiting.fresh = ids; return; }
       try { frontEl().contentWindow.postMessage({ herc: 1, fresh: ids }, '*'); } catch { /* the frame is gone */ } },
+    /** Show every frame in `look` ('light', 'dark' or null) at once, with no reload: the document's bridge applies it. `bg` is the colour that is then shown. */
+    look(look, bg) {
+      dressing.current = { look, bg };
+      for (const el of els.current.values()) { dress(el); try { el.contentWindow.postMessage({ herc: 1, look }, '*'); } catch { /* the frame is gone */ } }
+    },
+    /** The colour a frame reports as shown, for the frame element to take. */
+    shade(bg) { dressing.current = { ...dressing.current, bg }; for (const el of els.current.values()) dress(el); },
     glow(ids) { try { frontEl().contentWindow.postMessage({ herc: 1, glow: ids }, '*'); } catch { /* the frame is gone */ } },
     owns(win) { return [...els.current.values()].some((e) => e.contentWindow === win); },
     /** The newest frame shows `html` in place of the page it tried to open: a document can leave while it is still loading, before it is the one in front. */
@@ -59,6 +69,7 @@ export const Frames = forwardRef(function Frames(_, ref) {
     if (!el) return;
     if (els.current.get(key) === el) return;
     els.current.set(key, el);
+    dress(el);
     if (front.current != null) el.style.opacity = '0';
     else el.id = 'frame';
     if (url) { el.removeAttribute('srcdoc'); el.src = url; }

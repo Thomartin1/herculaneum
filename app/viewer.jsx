@@ -3,6 +3,7 @@
 import { ViewTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, animate, m, useIsPresent, useMotionValue } from 'motion/react';
 import { Account } from './shell.jsx';
+import { lookCookie, saveLook, LOOKS } from './look.js';
 import { acceptBackground } from './colour.js';
 import { NOTICE } from '../src/shared.js';
 import { tagged } from './comments.js';
@@ -133,7 +134,7 @@ const LEAF = {
 };
 const nextFrame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
 
-export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = null }) {
+export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = null, look: lookIn }) {
   const { notify, confirm: sure, prompt: ask, undo } = useOverlays();
   const [D, setD] = useState(null);
   const [tab, setTab] = useState('proposals');
@@ -154,6 +155,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const [sug, setSug] = useState(null);
   const [how, setHow] = useState('');
   const [focus, setFocus] = useState(false);
+  const [look, setLook] = useState(() => lookIn === undefined ? lookCookie() : lookIn);
   const [sheet, setSheet] = useState(false);
   const [closedY, setClosedY] = useState(0);
   const [pulse, setPulse] = useState(0);
@@ -232,7 +234,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
       // The palette opens for the Cmd+K the person pressed inside the frame: focus is in the frame and the page holds a fresh user activation.
       // Neither is proof against a document that posts the same message, but together they stop it while the person types elsewhere or is idle.
       if (d.palette === true) { if (document.activeElement && document.activeElement.tagName === 'IFRAME' && (!navigator.userActivation || navigator.userActivation.isActive)) openPalette(); return; }
-      if ('bg' in d) acceptBackground(d.bg);
+      if ('bg' in d) { acceptBackground(d.bg); frames.current.shade(d.bg); }
     };
     window.addEventListener('message', onMsg);
     return () => { document.removeEventListener('securitypolicyviolation', onLeave); window.removeEventListener('message', onMsg); };
@@ -294,6 +296,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     };
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
   };
+  const pickLook = (v) => { saveLook(v); setLook(v); frames.current && frames.current.look(v, null); };
   const toggleFocus = () => { touched.current = true; setFocus((v) => !v); setSheet(false); };
   // A released drag lands on the nearer end, pushed by how fast it was let go; the move is made here because a target that did not change would not move the sheet back. The release also ends the click that follows it, which must not toggle the sheet.
   const settleSheet = (velocity) => {
@@ -606,6 +609,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   useCommands('viewer', [
     ...tabs.map((t) => ({ id: `tab-${t}`, label: `Open ${t}`, hint: 'Side panel', run: () => { if (D) onTab(t); } })),
     { id: 'focus', label: focus ? 'Leave focus mode' : 'Focus mode', hint: 'Hide the side panel', run: toggleFocus },
+    { id: 'look-light', label: look === 'light' ? 'Show the document as made' : 'Show the document light', hint: 'Display only', run: () => pickLook(look === 'light' ? null : 'light') },
+    { id: 'look-dark', label: look === 'dark' ? 'Show the document as made' : 'Show the document dark', hint: 'Display only', run: () => pickLook(look === 'dark' ? null : 'dark') },
   ]);
   const pane = !D ? <m.div key="skeleton" exit={{ opacity: 0 }}><Skeleton /></m.div> : (
     <m.div key={`pane-${tab}`} className="pane" custom={tabDir} variants={PANE} initial="in" animate="rest" exit="out">
@@ -615,7 +620,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     <>
       <header><a href="/">←</a><b className="doctitle">{doc.title}</b><small>{doc.id}</small>
         <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{(D ? D.un : unread) ? <a href="/" id="unread"><Roll value={D ? D.un : unread} />{' unread'}</a> : null}<Live news={news} onOpen={(n) => { setNews(null); onTab(n.tab); }} />
-        <button id="focusbtn" className="focusbtn" aria-pressed={focus} onClick={toggleFocus}>Focus</button><Account who={who} theme={theme} /></header>
+        <button id="focusbtn" className="focusbtn" aria-pressed={focus} onClick={toggleFocus}>Focus</button>
+        <span className="lookswitch" role="group" aria-label="Show the document">{LOOKS.map(([v, name]) => <button key={name} data-look={v || 'made'} aria-pressed={look === v} onClick={() => pickLook(v)}>{name}</button>)}</span><Account who={who} theme={theme} /></header>
       <m.div className="split" animate={touched.current && !phone ? { '--aside-w': focus ? '0px' : `${asideW.current}px` } : undefined}>
         <ViewTransition name={`doc-${doc.id}`} default="none" share="herc-morph">
           <div className="stage"><div className={banner ? 'banner on' : 'banner'} id="banner">{banner ? <><span>{banner.kind === 'preview' ? <>Previewing <b>{banner.id}</b> (not applied). Changed blocks are outlined.</> : banner.kind === 'rev' ? <>Viewing <b>{`rev ${banner.n}`}</b> (read-only). Changed parts are outlined.</> : 'Herculaneum stopped this document from opening another page.'}</span><button onClick={backToHead}>Back to current</button></> : null}</div>

@@ -2,11 +2,8 @@
 // indicate that Varro is working". A tag joins a saved waiting list; one press runs one job over it; the page's readers see the state.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { varroEnv, byStep, triage, item, proposal, PAGE } from './helpers-varro.js';
-import { run } from '../src/admin.js';
+import { tagged } from '../app/comments.js';
+import { varroEnv, byStep, triage, item, proposal } from './helpers-varro.js';
 import { startScratch } from '../scripts/try.js';
 import { standInProvider } from '../src/varro/standin.js';
 import { SqliteStore } from '../src/store.js';
@@ -87,6 +84,23 @@ test('a lapsed request is neither shown nor started, even when the sweep has not
   assert.equal(v.provider.calls.length, 0);
 });
 
+test('resolving a waiting thread withdraws its request: it is not shown and the next press does not answer or charge it', async () => {
+  const v = varroEnv({ script: byStep() });
+  const r = await tag(v, 'bob', '@varro shorten the summary', 'Revenue');
+  v.engine.resolveThread(r.comment.id, 'ana', true);
+  assert.deepEqual(v.service.state(v.doc.id, 'bob').waiting, []);
+  assert.match((await v.press('bob')).message, /Nothing is waiting/);
+  assert.equal(v.provider.calls.length, 0);
+});
+
+test('@varro is drawn as a tag only in a comment the server marked as a call for Varro', () => {
+  const D = { pp: [{ id: 'varro', name: 'Varro', agent: true, builtin: true }], nm: {} };
+  const c = { body: 'please @varro look', mentions: ['varro'], people: [] };
+  assert.deepEqual(tagged(c, D).map((x) => x.at), [false]);
+  assert.deepEqual(tagged({ ...c, varro: true }, D).filter((x) => x.at).map((x) => x.text), ['@varro']);
+  assert.deepEqual(tagged({ ...c, varro: true }, { pp: [], nm: {} }).filter((x) => x.at).map((x) => x.text), ['@varro'], 'a call stays a tag after Varro is switched off');
+});
+
 test('a press is refused for a viewer, where Varro is off, and while Varro is paused', async () => {
   const v = varroEnv({ script: byStep({ triage: [answer()] }) });
   await tag(v, 'bob', '@varro shorten the summary', 'Revenue');
@@ -151,23 +165,12 @@ test('GET and POST /api/docs/:id/varro: the page\'s readers see thread ids, anyo
     for (let i = 0; i < 50 && (await owner.get(`/api/docs/${id}/comments`)).body.find((t) => t.id === thread).replies.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
     const after = (await owner.get(`/api/docs/${id}/comments`)).body.find((t) => t.id === thread);
     assert.deepEqual(after.replies.map((r) => [r.author, r.body]), [['varro', 'It is the third quarter.']]);
+    assert.equal(after.replies[0].channel, undefined, 'a press job runs outside the request that pressed');
+    const stranger = await s.signIn('stranger@bench.test', 'Stranger');
+    assert.equal((await stranger.get(`/api/docs/${id}/varro`)).status, 404);
     assert.equal((await owner.get(`/api/docs/${id}/names`)).body.varro, 'Varro');
     assert.equal((await commenter.post(`/api/docs/${id}/varro/start`)).status, 409);
     assert.equal((await owner.get(`/api/docs/${id}/people`)).body.at(-1).id, 'varro');
     assert.equal((await viewer.get(`/api/docs/${id}/people`)).body.some((p) => p.id === 'varro'), false);
   } finally { await s.stop(); }
-});
-
-test('admin varro start needs a key and a page with waiting requests, and calls no model when nothing waits', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'herc-start-'));
-  const db = join(dir, 'h.db');
-  const seed = new SqliteStore(db);
-  const engine = new Engine({ store: seed });
-  const doc = engine.createDoc({ title: 'Quarterly report', html: PAGE, owner: 'ana' });
-  seed.setVarroWorkspace(doc.workspaceId, { enabled: true });
-  seed.db.close();
-  const admin = (env, ...argv) => run(argv, { env: { HERC_DATA: dir, HERC_DB: db, ...env }, out: () => {} });
-  await assert.rejects(admin({}, 'varro', 'start', doc.id), /needs MISTRAL_API_KEY/);
-  await assert.rejects(admin({ MISTRAL_API_KEY: 'stand-in-key' }, 'varro', 'start', doc.id), /Nothing is waiting/);
-  await assert.rejects(admin({ MISTRAL_API_KEY: 'stand-in-key' }, 'varro', 'start', 'nope'), /document id that exists/);
 });

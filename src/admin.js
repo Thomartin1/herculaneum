@@ -12,8 +12,6 @@ import { hashPassword } from './passwords.js';
 import { createMailer } from './mail.js';
 import { eraseAccount } from './erase.js';
 import { TERMS_VERSION } from './settings.js';
-import { harnessFromEnv } from './varro/index.js';
-import { VarroService } from './varro/service.js';
 import { Ledger, nextUtcMonth, utcMonthStart } from './varro/ledger.js';
 
 const FILES = ['herculaneum.db', 'auth.db'];
@@ -33,7 +31,6 @@ admin terms-notice [--send]         email each account that accepted an earlier 
 admin varro-usage [--month YYYY-MM] what Varro cost this month (UTC), in euros: the server's total, then per page, person and workspace, from the ledger
 admin varro-cap <workspace> <euros> set a workspace's monthly Varro allowance (never above the server's, HERC_VARRO_SERVER_CAP_EUR) | admin varro-resume lifts the pause a Mistral 402 caused
 admin varro on|off <workspace>      turn Varro on or off for every page of a workspace (off by default; turning it on lets anyone who can comment send that page's text to Mistral)
-admin varro start <doc>             run one Varro job over the requests waiting on a page (what the Start Varro button does; needs MISTRAL_API_KEY in this shell, and stop a running server's job first)
 admin varro page-off|page-on <doc>  keep one page away from Varro whatever its workspace says (the owner's own setting, set here until the browser has it)
 admin backup <folder>               a consistent copy, safe while the server runs
 admin restore <backup> --yes        replace the data with a backup; stop the server first
@@ -116,19 +113,7 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
         new Engine({ store, reindexOnLoad: false }).setPolicy(target, { varroOff: a === 'page-off' }, 'system:admin');
         return out(a === 'page-off' ? `${target} is kept away from Varro` : `${target} follows its workspace's Varro setting again`);
       }
-      if (a === 'start') {
-        if (!target || !store.loadDoc(target)) throw new Error('varro start needs a document id that exists');
-        // The same press as the browser's Start Varro, made from here until that control is the only way: it reads the saved waiting list and runs one job.
-        const harness = harnessFromEnv({ store, env });
-        if (!harness) throw new Error('varro start needs MISTRAL_API_KEY and HERC_VARRO not set to off in this environment');
-        const engine = new Engine({ store, reindexOnLoad: false });
-        const service = new VarroService({ engine, harness }).attach();
-        const r = service.start(target, 'system:admin');
-        if (!r.ok) throw new Error(r.message ?? `nothing started (${r.reason})`);
-        await engine.settle();
-        return out(`Varro answered ${r.started} waiting request${r.started === 1 ? '' : 's'} on ${target}`);
-      }
-      throw new Error('varro needs on, off, page-off, page-on or start, then a workspace or document id');
+      throw new Error('varro needs on, off, page-off or page-on, then a workspace or document id');
     } finally { store.close(); }
   }
   if (cmd === 'varro-usage' || cmd === 'varro-cap' || cmd === 'varro-resume') {

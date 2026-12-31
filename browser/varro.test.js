@@ -91,8 +91,11 @@ test('a tag looks like a person\'s, Ask Varro lines requests up, Start Varro run
     await page.waitForFunction(() => !document.querySelector('.varropill'), null, WAIT);
     assert.equal(provider.calls.filter((c) => c.schema?.name === 'triage').length, 2);
 
-    // A thread's own Ask Varro posts the reply tagged, and a plain comment never gets the tag look.
-    await page.locator('.card', { hasText: 'check the figures' }).first().getByRole('button', { name: 'Ask Varro' }).click();
+    // A thread's own Ask Varro posts the reply tagged, drawn as a tag, and the thread waits again.
+    const again = page.locator('.card', { hasText: 'check the figures' }).first();
+    await again.getByRole('button', { name: 'Ask Varro' }).click();
+    await again.locator('.reply .at', { hasText: '@Varro' }).waitFor(WAIT);
+    await again.getByText('waiting for Varro').waitFor(WAIT);
     await page.locator('#startvarro', { hasText: 'Start Varro · 1 waiting' }).waitFor(WAIT);
   } finally { await context.close(); }
 });

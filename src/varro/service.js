@@ -1,5 +1,5 @@
 // Varro as the engine sees it (design 4.4): who may call it, the saved waiting list, one job per document that a press starts over every waiting request, the ask flow, and the
-// refresh of its own proposals. The engine reaches it only through `wants` and `request`; it reaches the engine only through the calls
+// refresh of its own proposals. The engine reaches it through `wants`, `enqueue` and `request`, and the server through `start` and `state`; it reaches the engine only through the calls
 // the pipeline makes (read the page and thread, propose and reply as Varro, set the waiting mark). It holds no route to accept, share,
 // the page's policy or a workspace's switch.
 import { retiringSoon } from './config.js';
@@ -9,13 +9,12 @@ import { regenerateVarro } from './refresh.js';
 import { VARRO_ID, isVarroName } from './switch.js';
 
 const DAY = 86_400_000;
-const ADMIN = 'system:admin'; // the operator's `admin varro start`, which holds no seat on the page; each item is still charged to its own requester
 
 export class VarroService {
   constructor({ engine, harness, pipeline = null, log = (m) => console.error(m) }) {
     Object.assign(this, { engine, harness, log });
     this.pipeline = pipeline ?? new Pipeline({ engine, harness, log });
-    this.docs = new Map(); // docId -> { waiting: [{commentId, threadId, requester}], running: Promise|null }
+    this.docs = new Map(); // docId -> { waiting: [{commentId, threadId, requester}], running: Promise|null, working: [threadId] }
     this.slots = [];
   }
 
@@ -50,7 +49,8 @@ export class VarroService {
 
   /** Puts the comment on its page's waiting list (saved on the thread, so a restart keeps it). While Varro is paused it says so instead. */
   enqueue(doc, c) {
-    if (this.harness.pausedUntil()) { this.pipeline.say(doc.id, c.threadId, REPLIES.paused); return; }
+    // Outside the tagger's request channel, like every job: Varro's own words never carry 'browser' or 'pherc'.
+    if (this.harness.pausedUntil()) { this.engine.channelStore.exit(() => this.pipeline.say(doc.id, c.threadId, REPLIES.paused)); return; }
     this.engine.setVarroWaiting(c.threadId, { commentId: c.id, requester: c.author, at: this.harness.now() });
   }
 
@@ -60,6 +60,7 @@ export class VarroService {
     for (const root of this.engine.store.varroMarks(docId)) {
       const w = root.varroWaiting;
       if (!w) continue;
+      if (root.status === 'resolved') { this.engine.setVarroWaiting(root.id, null); continue; } // resolving a thread withdraws its request
       if (this.harness.now() - w.at > LIMITS.waitDays * DAY) { this.engine.setVarroWaiting(root.id, null); continue; }
       out.push({ commentId: w.commentId, threadId: root.id, requester: w.requester, at: w.at });
     }
@@ -74,7 +75,7 @@ export class VarroService {
     const { engine, harness } = this;
     const doc = engine.doc(docId);
     if (!doc || !harness.enabled || !engine.varroAllowed(doc)) return { ok: false, reason: 'invalid', message: 'Varro is not on for this page.' };
-    if (user !== ADMIN && !engine._atLeast(doc, user, 'commenter')) return { ok: false, reason: 'forbidden' };
+    if (!engine._atLeast(doc, user, 'commenter')) return { ok: false, reason: 'forbidden' };
     if (harness.pausedUntil()) return { ok: false, reason: 'closed', message: REPLIES.paused };
     const st = this.docs.get(docId);
     if (st?.running) return { ok: false, reason: 'closed', message: 'Varro is already working on this page. Press Start again when it is done.' };
@@ -88,8 +89,8 @@ export class VarroService {
     const job = this.docs.get(docId) ?? { waiting: [], running: null, working: [] };
     this.docs.set(docId, job);
     job.waiting.push(...items);
-    job.running = this._drain(docId, job);
-    engine._track(() => job.running);
+    // Tracked outside the press's request channel: the job's replies and proposals carry no channel, like those of an answer-resumed request.
+    job.running = engine._track(() => this._drain(docId, job));
     return { ok: true, started: items.length };
   }
 
@@ -105,7 +106,7 @@ export class VarroService {
     return { canCall: may, canStart: may && !paused, working: [...(this.docs.get(docId)?.working ?? [])], waiting: this.waitingOn(docId).map((w) => w.threadId), asked, pausedUntil: paused || null };
   }
 
-  /** Queues the request of an answer to a question on its document and runs it at once, alone. Resolves when its job ends. */
+  /** Queues the request of an answer to a question on its document and runs it at once, alone, unless a job already runs on the page (it then follows that job). Resolves when its job ends. */
   request(docId, commentId) {
     const c = this.engine.store.getComment(commentId);
     if (!c) return Promise.resolve();

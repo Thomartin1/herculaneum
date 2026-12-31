@@ -46,7 +46,8 @@ const tabs = ['proposals', 'comments', 'history', 'people'];
 // Varro's state on a page (GET /api/docs/<id>/varro): thread ids only. Read as "off" until the server says otherwise.
 const NO_VARRO = { canCall: false, canStart: false, working: [], waiting: [], asked: [], pausedUntil: null };
 const TAGS_VARRO = /(^|[\s(])@varro(?![\p{L}\p{N}_@])/iu;
-const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// A pause always ends at the start of a UTC month, so a time alone would read as tonight: a date comes with it unless it is today.
+const clock = (ms) => { const d = new Date(ms), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${t}`; };
 
 async function api(p, m, b) {
   // A read the Home tile prepared is taken once, so opening a document does not ask for it twice.
@@ -104,7 +105,6 @@ function Live({ news, onOpen }) {
 /** The header's Varro control (3.5): Start Varro with the number waiting, and what Varro is doing. Nothing shows where Varro is off or has nothing to say. */
 function VarroPill({ vr, onStart }) {
   const [sending, setSending] = useState(false);
-  useEffect(() => { if (!vr.working.length) setSending(false); }, [vr.working.length]);
   const w = vr.waiting.length;
   if (vr.pausedUntil) return <span className="varropill paused" role="status"><i className="dot" aria-hidden="true" />{`Varro is paused until ${clock(vr.pausedUntil)}`}</span>;
   if (vr.working.length) return <span className="varropill busy" role="status"><i className="dot" aria-hidden="true" />{`Varro is working on ${vr.working.length}${w ? ` · ${w} waiting for the next press` : ''}`}</span>;
@@ -486,7 +486,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     if (done && done.id === el.id && done.at === at && el.value.startsWith(done.text, at)) return closeSug();
     const found = D.pp.filter((p) => p.id !== D.mb.you && (fold(p.name).startsWith(q) || fold(p.name).split(/\s+/).some((w) => w.startsWith(q)) || (p.agent && fold(p.id).startsWith(q))));
     // Varro comes last and is never the one the list cuts off.
-    const hits = [...found.filter((p) => !p.builtin).slice(0, 7), ...found.filter((p) => p.builtin)];
+    const last = found.filter((p) => p.builtin), hits = [...found.filter((p) => !p.builtin).slice(0, 8 - last.length), ...last];
     if (!hits.length) return closeSug();
     el.setAttribute('aria-controls', 'sug');
     const s = { el, at, hits, i: 0 }; st.sug = s; setSug(s);
@@ -547,15 +547,15 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
         <div>{anchor(t)}{s === 'resolved' ? <>{' '}<span className="badge ok">resolved</span></> : null}
         {s !== 'open' && t.addressed ? <>{' '}<a href="#" className="badge ok" onClick={(e) => openRevBtn(t.addressed.rev, e)}>{`${t.addressed.agent ? 'AI-addressed' : 'Addressed'} · revision ${t.addressed.rev}`}</a></> : null}
         {prop ? <>{' '}<span className="badge warn">answer proposed</span></> : null}
-        {waits ? <>{' '}<span className="badge warn" data-varro="waiting">waiting for Varro</span></> : null}{asks ? <>{' '}<span className="badge warn" data-varro="asked">Varro asked</span></> : null}
+        {waits ? <>{' '}<span className="badge warn" data-varro="waiting">{vr.working.length ? 'waiting for the next press' : 'waiting for Varro'}</span></> : null}{asks ? <>{' '}<span className="badge warn" data-varro="asked">Varro asked</span></> : null}
         {t.anchor && t.anchor.quote ? <div><small>{`“${t.anchor.quote}”`}</small></div> : null}
         {orphan ? <div className="warn"><small>{`Its block was deleted in rev ${t.anchorState.deletedRev}.${t.anchorState.lastText ? ` It said: “${String(t.anchorState.lastText).slice(0, 120)}”` : ''}`}</small></div> : null}</div>
         {msg(t)}{t.replies.map((r) => <div className="reply" key={r.id}>{msg(r)}</div>)}
-        {works ? <div className="reply varroworking" data-varro="working" role="status"><b>Varro</b>{' '}<span className="badge">agent</span>{' · working…'}</div> : null}
+        {works ? <div className="reply varroworking" data-varro="working" role="status"><b>Varro</b>{' '}<span className="badge">agent</span>{vr.working.length > 1 ? ` · working… (${vr.working.length} requests in this run)` : ' · working…'}</div> : null}
         {(pendR[t.id] || []).map((x, i) => <m.div className="reply pending" key={`pr${i}`} initial={{ opacity: 0, y: IN / 2 }} animate={REST}><div><b>{nm(D.mb.you)}</b>{' '}<small>sending…</small><div>{x}</div></div></m.div>)}
         <div className="rrow"><div className="rline"><input id={field} autoComplete="off" aria-autocomplete="list" aria-label="Reply" placeholder={asks ? 'Reply to answer Varro (no tag needed)' : 'Reply (@ to tag someone)'} value={drafts[field] || ''} onChange={changeField} />{' '}<Answer answer="Sent" onPress={() => reply(t.id)}>Send</Answer></div>
-          {vr.canCall && s !== 'resolved' && !waits && !works && !asks ? <Answer answer="Asked" className="askvarro" disabled={!!vr.pausedUntil} title={vr.pausedUntil ? `Varro is paused until ${clock(vr.pausedUntil)}` : 'Add this thread to the list Varro answers when someone presses Start Varro'} onPress={() => reply(t.id, true)}>Ask Varro</Answer> : null}{' '}
           <button className={s === 'addressed' ? 'primary' : undefined} onClick={() => resolve(t.id, s !== 'resolved')}>{s === 'resolved' ? 'Reopen' : 'Resolve'}</button>
+          {' '}{vr.canCall && s !== 'resolved' && !waits && !works && !asks ? <Answer answer="Asked" className="askvarro" disabled={!!vr.pausedUntil} title={vr.pausedUntil ? `Varro is paused until ${clock(vr.pausedUntil)}` : 'Add this thread to the list Varro answers when someone presses Start Varro'} onPress={() => reply(t.id, true)}>Ask Varro</Answer> : null}
           {t.addressed && s !== 'open' ? <>{' '}<button onClick={() => openRev(t.addressed.rev)}>{`View revision ${t.addressed.rev}`}</button></> : null}
           {t.anchorState && t.anchorState.blockId && !orphan ? <>{' '}<button onClick={() => show(t.anchorState.blockId)}>Show</button></> : null}</div></Leaf>
     );

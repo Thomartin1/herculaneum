@@ -70,6 +70,11 @@ test('Mistral: failures become typed errors that hold no key, no prompt and no p
   await assert.rejects(mistralProvider({ apiKey: KEY, fetchImpl: recorder(reply({ choices: [] })).fetchImpl }).complete(REQ), { kind: 'bad-output' });
 });
 
+test('Mistral: an answer cut off at maxTokens fails as bad-output but carries the usage it was billed for', async () => {
+  const cut = recorder(reply({ choices: [{ message: { content: '{"clear":tr' } }], usage: { prompt_tokens: 500, completion_tokens: 400 } }));
+  await assert.rejects(mistralProvider({ apiKey: KEY, fetchImpl: cut.fetchImpl }).complete(REQ), (e) => e.kind === 'bad-output' && e.usage.in === 500 && e.usage.out === 400);
+});
+
 test('Mistral: the key comes from the environment only, and without it the provider cannot be made', () => {
   const saved = process.env.MISTRAL_API_KEY;
   try {

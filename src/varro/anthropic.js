@@ -32,7 +32,9 @@ export function anthropicProvider({ apiKey = process.env.ANTHROPIC_API_KEY, fetc
       const toolCalls = blocks.filter((c) => c.type === 'tool_use').map((c) => ({ id: c.id, name: c.name, args: c.input ?? {} }));
       let json = null;
       if (req.schema && !toolCalls.length) {
-        try { json = JSON.parse(message.slice(message.indexOf('{'), message.lastIndexOf('}') + 1)); } catch { throw new ProviderError('bad-output', { requestId, message: 'an answer that is not JSON' }); }
+        try { json = JSON.parse(message.slice(message.indexOf('{'), message.lastIndexOf('}') + 1)); } catch {
+          throw Object.assign(new ProviderError('bad-output', { requestId, message: 'an answer that is not JSON' }), { usage: { in: data.usage?.input_tokens ?? 0, out: data.usage?.output_tokens ?? 0, cachedIn: data.usage?.cache_read_input_tokens ?? 0 } });
+        }
       }
       return {
         message, toolCalls, json, model: data.model ?? req.model, latencyMs: Date.now() - t0, requestId: data.id ?? requestId,

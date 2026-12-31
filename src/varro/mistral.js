@@ -1,5 +1,6 @@
 // Mistral chat completions on the EU endpoint (not the Agents API, whose conversations are stored at Mistral).
 // The key is handed in by harnessFromEnv (MISTRAL_API_KEY); it goes into one header and appears in no error, log or prompt.
+import { EU_ENDPOINT_FACTOR } from './config.js';
 import { ProviderError, checkRequest, errorFromStatus, parseJsonAnswer, parseToolArgs, post } from './provider.js';
 
 export const MISTRAL_EU_URL = 'https://api.eu.mistral.ai/v1/chat/completions';
@@ -18,7 +19,7 @@ export function mistralProvider({ apiKey, fetchImpl = (...a) => globalThis.fetch
   if (!apiKey) throw new ProviderError('not-configured', { message: 'MISTRAL_API_KEY is not set' });
   return {
     name: 'mistral',
-    endpointFactor: 1.1,
+    endpointFactor: EU_ENDPOINT_FACTOR,
     async complete(req) {
       checkRequest(req);
       const body = {
@@ -39,13 +40,17 @@ export function mistralProvider({ apiKey, fetchImpl = (...a) => globalThis.fetch
       try { data = await res.json(); } catch { throw new ProviderError('bad-output', { requestId, message: 'an answer that is not JSON' }); }
       const msg = data?.choices?.[0]?.message;
       if (!msg || !data.usage) throw new ProviderError('bad-output', { requestId, message: 'an answer without a message or usage' });
-      const message = textOf(msg.content);
-      const toolCalls = (msg.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function?.name, args: parseToolArgs(c.function?.arguments) }));
-      const json = req.schema && !toolCalls.length ? parseJsonAnswer(message) : null;
-      return {
-        message, toolCalls, json, model: data.model ?? req.model, latencyMs: Date.now() - t0, requestId: data.id ?? requestId,
-        usage: { in: data.usage.prompt_tokens ?? 0, out: data.usage.completion_tokens ?? 0, cachedIn: data.usage.prompt_tokens_details?.cached_tokens ?? data.usage.num_cached_tokens ?? 0 },
-      };
+      const usage = { in: data.usage.prompt_tokens ?? 0, out: data.usage.completion_tokens ?? 0, cachedIn: data.usage.prompt_tokens_details?.cached_tokens ?? data.usage.num_cached_tokens ?? 0 };
+      try {
+        const message = textOf(msg.content);
+        const toolCalls = (msg.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function?.name, args: parseToolArgs(c.function?.arguments) }));
+        const json = req.schema && !toolCalls.length ? parseJsonAnswer(message) : null;
+        return { message, toolCalls, json, model: data.model ?? req.model, latencyMs: Date.now() - t0, requestId: data.id ?? requestId, usage };
+      } catch (e) {
+        // An answer cut off at maxTokens fails to parse but was billed in full.
+        if (e instanceof ProviderError) { e.usage = usage; e.requestId ??= data.id ?? requestId; }
+        throw e;
+      }
     },
   };
 }

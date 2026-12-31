@@ -4,7 +4,7 @@
 import { RateLimit } from '../limits.js';
 import { CAPS, costMicro, usableModel } from './config.js';
 import { DAY, Ledger, nextUtcMonth, utcDayStart, utcMonthStart } from './ledger.js';
-import { ProviderError, requestChars } from './provider.js';
+import { PUBLIC_ERROR_REPLY, ProviderError, requestChars } from './provider.js';
 
 const HOUR = 3_600_000;
 /** A token is counted as two characters, so that a page of code, markup or non-Latin text is not undercounted. */
@@ -20,7 +20,7 @@ export const REPLIES = {
   'page-day': 'Varro has answered the most it will on this page today.',
   'request-cost': 'I stopped here: this request was growing past what one request may use.',
   'request-calls': 'I stopped here: this request was growing past what one request may use.',
-  'model-refused': 'Varro could not answer just now.',
+  'model-refused': PUBLIC_ERROR_REPLY,
 };
 
 /** A call that a cap, a rate or the switch refused. `reply` is the one thing a thread may be told; null means say nothing. */
@@ -129,10 +129,11 @@ class Request {
       res = await h.provider.complete(req);
     } catch (e) {
       const kind = e instanceof ProviderError ? e.kind : 'unavailable';
-      // A timed-out call may still be billed for what Mistral processed, so the caps keep counting its worst case.
-      const billed = kind === 'timeout' ? worst : 0;
+      // A timed-out call may still be billed for what Mistral processed, and so is an answer that could not be read: the caps keep
+      // counting the usage the provider reported, or the call's worst case when it reported none.
+      const billed = kind === 'timeout' || (kind === 'bad-output' && !e.usage) ? worst : e.usage ? costMicro(req.model, e.usage, { endpointFactor: h.provider.endpointFactor }) : 0;
       this.spent += billed;
-      h.ledger.record({ ...base, model: req.model, costMicro: billed, outcome: `error:${kind}`, requestId: e.requestId ?? null });
+      h.ledger.record({ ...base, model: req.model, costMicro: billed, outcome: `error:${kind}`, usage: e.usage ?? {}, requestId: e.requestId ?? null });
       h.log(`varro: ${step} call failed (${kind}${e.status ? ` ${e.status}` : ''})`);
       if (kind === 'quota') { h.pause(); throw new CapError('paused', REPLIES.paused); }
       if (kind === 'rate' && !retried && this.calls < h.caps.requestCalls) { await h.sleep(h.backoffMs); return this._call(req, base, step, worst, true); }

@@ -11,6 +11,7 @@ export class ProviderError extends Error {
     super(message ?? `provider ${kind}${status ? ` (${status})` : ''}`);
     this.name = 'ProviderError';
     this.kind = kind; this.status = status; this.requestId = requestId;
+    this.usage = null; // set when the provider reported usage before the answer proved unreadable: that call is still billed
   }
 }
 

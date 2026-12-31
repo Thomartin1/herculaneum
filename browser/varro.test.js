@@ -37,7 +37,7 @@ async function open(email, theme = 'fresco-light') {
   await page.locator('#nc').waitFor(WAIT);
   return { page, context };
 }
-const shot = async (page, name) => SHOTS && (await page.waitForTimeout(2000), page.screenshot({ path: path.join(SHOTS, `varro-${name}.png`) }));
+const shot = async (page, name) => SHOTS && (await page.evaluate(() => window.scrollTo(0, 0)), await page.waitForTimeout(2000), page.screenshot({ path: path.join(SHOTS, `varro-${name}.png`) }));
 
 test('a tag looks like a person\'s, Ask Varro lines requests up, Start Varro runs them in one job and shows it working', async () => {
   const { page, context } = await open('commenter@bench.test');

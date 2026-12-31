@@ -133,9 +133,9 @@ test('Varro is listed last among the people to tag, as an agent, and only to som
 });
 
 // The same through the real HTTP interface, on the scratch server's four people and its stand-in model.
-async function agentToken(base, me) {
+async function deviceToken(base, me, scope) {
   const post = (p, b) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
-  const c = await post('/api/auth/device/code', { client_id: 'herc-cli', scope: 'agent:Atlas' });
+  const c = await post('/api/auth/device/code', { client_id: 'herc-cli', ...(scope ? { scope } : {}) });
   await me.get(`/api/auth/device?user_code=${c.user_code}`);
   assert.equal((await me.post('/api/auth/device/approve', { userCode: c.user_code })).status, 200);
   const t = await post('/api/auth/device/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: c.device_code, client_id: 'herc-cli' });
@@ -154,11 +154,13 @@ test('GET and POST /api/docs/:id/varro: the page\'s readers see thread ids, anyo
     for (const who of [viewer, commenter]) assert.deepEqual((await who.get(`/api/docs/${id}/varro`)).body, { canCall: who === commenter, canStart: who === commenter, working: [], waiting: [thread], asked: [], pausedUntil: null });
     assert.equal(provider.calls.length, 0, 'a tag spends nothing');
     assert.equal((await viewer.post(`/api/docs/${id}/varro/start`)).status, 403);
-    const token = await agentToken(s.base, owner);
-    const asToken = (m, p) => fetch(s.base + p, { method: m, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: s.base }, body: m === 'POST' ? '{}' : undefined });
-    const refused = await asToken('POST', `/api/docs/${id}/varro/start`);
-    assert.equal(refused.status, 403);
-    assert.match((await refused.json()).error, /cannot do this|in the browser/);
+    const press = (token) => fetch(`${s.base}/api/docs/${id}/varro/start`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: s.base }, body: '{}' });
+    const agent = await press(await deviceToken(s.base, owner, 'agent:Atlas'));
+    assert.deepEqual([agent.status, (await agent.json()).error], [403, 'an agent sign-in cannot do this']);
+    // A commenter's own terminal sign-in passes the agent allow-list, so only the route's own check stops it.
+    const terminal = await press(await deviceToken(s.base, commenter));
+    assert.equal(terminal.status, 403);
+    assert.match((await terminal.json()).error, /do this in the browser/);
     assert.equal(provider.calls.length, 0);
     const go = await commenter.post(`/api/docs/${id}/varro/start`);
     assert.deepEqual([go.status, go.body.started], [200, 1]);

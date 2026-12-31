@@ -70,7 +70,8 @@ export async function startScratch({ seed = true, frameDomain = '', geckoFrom = 
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+/** What `npm run try` does: start the scratch server and print how to use it. Exported so a launcher can run it from here without a file argument. */
+export async function main() {
   const { guard } = await import('./guard.js');
   if (guard()) process.exit(1);
   // The model key comes from the environment and nowhere else. The server's own allowance is 9 euros unless HERC_VARRO_SERVER_CAP_EUR says otherwise; full text is kept in the ledger so a try can be read back.
@@ -89,3 +90,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const end = async () => { if (ending) return; ending = true; await s.stop(); console.log('Stopped; scratch data removed.'); process.exit(0); };
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, end);
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

@@ -14,7 +14,7 @@ export function standInProvider(script = [], { name = 'standin', endpointFactor 
       let step = next(req, n);
       if (typeof step === 'function') step = step(req, n);
       if (!step) throw new Error(`stand-in provider: no scripted answer for call ${n + 1}`);
-      if (step.error) throw new ProviderError(step.error, { status: step.status ?? null });
+      if (step.error) throw Object.assign(new ProviderError(step.error, { status: step.status ?? null }), { usage: step.usage ?? null });
       const message = step.message ?? (step.json ? JSON.stringify(step.json) : '');
       return {
         message, toolCalls: step.toolCalls ?? [], json: step.json ?? null, model: step.model ?? req.model, latencyMs: step.latencyMs ?? 1, requestId: step.requestId ?? `standin-${n + 1}`,

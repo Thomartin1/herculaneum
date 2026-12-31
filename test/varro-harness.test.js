@@ -19,7 +19,7 @@ const SMALL = 'mistral-small-2603';
 const LARGE = 'mistral-large-4-0';
 const NOW = Date.parse('2027-01-15T10:00:00Z');
 const ctx = { docId: 'd1', workspaceId: 'w1', requester: 'ana', threadId: 'c1', jobId: 'j1' };
-// About 6 065 characters sent (the message plus its JSON wrapper), at 2 per token: 3 033 in. Worst case on Small 4, EU endpoint, 1 000 out: ceil((3033 x 0.1275 + 1000 x 0.51) x 1.1) = 985 micro-euros.
+// 6 044 characters sent (the message plus its JSON wrapper), at 2 per token: 3 022 in. Worst case on Small 4, EU endpoint, 1 000 out: ceil((3022 x 0.1275 + 1000 x 0.51) x 1.1) = 985 micro-euros.
 const call = (o = {}) => ({ step: 'edit', promptVersion: 'varro-edit@1', model: SMALL, system: 's', messages: [{ role: 'user', content: 'x'.repeat(6000) }], maxTokens: 1000, timeoutMs: 5000, ...o });
 const answer = (inn = 3000, out = 500) => ({ json: { ok: true }, usage: { in: inn, out, cachedIn: 0 } });
 
@@ -184,6 +184,15 @@ test('a timed-out call is counted at its worst case, so that the caps do not und
   assert.equal(rows(store)[0].cost_micro, 985);
   await assert.rejects(req.complete(call()), { kind: 'timeout' });
   assert.equal((await refusedBy(req.complete(call()))).layer, 'page-month', 'two timeouts used 1 970 of the 2 500; a third could cross it');
+});
+
+test('an answer that cannot be read is still counted: at the usage the provider reported, else at the worst case', async () => {
+  const { h, store } = make({ script: [{ error: 'bad-output', usage: { in: 3000, out: 1000, cachedIn: 0 } }, { error: 'bad-output' }] });
+  const req = begin(h);
+  await assert.rejects(req.complete(call()), { kind: 'bad-output' });
+  await assert.rejects(req.complete(call()), { kind: 'bad-output' });
+  // (3000 x 0.1275 + 1000 x 0.51) x 1.1 = 981.75, rounded up; then the worst case when no usage came back
+  assert.deepEqual(rows(store).map((r) => [r.outcome, r.tokens_out, r.cost_micro]), [['error:bad-output', 1000, 982], ['error:bad-output', 0, 985]]);
 });
 
 test('a 402 pauses Varro for the month and the operator can lift it; a 429 gets one retry after a back-off, then fails', async () => {

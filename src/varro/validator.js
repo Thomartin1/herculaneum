@@ -51,10 +51,11 @@ function classicScripts(html) {
  */
 export async function scriptProblem(before, after) {
   const was = classicScripts(before), now = classicScripts(after);
-  let changed = false;
+  // Removing a script or moving one is a change too: it can leave a later script without the names it uses.
+  const order = (m) => JSON.stringify([...m]);
+  let changed = order(was) !== order(now);
   for (const [id, code] of now) {
     if (was.get(id) === code) continue;
-    changed = true;
     try { new vm.Script(code, { filename: 'varro-script' }); } catch (e) { return `the script ${id} no longer parses: ${String(e.message).slice(0, 120)}`; }
   }
   return changed ? loadProblem([...was.values()], [...now.values()]) : null;

@@ -2,7 +2,8 @@
 // breaks the page when it opens. A parse check cannot see it: `const x = $$(...)` above `const $$ = ...` parses, and throws as the page loads.
 // The engine has no browser objects and no way out: the page's DOM is stood in for by a forgiving object that never throws, so only the
 // script's own mistakes (an undefined name, a name used before its declaration, a bad call on its own values) show. Nothing from this process
-// is passed in, no timer runs, and a script that runs longer than a second or allocates more than 64 MB is stopped.
+// is passed in, no timer runs, the whole run (every script and the load callbacks) gets one second, and the engine's memory cannot grow past 64 MB.
+// It runs on the server's one thread, so a check costs at most that second; the page as it was before an edit is checked once and remembered.
 
 const BUDGET_MS = 1000;
 const MEMORY_BYTES = 64 * 1024 * 1024;
@@ -51,8 +52,10 @@ globalThis.__fireLoads = () => { const out = []; for (const f of loads.splice(0)
 let engine = null;
 async function quickjs() {
   if (!engine) {
-    const [{ newQuickJSWASMModuleFromVariant }, { default: variant }] = await Promise.all([import('quickjs-emscripten-core'), import('@jitl/quickjs-singlefile-browser-release-sync')]);
-    engine = await newQuickJSWASMModuleFromVariant(variant);
+    const [{ newQuickJSWASMModuleFromVariant, newVariant }, { default: variant }] = await Promise.all([import('quickjs-emscripten-core'), import('@jitl/quickjs-singlefile-browser-release-sync')]);
+    // QuickJS's own memory limit counts no allocation in this build (decision 0036), so the cap is the WebAssembly memory itself: past it an allocation fails inside the engine.
+    const memory = new WebAssembly.Memory({ initial: 256, maximum: MEMORY_BYTES / 65536 });
+    engine = await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmMemory: memory }));
   }
   return engine;
 }
@@ -61,27 +64,24 @@ async function quickjs() {
 export async function loadErrors(scripts) {
   const Q = await quickjs();
   const rt = Q.newRuntime();
-  rt.setMemoryLimit(MEMORY_BYTES);
   rt.setMaxStackSize(STACK_BYTES);
-  let deadline = Infinity, stopped = false;
+  const deadline = Date.now() + BUDGET_MS; // one budget for the prelude, every script and the load callbacks together
+  let stopped = false;
   rt.setInterruptHandler(() => { if (Date.now() > deadline) { stopped = true; return true; } return false; });
   const vm = rt.newContext();
   const errors = [];
   const text = (h) => { const e = vm.dump(h); return e && e.name ? `${e.name}: ${e.message}` : JSON.stringify(e); };
   try {
-    deadline = Date.now() + BUDGET_MS;
     const p = vm.evalCode(PRELUDE, 'prelude.js');
     if (p.error) { p.error.dispose(); throw new Error('the load check could not start'); }
     p.value.dispose();
     for (const code of scripts) {
-      deadline = Date.now() + BUDGET_MS;
-      const r = vm.evalCode(code, 'script.js');
+        const r = vm.evalCode(code, 'script.js');
       if (r.error) { errors.push(text(r.error).slice(0, 200)); r.error.dispose(); } else r.value.dispose();
       if (stopped) break;
     }
     if (!stopped) {
-      deadline = Date.now() + BUDGET_MS;
-      const r = vm.evalCode('__fireLoads()', 'loads.js');
+        const r = vm.evalCode('__fireLoads()', 'loads.js');
       if (r.value) { errors.push(...JSON.parse(vm.getString(r.value)).map((m) => m.slice(0, 200))); r.value.dispose(); } else r.error.dispose();
     }
   } finally {
@@ -91,9 +91,19 @@ export async function loadErrors(scripts) {
   return { errors, stopped };
 }
 
+const remembered = new Map(); // before-page result by its scripts; the same page is checked again for every revision, attempt and refresh
+async function loadErrorsOnce(scripts) {
+  const key = JSON.stringify(scripts);
+  if (!remembered.has(key)) {
+    remembered.set(key, await loadErrors(scripts));
+    if (remembered.size > 20) remembered.delete(remembered.keys().next().value);
+  }
+  return remembered.get(key);
+}
+
 /** The first error an edit adds to loading the page, as a message for the editor, or null. An error the page already had before the edit is not the edit's. */
 export async function loadProblem(beforeScripts, afterScripts) {
-  const was = await loadErrors(beforeScripts);
+  const was = await loadErrorsOnce(beforeScripts);
   const now = await loadErrors(afterScripts);
   const fresh = now.errors.find((e) => !was.errors.includes(e));
   if (fresh) return `after this edit the page's scripts fail when the page loads (${fresh}); a name must be declared before the code that uses it runs`;

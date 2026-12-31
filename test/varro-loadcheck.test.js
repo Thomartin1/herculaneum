@@ -104,3 +104,55 @@ test('a refresh that would break the page is sent back like a fresh edit, and th
   assert.match(calls[1].messages.at(-1).content, /\$\$ is not initialized/);
   assert.equal(v.engine.listProposals(v.doc.id)[0].ops[0].replace, 'Dispatch centre');
 });
+
+// Reviewer findings on the first version of the check: one budget for a whole run, a real memory cap, items a refresh drops, and edits that remove or move a script.
+test('many slow scripts share one second: the run is stopped and refused, not stretched to a second each', async () => {
+  const slow = '{ const t = Date.now(); while (Date.now() - t < 400) {} }';
+  const start = Date.now();
+  const many = [SCRIPT, slow, slow, slow, slow, slow].map((s, i) => `<script data-b="b${20 + i}">${s}</script>`).join('');
+  const problem = await scriptProblem(page(SCRIPT), `<h1>Dispatch</h1>${many}`);
+  assert.match(problem, /more than a second|fail when the page loads/);
+  assert.ok(Date.now() - start < 2500, `took ${Date.now() - start} ms`);
+});
+
+test('a script that allocates past the 64 MB cap fails inside the engine, and the next check still runs', async () => {
+  const r = await loadErrors(['const big = new Array(1e7).fill(0);']);
+  assert.match(r.errors.join(), /out of memory|InternalError/i);
+  assert.deepEqual((await loadErrors([SCRIPT])).errors, []);
+});
+
+test('removing the script that declares a name, or moving a script above it, is refused', async () => {
+  const two = (a, b) => `${page(a)}<script data-b="b10">${b}</script>`;
+  const user = "const tabs = $$('nav.tabs [data-view]');";
+  assert.match(await scriptProblem(two(SCRIPT, user), page(user)), /ReferenceError/);
+  const moved = `<h1>Dispatch</h1><script data-b="b10">${user}</script><script data-b="b9">${SCRIPT}</script>`;
+  assert.match(await scriptProblem(two(SCRIPT, user), moved), /ReferenceError/);
+});
+
+test('a refresh that drops one item and breaks the page\'s scripts in another is sent back', async () => {
+  let v, n = 0;
+  const scriptId = () => /<script[^>]*data-b="(b\d+)"/.exec(v.engine.doc(v.doc.id).html)[1];
+  const status = () => /data-b="(b\d+)"[^>]*>--/.exec(v.engine.doc(v.doc.id).html)[1];
+  const refreshed = [
+    () => [{ item: 0, ops: null }, { item: 1, ops: [{ op: 'patch', block: scriptId(), find: "'use strict';", replace: `'use strict';\n${WIRE}` }] }],
+    () => [{ item: 0, ops: null }, { item: 1, ops: [{ op: 'patch', block: status(), find: '--', replace: 'Idle' }] }],
+  ];
+  const edits = [
+    () => [{ op: 'patch', block: v.block('Dispatch'), find: 'Dispatch control room', replace: 'Dispatch centre' }],
+    () => [{ op: 'patch', block: status(), find: '--', replace: 'Quiet' }],
+  ];
+  v = varroEnv({ html: page(SCRIPT), script: (req) => (req.schema?.name === 'refresh' ? { json: { obsolete: null, items: refreshed[n++]() } } : { json: triage() }) });
+  v.engine.autoRefresh = false;
+  const threads = ['Rename the page', 'Say Quiet in the status'].map((body, i) => v.engine.addComment({ docId: v.doc.id, user: 'bob', body, blockId: (i ? status() : v.block('Dispatch')) }).comment.id);
+  const made = v.engine.propose({ docId: v.doc.id, author: 'varro', requester: 'bob', unit: 'the page', intent: 'rename and status', autoAccept: false,
+    items: threads.map((threadId, i) => ({ threadId, title: `Item ${i}`, summary: 'An edit.', ops: edits[i]() })) });
+  assert.ok(made.ok !== false, JSON.stringify(made));
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.equal(p.items.length, 2);
+  assert.ok(v.engine.directEdit({ docId: v.doc.id, user: 'cleo', ops: [{ op: 'patch', block: v.block('Dispatch'), find: 'Dispatch control room', replace: 'Dispatch operations room' }] }).ok);
+  const r = await v.engine.refresh(p.id, { maxAttempts: 1 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const calls = v.provider.calls.filter((c) => c.schema?.name === 'refresh');
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].messages.at(-1).content, /\$\$ is not initialized/);
+});

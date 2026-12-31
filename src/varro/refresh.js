@@ -57,6 +57,6 @@ export async function regenerateVarro({ engine, harness }, { proposal, staleItem
 /** The same load check as a fresh edit gets, on the refreshed ops (and the items left as they were) against the page as it is now. Where the items do not apply to the head at all, the engine's own refresh refuses them. */
 async function scriptsBreak(engine, proposal, items) {
   const ops = new Map(items.map((i) => [String(i.item), i.ops]));
-  const r = engine.dryRunProposal({ docId: proposal.docId, kind: proposal.kind ?? null, unit: proposal.unit, items: proposal.items.map((it, k) => ({ threadId: it.threadId, title: it.title, summary: it.summary, ops: ops.get(String(k)) ?? it.ops ?? [] })).filter((it) => it.ops.length) });
+  const r = engine.dryRunProposal({ docId: proposal.docId, kind: proposal.kind ?? null, unit: proposal.unit, items: proposal.items.map((it, k) => ({ threadId: it.threadId, title: it.title, summary: it.summary, ops: ops.has(String(k)) ? ops.get(String(k)) ?? [] : it.ops ?? [] })).filter((it) => it.ops.length) });
   return r.ok ? scriptProblem(r.before, r.after) : null;
 }

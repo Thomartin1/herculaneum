@@ -16,10 +16,11 @@ const CHROME_SHARDS = {
   'chrome-b': ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js'],
 };
 const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/look.test.js', 'browser/framedomain.test.js'];
-// The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them. WebKit runs
-// each of them alone, after its other files: beside two other WebKits on GitHub's 4-processor runner, a frame came every 60 to 225 ms
-// during focus mode and the page drew nothing for up to 0.9 s as a revision swapped in, so a move could end with too few frames drawn
-// to read it (the glow drawn for 1.9 s once); alone, the glow was drawn on 141 to 147 frames in every one of 24 runs (decision 0032).
+// The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them. On Linux
+// WebKit runs each of them alone, after its other files: beside two other WebKits on GitHub's 4-processor runner, a frame came every 60
+// to 225 ms during focus mode and the page drew nothing for up to 0.9 s as a revision swapped in, so a move could end with too few frames
+// drawn to read it (the glow drawn for 1.9 s once); alone, the glow was drawn on 141 to 147 frames in every one of 104 runs (decision 0032).
+// A Mac's WebKit showed no such gaps, and running them alone there adds almost 3 minutes.
 const READS_MOVES = ['browser/motions.test.js', 'browser/extra.test.js'];
 // The runner's journeys (browser/runner.test.js) are for the browsers that run documents in it, so Chrome does not have them.
 const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: [...JOURNEYS, 'browser/firefox-native.test.js', 'browser/runner.test.js'], webkit: [...JOURNEYS, 'browser/runner.test.js'] };
@@ -90,7 +91,7 @@ for (const [engine, list] of plan) {
   if (engine !== 'chrome') console.log(`\njourneys in ${engine}`);
   if (engine === 'webkit' && list.some((f) => READS_MOVES.includes(f))) await warmWebKit();
   const env = engine === 'chrome' ? {} : { HERC_BROWSER: engine };
-  const alone = engine === 'webkit' ? list.filter((f) => READS_MOVES.includes(f)) : [];
+  const alone = engine === 'webkit' && process.platform === 'linux' ? list.filter((f) => READS_MOVES.includes(f)) : [];
   const together = list.filter((f) => !alone.includes(f));
   for (const files of [together, ...alone.map((f) => [f])]) {
     if (files.length === 0) continue;

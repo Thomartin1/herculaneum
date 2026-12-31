@@ -200,13 +200,13 @@ test('a revision shows one checkmark per comment, previews the ticked ones, and 
 test('an agent\'s revision reads AI-addressed, a person resolves it, and resolved comments leave the open list until a reply', needsClicks, async () => {
   const { doc, colourItem, optionItem } = await orbitDoc('journey: ai-addressed');
   const { page, context } = await openAs('owner@bench.test', doc);
-  const as = await signInAgent(page, 'Varro');
+  const as = await signInAgent(page, 'Atlas');
   const made = await as.post(`/api/docs/${doc}/proposals`, { unit: 'The simulation', intent: 'Answer the review', items: [colourItem, optionItem] });
   assert.equal(made.status, 201);
   await page.goto(`${scratch.base}/d/${doc}`);
   await page.getByRole('button', { name: /^proposals/ }).click();
   const card = page.locator('.card', { hasText: 'The simulation' });
-  await card.getByText('Varro (agent), for Owner').waitFor({ timeout: 15000 });
+  await card.getByText('Atlas (agent), for Owner').waitFor({ timeout: 15000 });
   assert.equal((await as.post(`/api/proposals/${made.body.proposal.id}/accept`, {})).status, 403);
   await card.getByRole('button', { name: 'Accept 2 of 2' }).click();
   await page.getByRole('button', { name: /^comments/ }).click();
@@ -231,13 +231,13 @@ test('an agent\'s revision reads AI-addressed, a person resolves it, and resolve
 });
 
 // Agent sign-in (backlog F27).
-test('the approval page names the agent and what it may do; once approved, its comment shows as "Varro (agent), for Owner" and cannot be accepted by it', needsClicks, async () => {
+test('the approval page names the agent and what it may do; once approved, its comment shows as "Atlas (agent), for Owner" and cannot be accepted by it', needsClicks, async () => {
   const doc = await newDoc('journey: agent sign-in');
   const { page, frame, context } = await openAs('owner@bench.test', doc);
   const post = (p, body, headers = {}) => fetch(scratch.base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
-  const code = (await post('/api/auth/device/code', { client_id: 'herc-cli', scope: 'agent:Varro' })).body;
+  const code = (await post('/api/auth/device/code', { client_id: 'herc-cli', scope: 'agent:Atlas' })).body;
   await page.goto(`${scratch.base}/device?user_code=${code.user_code}`);
-  await page.getByText('Varro (agent), for Owner', { exact: false }).waitFor(WAIT);
+  await page.getByText('Atlas (agent), for Owner', { exact: false }).waitFor(WAIT);
   await page.getByText('never accept or reject proposals', { exact: false }).waitFor(WAIT);
   await page.getByRole('button', { name: 'Approve' }).click();
   await page.getByText('Connected.').waitFor(WAIT);
@@ -249,9 +249,9 @@ test('the approval page names the agent and what it may do; once approved, its c
   assert.equal((await post(`/api/proposals/${prop.body.proposal.id}/accept`, {}, as)).status, 403);
   await page.goto(`${scratch.base}/d/${doc}`);
   await page.getByRole('button', { name: /^comments/ }).click();
-  await page.locator('.card', { hasText: 'Checked the figures against the source.' }).getByText('Varro (agent), for Owner').waitFor(WAIT);
+  await page.locator('.card', { hasText: 'Checked the figures against the source.' }).getByText('Atlas (agent), for Owner').waitFor(WAIT);
   await page.getByRole('button', { name: /^proposals/ }).click();
-  await page.getByText('Varro (agent), for Owner', { exact: false }).first().waitFor({ timeout: 15000 });
+  await page.getByText('Atlas (agent), for Owner', { exact: false }).first().waitFor({ timeout: 15000 });
   await context.close();
 });
 

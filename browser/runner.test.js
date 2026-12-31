@@ -208,6 +208,27 @@ test('a script that asks for far more than 256 MB runs out of memory inside the 
   }
 });
 
+test('a page that redraws a long list on every frame keeps animating, and its engine memory stops growing (it once filled the 256 MB ceiling and froze)', { skip }, async () => {
+  // Every redraw replaces 400 nodes. Kept for good, they filled the engine's memory in minutes and its timers stopped; forgotten once gone, memory levels off.
+  const script = `<!doctype html><p id="n">0</p><ul id="l"></ul><script>var n = 0, l = document.getElementById("l"), p = document.getElementById("n");
+    (function tick() { var h = ""; for (var i = 0; i < 400; i++) h += "<li><b>" + i + "</b> row " + n + "</li>"; l.innerHTML = h; p.textContent = String(++n); requestAnimationFrame(tick); })();</script>`;
+  const { page, frame, context } = await open(await newDoc('runner: redraw', script));
+  const read = async () => ({ n: Number(await frame.locator('#n').innerText()), heap: await frame.evaluate(() => window.hercRunner.heapBytes) });
+  await frame.locator('#n').filter({ hasText: /^[1-9]/ }).waitFor(WAIT);
+  const first = await read();
+  await page.waitForTimeout(20000);
+  const mid = await read();
+  await page.waitForTimeout(20000);
+  const last = await read();
+  assert.ok(last.n > mid.n && mid.n > first.n, `the page kept animating: ${first.n}, ${mid.n}, ${last.n}`);
+  assert.ok(last.heap <= 96 * 1024 * 1024, `the engine's memory stayed bounded: ${last.heap}`);
+  assert.equal(last.heap, mid.heap, 'and stopped growing');
+  const r = await runnerOf(frame);
+  assert.deepEqual(r.errors, []);
+  assert.equal(await page.locator('#scriptstopped').count(), 0);
+  await context.close();
+});
+
 test('a script that reads a huge canvas back gets blank data, a small one its pixels, and the error list stays short', { skip }, async () => {
   const doc = await newDoc('runner: canvas read', '<!doctype html><canvas id="c" width="2000" height="2000"></canvas><p id="a">x</p><script>var x = document.getElementById("c").getContext("2d"); x.fillStyle = "#ff0000"; x.fillRect(0, 0, 2000, 2000); var small = x.getImageData(0, 0, 10, 10).data[0], big = x.getImageData(0, 0, 2000, 2000).data[0]; document.getElementById("a").textContent = "read: " + small + " " + big; for (var i = 0; i < 500; i++) setTimeout(function () { throw new Error("e"); }, 0);</script>');
   const { page, frame, context } = await open(doc);

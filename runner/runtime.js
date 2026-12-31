@@ -284,8 +284,10 @@ export function start(env) {
     else { const ns = mathOf(n) ? 2 : NS[n.namespaceURI] ?? (n.ownerSVGElement || (n.parentNode && n.parentNode.namespaceURI === 'http://www.w3.org/2000/svg') ? 1 : 0); ops.push(['create', id, ns, n.localName]); sent.set(id, { attrs: new Map(), kids: '', data: undefined }); }
     return id;
   }
+  let reached = null; // the ids this flush's walk met
   function diff(n) {
     const id = ensure(n);
+    if (reached) reached.add(id);
     const s = sent.get(id);
     if (n.nodeType === 3 || n.nodeType === 8) { if (n.nodeType === 3 && n.data !== s.data) { s.data = n.data; ops.push(['data', id, n.data]); } return id; }
     if (n.attributes) {
@@ -305,10 +307,17 @@ export function start(env) {
   function flush() {
     flushQueued = false;
     ops = [];
-    try { diff(document.documentElement); } catch (e) { report('flush', e); }
+    reached = new Set([-1]);
+    let walked = false;
+    try { diff(document.documentElement); walked = true; } catch (e) { report('flush', e); }
+    // A node the walk no longer meets is gone from the page: forgetting it here and in the guard lets both free it. A walk that failed halfway proves nothing, so it forgets nothing.
+    const gone = [];
+    if (walked) for (const [id, n] of byId) if (!reached.has(id)) { byId.delete(id); sent.delete(id); metrics.delete(id); idOf.delete(n); gone.push(id); }
+    reached = null;
+    if (gone.length) ops.push(['drop', gone]);
     if (sync) env.flushCanvases && env.flushCanvases();
     if (ops.length) { stats.flushes++; stats.ops += ops.length; post({ t: 'patch', ops }); }
-    if (!sync) for (const c of canvases) { const s = canvasOf.get(c); if (s && s.dirty) s.send(idOf.get(c)); }
+    if (!sync) for (const c of canvases) { const s = canvasOf.get(c); if (s && s.dirty && idOf.has(c)) s.send(idOf.get(c)); }
   }
   function flushSoon() { if (!flushQueued) { flushQueued = true; Promise.resolve().then(flush); } }
   // Every piece of the document's code runs inside a turn; the page gets the differences at its end.

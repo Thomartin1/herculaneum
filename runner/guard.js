@@ -212,6 +212,16 @@ export function makeGuard(doc, { foreign, log }) {
       else if (k === 'data') { const n = nodes.get(id); if (n && n.nodeType === 3) { if (n.parentNode && n.parentNode.localName === 'style' && cssAddressRefused([...n.parentNode.childNodes].map((c) => (c === n ? String(a) : c.nodeType === 3 ? c.data : '')).join(''))) refuse('style text', 'outside address'); else n.data = String(a); } }
       else if (k === 'children') children(id, a);
       else if (k === 'shadow') shadow(id, a);
+      else if (k === 'drop' && Array.isArray(id)) drop(id);
+    }
+  }
+  /** The runtime forgot these ids: the guard forgets a node only once it is out of the page, so the runtime can never detach one that shows. */
+  function drop(list) {
+    for (const d of list) {
+      const n = nodes.get(d);
+      if (n && n.isConnected) continue;
+      nodes.delete(d);
+      if (n) ids.delete(n);
     }
   }
   /** A canvas the document draws on: only an allowed <canvas> the mirror made or found. */

@@ -12,6 +12,7 @@ import { hashPassword } from './passwords.js';
 import { createMailer } from './mail.js';
 import { eraseAccount } from './erase.js';
 import { TERMS_VERSION } from './settings.js';
+import { Ledger, nextUtcMonth, utcMonthStart } from './varro/ledger.js';
 
 const FILES = ['herculaneum.db', 'auth.db'];
 const LEGAL_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'legal');
@@ -27,6 +28,8 @@ admin reports                       pages reported by anyone (also mailed to the
 admin takedown <doc> <reason>       kill a document's link, refuse new ones and email its owners the reason | admin allow-link <doc>
 admin suspend <email>               sign them out, refuse them, kill the links of their documents | admin unsuspend <email>
 admin terms-notice [--send]         email each account that accepted an earlier version of the terms, once: what changed (legal/changes/<version>.txt) and the link; without --send it only shows who and the mail
+admin varro-usage [--month YYYY-MM] what Varro cost this month (UTC), in euros: the server's total, then per page, person and workspace, from the ledger
+admin varro-cap <workspace> <euros> set a workspace's monthly Varro allowance (never above the server's, HERC_VARRO_SERVER_CAP_EUR) | admin varro-resume lifts the pause a Mistral 402 caused
 admin backup <folder>               a consistent copy, safe while the server runs
 admin restore <backup> --yes        replace the data with a backup; stop the server first
 admin check                         replay every document against its history
@@ -90,6 +93,32 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
     const port = Number(env.PORT ?? 4180);
     if (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) throw new Error(`a server is answering on port ${port}: stop it first`);
     const r = restore(dataDir, path.resolve(a)); out(r); if (r.bad.length) process.exitCode = 2; return;
+  }
+  if (cmd === 'varro-usage' || cmd === 'varro-cap' || cmd === 'varro-resume') {
+    const store = new SqliteStore(env.HERC_DB ?? path.join(dataDir, FILES[0]));
+    try {
+      if (cmd === 'varro-resume') { store.setSetting('varro.paused_until', '0'); return out('Varro is no longer paused'); }
+      if (cmd === 'varro-cap') {
+        const eur = Number(rest[0]);
+        if (!a || !store.getWorkspace(a)) throw new Error(`varro-cap needs a workspace id that exists`);
+        if (!Number.isFinite(eur) || eur < 0) throw new Error('varro-cap needs an amount in euros, such as 10');
+        store.setWorkspaceSetting(a, 'varro.cap_eur', eur);
+        return out(`workspace ${a}: Varro may spend up to ${eur} euros a month (never more than the server's cap)`);
+      }
+      const at = Date.now();
+      const args = [a, ...rest];
+      const at_ = args.indexOf('--month');
+      let from = utcMonthStart(at);
+      if (at_ >= 0) {
+        const month = args[at_ + 1];
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '')) throw new Error('--month needs a month such as 2027-01');
+        from = Date.parse(`${month}-01T00:00:00Z`);
+      }
+      const r = new Ledger(store).report(from, nextUtcMonth(from));
+      const eur = (m) => Math.round(m) / 1_000_000;
+      const rows = (xs) => xs.map(({ cost_micro, ...x }) => ({ ...x, euros: eur(cost_micro) }));
+      return out({ month: new Date(from).toISOString().slice(0, 7), total: { calls: r.total.calls, refused: r.total.refused, euros: eur(r.total.cost_micro) }, pages: rows(r.pages), people: rows(r.people), workspaces: rows(r.workspaces) });
+    } finally { store.close(); }
   }
   if (!['add-user', 'reset-password', 'erase-user', 'deny', 'users', 'restore-doc', 'purge', 'deleted', 'reports', 'takedown', 'allow-link', 'suspend', 'unsuspend', 'terms-notice'].includes(cmd)) return out(usage);
 

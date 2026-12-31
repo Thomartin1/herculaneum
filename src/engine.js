@@ -20,6 +20,7 @@ import { SqliteStore, auditHash, AUDIT_GENESIS } from './store.js';
 import { inverseOps, withAlt, withoutAlt } from './revert.js';
 import { parseDoc, serializeDoc, assignIds, indexBlocks, walk, textOf, getAttr } from './blocks.js';
 import { touchesActive, activeChanges } from './active.js';
+import { PUBLIC_ERROR_REPLY } from './varro/provider.js';
 
 export const ROLE_RANK = { viewer: 0, commenter: 1, editor: 2, owner: 3 };
 const DEFAULT_POLICY = { editorsCanStructure: true, smallMaxBlocks: 3, autoAcceptKinds: [], kindRules: {} };
@@ -1381,7 +1382,7 @@ export class Engine {
         doc: { id: doc.id, title: doc.title, rev: doc.rev, html: doc.html }, thread: thread.map((x) => ({ id: x.id, author: x.author, body: x.body })),
         comment: { id: c.id, author: c.author, body: c.body }, anchor: root.anchor, block, agent, openRevisions: revisions, openProposal: open && { id: open.id, unit: open.unit, intent: open.intent, items: open.items && this._withOps(open), ops: open.ops },
       });
-    } catch (e) { say(`I couldn't work on this: ${String(e.message ?? e).slice(0, 200)}`); return; }
+    } catch (e) { console.error(`varro: the comment responder failed: ${String(e?.message ?? e).slice(0, 200)}`); say(PUBLIC_ERROR_REPLY); return; } // a provider's own words never reach a thread
     if (out?.ops || out?.items) {
       let r;
       const items = out.items?.map((it) => ({ threadId: root.id, ...it }));

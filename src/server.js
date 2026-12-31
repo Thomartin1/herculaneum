@@ -8,6 +8,7 @@ import { timingSafeEqual, randomBytes } from 'node:crypto';
 import { Engine, ROLE_RANK } from './engine.js';
 import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
+import { varroEnabled } from './varro/harness.js';
 import { OpError } from './ops.js';
 import { ASSETS, PUBLIC_ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
@@ -741,7 +742,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const dataDir = path.resolve(process.env.HERC_DATA ?? '.herculaneum');
   const dbFile = process.env.HERC_DB ?? path.join(dataDir, 'herculaneum.db');
   const legacyFile = process.env.HERC_STATE ?? path.join(dataDir, 'state.json');
-  const key = !!process.env.ANTHROPIC_API_KEY;
+  const key = !!process.env.ANTHROPIC_API_KEY && varroEnabled(); // HERC_VARRO=off switches Varro's hooks off whatever keys are set
   try {
     fs.mkdirSync(path.dirname(dbFile), { recursive: true });
     const settings = serverSettings();

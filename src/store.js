@@ -95,6 +95,19 @@ const MIGRATIONS = [
   // 6: documents hidden by an account deletion keep a keyed fingerprint of the owner's address (until purged), so that an
   // erasure request can still find them once the account, and so the address, is gone.
   `ALTER TABLE deleted_docs ADD COLUMN owner_fp TEXT; CREATE INDEX deleted_docs_fp ON deleted_docs (owner_fp) WHERE owner_fp IS NOT NULL;`,
+  // 7: Varro's ledger and traces (src/varro/ledger.js). The ledger holds counts and ids, never page text; a trace holds text only on a local server.
+  `CREATE TABLE varro_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, doc_id TEXT, workspace_id TEXT, requester TEXT, thread_id TEXT, job_id TEXT, req TEXT,
+     step TEXT NOT NULL, model TEXT NOT NULL, tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, tokens_cached INTEGER NOT NULL DEFAULT 0,
+     cost_micro INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL, prompt_version TEXT, request_id TEXT, latency_ms INTEGER);
+   CREATE INDEX varro_usage_at ON varro_usage (at);
+   CREATE INDEX varro_usage_doc ON varro_usage (doc_id, at);
+   CREATE INDEX varro_usage_who ON varro_usage (requester, at);
+   CREATE INDEX varro_usage_ws ON varro_usage (workspace_id, at);
+   CREATE TABLE varro_trace (id INTEGER PRIMARY KEY AUTOINCREMENT, usage_id INTEGER, at INTEGER NOT NULL, doc_id TEXT, job_id TEXT, item TEXT, step TEXT NOT NULL,
+     prompt_version TEXT, tool_calls INTEGER NOT NULL DEFAULT 0, tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, latency_ms INTEGER,
+     verdict TEXT, outcome TEXT, messages TEXT, answer TEXT, tools TEXT);
+   CREATE INDEX varro_trace_job ON varro_trace (job_id, item);
+   CREATE INDEX varro_trace_doc ON varro_trace (doc_id);`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -188,6 +201,9 @@ export class SqliteStore {
     return alias;
   }
 
+  /** A setting of one workspace (Varro's cap, and later its switch), kept in the same table as the server's. */
+  getWorkspaceSetting(workspaceId, k) { return this.q('SELECT v FROM kv WHERE k = ?').get(`wsetting.${workspaceId}.${k}`)?.v ?? null; }
+  setWorkspaceSetting(workspaceId, k, v) { this.q('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(`wsetting.${workspaceId}.${k}`, String(v)); }
   getSetting(k) { return this.q('SELECT v FROM kv WHERE k = ?').get(`setting.${k}`)?.v ?? null; }
   setSetting(k, v) { this.q('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(`setting.${k}`, v); }
 
@@ -324,7 +340,7 @@ export class SqliteStore {
       run('DELETE FROM assets WHERE hash IN (SELECT hash FROM doc_assets WHERE doc_id = ?) AND hash NOT IN (SELECT hash FROM doc_assets WHERE doc_id <> ?)', docId, docId);
       for (const t of ['documents WHERE id', 'revisions WHERE doc_id', 'keyframes WHERE doc_id', 'proposals WHERE doc_id', 'comments WHERE doc_id', 'invites WHERE doc_id', 'doc_props WHERE doc_id',
         'notifications WHERE doc_id', 'tombstones WHERE doc_id', 'lineage WHERE doc_id', 'audit WHERE doc_id', 'doc_members WHERE doc_id', 'doc_text WHERE doc_id', 'doc_assets WHERE doc_id',
-        'takedowns WHERE doc_id', 'reports WHERE doc_id']) run(`DELETE FROM ${t} = ?`, docId);
+        'takedowns WHERE doc_id', 'reports WHERE doc_id', 'varro_trace WHERE doc_id']) run(`DELETE FROM ${t} = ?`, docId);
       this.db.exec(`CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
         CREATE TRIGGER revisions_no_delete BEFORE DELETE ON revisions BEGIN SELECT RAISE(ABORT, 'revisions are append-only'); END;`);
       this.q('INSERT INTO deleted_docs (doc_id, at, by, purged_at) VALUES (?, ?, ?, ?) ON CONFLICT(doc_id) DO UPDATE SET purged_at = excluded.purged_at, owner_fp = NULL').run(docId, at, by, at);

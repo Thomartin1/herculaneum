@@ -28,7 +28,7 @@ export async function signIn(base, email, name) {
 }
 
 /** Starts the scratch server. `frameDomain` (a name that is another site than 127.0.0.1, such as `localhost`) serves the documents' frames from it, on the same port. Resolves { base, port, dir, people, docs, signIn(email), stop() }; `stop` closes it and removes the data. */
-export async function startScratch({ seed = true, frameDomain = '', geckoFrom = undefined, varroEnv = {} } = {}) {
+export async function startScratch({ seed = true, frameDomain = '', geckoFrom = undefined, varroEnv = {}, varroOn = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-try-'));
   let app;
   try {
@@ -55,13 +55,14 @@ export async function startScratch({ seed = true, frameDomain = '', geckoFrom = 
     }
     // Varro is off in every workspace until switched on; the scratch pages all sit in the owner's own workspace.
     const workspace = docs.length ? ((await (await signIn(base, PEOPLE[0].email, PEOPLE[0].name)).get('/api/docs')).body ?? []).find((d) => d.id === docs[0].id)?.workspace ?? null : null;
+    if (varroOn && app.varro && workspace) app.engine.store.setVarroWorkspace(workspace, { enabled: true });
     let stopped = false;
     const stop = async () => {
       if (stopped) return; stopped = true;
       await new Promise((r) => { app.server.close(r); app.server.closeAllConnections(); });
       fs.rmSync(dir, { recursive: true, force: true });
     };
-    return { base, port: app.port, dir, frameDomain, workspace, people: PEOPLE, docs, signIn: (email, name) => signIn(base, email, name), stop };
+    return { base, port: app.port, dir, frameDomain, workspace, varroOn: !!(varroOn && app.varro && workspace), people: PEOPLE, docs, signIn: (email, name) => signIn(base, email, name), stop };
   } catch (e) {
     app?.server.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -72,18 +73,17 @@ export async function startScratch({ seed = true, frameDomain = '', geckoFrom = 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { guard } = await import('./guard.js');
   if (guard()) process.exit(1);
-  // The model key and the server's own allowance come from the environment; the allowance stays at 10 euros unless set lower.
-  const varroEnv = { MISTRAL_API_KEY: process.env.MISTRAL_API_KEY, HERC_VARRO_PROVIDER: process.env.HERC_VARRO_PROVIDER, HERC_VARRO_SERVER_CAP_EUR: process.env.HERC_VARRO_SERVER_CAP_EUR ?? '10', HERC_VARRO_FULL_TEXT: process.env.HERC_VARRO_FULL_TEXT ?? '1' };
-  const s = await startScratch({ varroEnv });
+  // The model key comes from the environment and nowhere else. The server's own allowance is 9 euros unless HERC_VARRO_SERVER_CAP_EUR says otherwise; full text is kept in the ledger so a try can be read back.
+  const varroEnv = { MISTRAL_API_KEY: process.env.MISTRAL_API_KEY, HERC_VARRO: process.env.HERC_VARRO, HERC_VARRO_PROVIDER: process.env.HERC_VARRO_PROVIDER, HERC_VARRO_SERVER_CAP_EUR: process.env.HERC_VARRO_SERVER_CAP_EUR ?? '9', HERC_VARRO_FULL_TEXT: process.env.HERC_VARRO_FULL_TEXT ?? '1' };
+  const s = await startScratch({ varroEnv, varroOn: true });
   console.log(`\nScratch Herculaneum: ${s.base}/login`);
   console.log('Sign in with any of these (no password; a name is only asked the first time):');
   for (const p of s.people) console.log(`  ${p.role.padEnd(10)} ${p.email}`);
   console.log(`\nThe owner shares ${s.docs.length} documents with the other three: ${s.docs.map((d) => d.file).join(', ')}.`);
-  if (varroEnv.MISTRAL_API_KEY) {
-    console.log(`\nVarro is ready but off. To switch it on for these pages, in another terminal: HERC_DATA='${s.dir}' npm run admin -- varro on ${s.workspace}`);
-    console.log('Then sign in as commenter or editor, open a page, comment on a part and tag @varro (for example "@varro make this sentence shorter"). Its proposal waits for review; nothing applies on its own.');
-    console.log(`The server's Varro allowance for this run is ${varroEnv.HERC_VARRO_SERVER_CAP_EUR} euros.`);
-  } else console.log('\nVarro is off: no MISTRAL_API_KEY in the environment.');
+  if (s.varroOn) {
+    console.log(`\nVarro is on for these pages (workspace ${s.workspace}). Sign in as commenter or editor, open a page, comment on a part and tag @varro, for example "@varro make this sentence shorter".`);
+    console.log(`Its proposal waits for review; nothing applies on its own. The server's Varro allowance for this run is ${varroEnv.HERC_VARRO_SERVER_CAP_EUR} euros.`);
+  } else console.log('\nVarro is off: it needs MISTRAL_API_KEY in the environment, and HERC_VARRO must not be "off".');
   console.log(`Data: ${s.dir} (removed when you stop with Ctrl+C or close the window). Your own data and port ${DEFAULT_PORT} are not used.`);
   let ending = false;
   const end = async () => { if (ending) return; ending = true; await s.stop(); console.log('Stopped; scratch data removed.'); process.exit(0); };

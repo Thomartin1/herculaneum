@@ -23,7 +23,7 @@ export class VarroService {
     engine.varro = this;
     const others = engine.regenerator;
     const regenerator = (args) => (isVarro(args.proposal) ? regenerateVarro(this, args) : others(args));
-    regenerator.handles = (p) => (isVarro(p) ? this.harness.enabled : !!others && (others.handles?.(p) ?? true));
+    regenerator.handles = (p) => (isVarro(p) ? this.harness.enabled && engine.varroMay(p.docId, p.requester) : !!others && (others.handles?.(p) ?? true));
     engine.regenerator = regenerator;
     for (const m of retiringSoon(this.harness.now())) this.log(`varro: model ${m.model} retires on ${m.retires}`);
     return this;

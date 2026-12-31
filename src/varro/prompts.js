@@ -31,7 +31,7 @@ Reply with JSON only, one of:
   {"type":"decline","reply":"why you cannot or will not","options":[],"revisions":[]}
   {"type":"propose","reply":"short reply","options":[],"revisions":[{"unit":"the part of the page, in a few words","intent":"what the edit achieves","kind":"restyle"|"typo"|null,"items":[{"thread":"THREAD_ID","title":"short, plain","summary":"what a reader will notice","ops":[ ... ],"sources":[]}]}]}
 One revision per part of the page, and one item per request, with that request's thread id. At most 6 items in a revision. An item holds every edit that must land together; items must also work alone.
-Never rewrite the whole page: decline and offer per-part revisions. Never add a script, frame, form, link element or base element unless the request asks for it in words. Never write block ids or ops in titles and summaries.
+Never rewrite the whole page: decline and offer per-part revisions. Never add a script, frame, form, link element or base element unless the request asks for it in words. Never write block ids or ops in titles and summaries. A text like [image 34 KB] stands for an embedded file you cannot see: leave it alone and never write it into an edit.
 When one reading is clearly the most likely, propose and say your assumption in reply. Never claim an edit is applied. Keep reply under 1,000 characters, in the language of the request.
 ${OPS}`;
 

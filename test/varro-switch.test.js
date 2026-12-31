@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { varroEnv, byStep, triage, PAGE } from './helpers-varro.js';
+import { varroEnv, byStep, triage, item, proposal, PAGE } from './helpers-varro.js';
 import { SqliteStore } from '../src/store.js';
 import { Engine } from '../src/engine.js';
 import { run } from '../src/admin.js';
@@ -60,11 +60,15 @@ test('the admin command switches a workspace and keeps a page out, and refuses a
   await assert.rejects(admin('varro', 'on', 'no-such-workspace'), /workspace id that exists/);
 });
 
-test('Varro acts as a commenter: it can comment, never edit, accept or share', () => {
-  const v = varroEnv();
-  assert.equal(v.engine._role(v.engine.doc(v.doc.id), 'varro'), 'commenter');
+test('Varro acts as a commenter: it can comment, but cannot edit, accept or share', async () => {
+  const v = varroEnv({ script: byStep({ edit: [() => ({ json: proposal([item(v.engine.listComments(v.doc.id)[0].id, [{ op: 'patch', block: v.block('Revenue'), find: 'twelve', replace: '12' }])]) })] }) });
+  await v.ask('bob', '@varro use digits', { blockId: v.block('Revenue') });
+  const [p] = v.engine.listProposals(v.doc.id);
   const doc = v.engine.doc(v.doc.id);
-  assert.equal(v.engine.canEdit?.(doc, 'varro') ?? false, false);
+  assert.equal(v.engine._role(doc, 'varro'), 'commenter');
+  assert.equal(v.engine.directEdit({ docId: v.doc.id, user: 'varro', ops: [{ op: 'patch', block: v.block('Revenue'), find: 'twelve', replace: '12' }] }).ok, false);
+  assert.equal(v.engine.accept(p.id, 'varro', { seenVersion: p.version }).ok, false);
+  assert.equal(v.engine.listProposals(v.doc.id)[0].status, 'open');
   v.store.setVarroWorkspace(doc.workspaceId, { enabled: false });
   assert.equal(v.engine._role(doc, 'varro'), null);
 });

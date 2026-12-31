@@ -12,10 +12,11 @@ import { opProblem } from './validator.js';
 const REFRESH = z.object({ obsolete: z.string().max(200).nullable(), items: z.array(z.object({ item: z.number().int().min(0), ops: z.array(z.record(z.string(), z.unknown())).min(1).max(50).nullable() }).strict()).max(6) }).strict();
 
 export async function regenerateVarro({ engine, harness }, { proposal, staleItemNumbers, blocks }) {
+  if (!engine.varroMay(proposal.docId, proposal.requester)) throw new Error('Varro may no longer work on this page for the person who asked; the revision waits for a person');
   if (!harness.allowRefresh(proposal.id)) throw new Error('Varro has already refreshed this revision three times today; it waits for a person');
   const doc = engine.doc(proposal.docId);
   const thread = proposal.items?.[0]?.threadId ?? proposal.threadId ?? null;
-  const gate = harness.beginRequest({ docId: proposal.docId, workspaceId: doc.workspaceId, requester: proposal.requester, threadId: thread, jobId: `refresh-${proposal.id}` });
+  const gate = harness.beginRequest({ docId: proposal.docId, workspaceId: doc.workspaceId, requester: proposal.requester, threadId: thread, jobId: `refresh-${proposal.id}`, stillAllowed: () => engine.varroMay(proposal.docId, proposal.requester) });
   if (!gate.ok) throw new Error(`Varro could not refresh this revision (${gate.layer})`);
   if (!proposal.items) throw new Error('only a revision with items can be refreshed by Varro');
   const body = [

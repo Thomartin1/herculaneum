@@ -429,6 +429,8 @@ export class Engine {
   _isAgent(doc, user) { return user === VARRO_ID || !!doc.members[user]?.agent; }
   /** I12: whether Varro may be called on this page (its workspace has it on and the owner did not keep the page out). */
   varroAllowed(doc) { return varroAllowed(this.store, doc); }
+  /** Whether Varro may still work for `user` on this page: the switch and the page's setting, and the person's own right to comment. */
+  varroMay(docId, user) { const doc = this.doc(docId); return !!doc && this.varroAllowed(doc) && this._atLeast(doc, user, 'commenter'); }
   _atLeast(doc, user, role) { const r = this._role(doc, user); return r !== null && ROLE_RANK[r] >= ROLE_RANK[role]; }
 
   // ---------- soft locks (a person has this block open) ----------
@@ -1229,7 +1231,7 @@ export class Engine {
       }
       this._tx(() => {
         p.history.push({ kind: 'refresh', version: p.version, ops: p.ops, ...(p.items ? { items: p.items } : {}), fromRev: p.baseRev, toRev: seenRev, at: this.now() });
-        if (nextItems) p.items = nextItems;
+        if (nextItems) { this.store.keepVarroItems?.(p.id, nextItems.map((n) => p.items.findIndex((o) => o.threadId === n.threadId))); p.items = nextItems; }
         p.ops = ops; p.baseRev = seenRev; p.version += 1; delete p.refreshError;
         const ex = this._expansion(doc, p);
         if (ex) p.expansion = ex; else delete p.expansion;

@@ -62,7 +62,7 @@ export class Harness {
   allowRefresh(proposalId) { return this.enabled && this.rates.ok(`varro:refresh:${proposalId}`, this.caps.refreshPerProposalDay, DAY); }
 
   /** The gate for a new request: the switch, the pause, and the rates. Money is checked at each call. */
-  beginRequest({ docId, workspaceId, requester, threadId = null, jobId = null }) {
+  beginRequest({ docId, workspaceId, requester, threadId = null, jobId = null, stillAllowed = null }) {
     const t = this.now();
     const refuse = (layer, opts) => {
       this.ledger.record({ at: t, docId, workspaceId, requester, threadId, jobId, step: 'gate', model: '-', outcome: `refused:${layer}` });
@@ -73,7 +73,7 @@ export class Harness {
     if (!this.rates.ok(`varro:person-hour:${requester}`, this.caps.personHourCalls, HOUR)) return refuse('person-hour', { silent: this._told('hour', requester, Math.floor(t / HOUR)) });
     if (!this.rates.ok(`varro:page-day:${docId}`, this.caps.pageDayCalls, DAY)) return refuse('page-day');
     if (this.ledger.requestsBy(requester, utcDayStart(t)) >= this.caps.personDayRequests) return refuse('person-day', { silent: this._told('day', requester, utcDayStart(t)) });
-    return { ok: true, request: new Request(this, { docId, workspaceId, requester, threadId, jobId, id: `r${t}-${++this.seq}`, ...this.providerFor({ workspaceId }) }) };
+    return { ok: true, request: new Request(this, { docId, workspaceId, requester, threadId, jobId, id: `r${t}-${++this.seq}`, stillAllowed, ...this.providerFor({ workspaceId }) }) };
   }
 
   /** A person is told once per window (hour or day) that a limit was reached; true when they already were. */
@@ -145,7 +145,7 @@ class Request {
     const t = h.now();
     const base = { at: t, docId: this.docId, workspaceId: this.workspaceId, requester: this.requester, threadId: this.threadId, jobId: this.jobId, req: this.id, step, promptVersion, payer: this.payer };
     const refuse = (layer, opts) => { h.ledger.record({ ...base, model: req.model, outcome: `refused:${layer}` }); throw new CapError(layer, REPLIES[layer], opts); };
-    if (!h.enabled) throw new CapError('off', null);
+    if (!h.enabled || this.stillAllowed?.() === false) throw new CapError('off', null);
     if (h.pausedUntil()) refuse('paused');
     try { usableModel(req.model, { now: t, evaluation: h.evaluation }); } catch (e) { h.log(`varro: ${e.message}`); refuse('model-refused'); }
     if (this.calls >= h.caps.requestCalls) refuse('request-calls');

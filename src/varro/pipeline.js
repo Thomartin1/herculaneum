@@ -82,7 +82,7 @@ export class Pipeline {
     for (const it of items) {
       const role = doc0 && this.engine.roleOf(doc0, it.requester);
       if (!doc0 || !this.engine.varroAllowed(doc0) || !role || role === 'viewer') { results.set(it.threadId, 'off'); continue; }
-      const gate = h.beginRequest({ docId, workspaceId: doc0.workspaceId, requester: it.requester, threadId: it.threadId, jobId });
+      const gate = h.beginRequest({ docId, workspaceId: doc0.workspaceId, requester: it.requester, threadId: it.threadId, jobId, stillAllowed: () => this.engine.varroMay(docId, it.requester) });
       if (!gate.ok) { finish(it, `refused:${gate.layer}`, gate.reply); continue; }
       live.push({ ...it, req: gate.request });
     }
@@ -167,7 +167,7 @@ export class Pipeline {
     if (tokensOf(body) > LIMITS.inputTokens) return { type: 'too-large' };
     const first = items[0];
     const requesters = [...new Set(items.map((i) => i.requester))];
-    const shares = requesters.length > 1 ? items.map((i) => ({ requester: i.requester, weight: 1 })) : null;
+    const shares = requesters.length > 1 ? requesters.map((requester) => ({ requester, weight: items.filter((i) => i.requester === requester).length })) : null;
     const tools = createTools({ engine: this.engine, jobId: job.jobId, itemIds: threads, docId: job.docId, workspaceId: pack.workspaceId, requester: first.requester,
       trace: (t) => h.ledger.trace({ at: h.now(), docId: job.docId, jobId: job.jobId, item: threads.join(','), step: 'edit.tool', ...t }) });
     const messages = [{ role: 'user', content: body }];
@@ -178,6 +178,7 @@ export class Pipeline {
       let res = null;
       for (;;) {
         if (h.now() - job.started > LIMITS.requestMs) throw new ProviderError('timeout');
+        if (!requesters.every((r) => this.engine.varroMay(job.docId, r))) throw new CapError('off', null);
         try {
           res = await first.req.complete({
             step, promptVersion: EDIT_VERSION, model: attempts[n].model, reasoning: attempts[n].reasoning, system: EDIT_SYSTEM, messages, shares,
@@ -232,10 +233,12 @@ export class Pipeline {
         for (const it of rev.items) { done.add(it.thread); finish(byThread.get(it.thread), 'declined', `I couldn't propose that: ${r.message ?? r.reason}`); }
         continue;
       }
+      // Only this job's items get a row: an item kept from an earlier job (the engine can merge into an open proposal) keeps its own.
       (r.proposal.items ?? []).forEach((pi, index) => {
-        const who = byThread.get(pi.threadId)?.requester ?? this.engine.store.getComment(pi.threadId)?.author ?? requester;
-        this.engine.store.putVarroItem({ proposalId: r.proposal.id, index, jobId, requester: who });
+        const mine = byThread.get(pi.threadId);
+        if (mine) this.engine.store.putVarroItem({ proposalId: r.proposal.id, index, jobId, requester: mine.requester });
       });
+      this.engine.store.trimVarroItems(r.proposal.id, r.proposal.items?.length ?? 0);
       for (const it of rev.items) {
         done.add(it.thread);
         const note = answer.revisions.length === 1 && rev.items.length === 1 ? answer.reply : `${it.title}: ${it.summary}`;

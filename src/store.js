@@ -228,6 +228,14 @@ export class SqliteStore {
   putVarroItem({ proposalId, index, jobId, requester, sources = null }) {
     this.q('INSERT OR REPLACE INTO varro_item (proposal_id, item_index, job_id, requester, sources) VALUES (?, ?, ?, ?, ?)').run(proposalId, index, jobId, requester, sources ? JSON.stringify(sources) : null);
   }
+  /** Drops the rows past the proposal's last item. */
+  trimVarroItems(proposalId, count) { this.q('DELETE FROM varro_item WHERE proposal_id = ? AND item_index >= ?').run(proposalId, count); }
+  /** After a refresh drops items: the rows of the kept items (old indexes, in order) move to their new places. */
+  keepVarroItems(proposalId, kept) {
+    const rows = this.varroItems(proposalId);
+    this.q('DELETE FROM varro_item WHERE proposal_id = ?').run(proposalId);
+    kept.forEach((old, index) => { const r = rows.find((x) => x.index === old); if (r) this.putVarroItem({ proposalId, index, jobId: r.jobId, requester: r.requester, sources: r.sources }); });
+  }
   varroItems(proposalId) { return this.q('SELECT item_index AS "index", job_id AS jobId, requester, sources FROM varro_item WHERE proposal_id = ? ORDER BY item_index').all(proposalId).map((r) => ({ ...r, sources: r.sources ? JSON.parse(r.sources) : null })); }
   getSetting(k) { return this.q('SELECT v FROM kv WHERE k = ?').get(`setting.${k}`)?.v ?? null; }
   setSetting(k, v) { this.q('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(`setting.${k}`, v); }

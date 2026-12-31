@@ -5,6 +5,7 @@ import { parse } from 'parse5';
 import { getAttr } from '../blocks.js';
 import { EDITOR, issuesOf } from './schemas.js';
 
+const PLACEHOLDER = /\[(image|file) \d+ KB\]/;
 export const LIMITS = { opsPerAnswer: 50, htmlPerOp: 20_000, bytesInAll: 60_000 };
 
 // The fields each op may carry: the model writes none of the engine's own (`expect`, `keepIds`, `meta`). `rewrite` is refused outright.
@@ -76,7 +77,7 @@ export function validateEditorAnswer({ engine, docId, answer, threads }) {
       seen.add(it.thread);
       if (it.sources.length) return no('sources must be empty: no passage exists to cite');
       for (const op of it.ops) {
-        const bad = opProblem(op, ++n);
+        const bad = opProblem(op, ++n) ?? (PLACEHOLDER.test(JSON.stringify(op)) ? `op ${n}: [image N KB] and [file N KB] stand for embedded files you cannot see; never write them into an edit` : null);
         if (bad) return no(bad);
         ops++; bytes += stringBytes(op);
       }

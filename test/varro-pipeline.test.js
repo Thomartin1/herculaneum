@@ -1,6 +1,7 @@
 // Design 4.2 (bounded pipeline), 4.4.1 (one job per document), 7 (validator, repair once, escalate), 3.1 (Varro only proposes).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_BUDGET_SPENT } from '../src/varro/prompts.js';
 import { opProblem } from '../src/varro/validator.js';
 import { varroEnv, byStep, triage, item, proposal, reply } from './helpers-varro.js';
 
@@ -77,21 +78,22 @@ test('a whole-page rewrite, an invented block id and a script that does not pars
 });
 
 test('the editor reads at most four times: the fifth tool call gets a refusal, not data', async () => {
-  const call = (i) => ({ toolCalls: [{ id: `t${i}`, name: 'get_outline', args: {} }], message: '' });
+  const call = (i) => ({ toolCalls: [{ id: `t${i}`, name: 'get_outline', args: { depth: 1 } }], message: '' });
   const v = varroEnv({ script: byStep({ edit: [call(1), call(2), call(3), call(4), call(5), () => ({ json: reply('answer', 'Done.') })] }) });
   const r = await tag(v);
   const last = v.provider.calls.at(-1);
   const results = last.messages.filter((m) => m.role === 'tool');
   assert.equal(results.length, 5);
-  assert.doesNotMatch(results[3].content, /no more/i);
-  assert.match(results[4].content, /no tool calls left/);
+  assert.ok(results.slice(0, 4).every((m) => m.content.startsWith('<result tool="get_outline">')));
+  assert.equal(results[4].content, TOOL_BUDGET_SPENT);
   assert.deepEqual(v.said(r.comment.id), ['Done.']);
 });
 
-test('a requester who can only view gets silence and no model call', async () => {
+test('a job whose requester can no longer comment ends in silence with no model call', async () => {
   const v = varroEnv({ script: byStep() });
-  const r = await v.ask('vic', '@varro shorten the summary', { blockId: v.block('Revenue') });
-  assert.ok(!r.ok || v.thread(r.comment.id).replies.length === 0);
+  const r = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: 'A note for later', blockId: v.block('Revenue') });
+  const out = await v.service.pipeline.run({ docId: v.doc.id, items: [{ commentId: r.comment.id, threadId: r.comment.id, requester: 'vic' }] });
+  assert.equal(out.results.get(r.comment.id), 'off');
   assert.equal(v.provider.calls.length, 0);
 });
 

@@ -8,7 +8,7 @@ import { asData, cleanData } from '../src/varro/data.js';
 import { createTools } from '../src/varro/tools.js';
 import { Budget } from '../src/varro/harness.js';
 import { validateShape } from '../src/ops.js';
-import { EDIT_SYSTEM, REFRESH_SYSTEM, TRIAGE_SYSTEM } from '../src/varro/prompts.js';
+import { EDIT_SYSTEM, REFRESH_SYSTEM } from '../src/varro/prompts.js';
 import { opProblem } from '../src/varro/validator.js';
 
 const tools = (v, o = {}) => {
@@ -47,10 +47,12 @@ test('I6 page text cannot close its own wrapper, and hidden characters are remov
 
 test('I7 the editor cannot cite a source: no passage exists in this part', async () => {
   let v;
-  const cited = () => ({ json: proposal([item(v.engine.listComments(v.doc.id)[0].id, [{ op: 'patch', block: v.block('Revenue'), find: 'twelve', replace: '12' }], { sources: ['s1'] })]) });
+  const cited = () => ({ json: proposal([item(v.engine.listComments(v.doc.id)[0].id, [{ op: 'patch', block: v.block('Revenue'), find: 'twelve', replace: '12' }], { sources: [{ passage: 'p1', quote: 'twelve percent' }] })]) });
   v = varroEnv({ script: byStep({ edit: [cited, cited, cited] }) });
   await v.ask('bob', '@varro use digits', { blockId: v.block('Revenue') });
   assert.equal(v.engine.listProposals(v.doc.id).length, 0);
+  const repair = v.provider.calls.filter((c) => c.schema?.name !== 'triage')[1].messages.at(-1).content;
+  assert.match(repair, /sources must be empty/);
 });
 
 test('I8 each item of a Varro proposal is recorded with its job and requester', async () => {
@@ -130,5 +132,4 @@ test('every op the editor and refresh prompts show is one the validator accepts 
     try { validateShape([op]); const p = opProblem(op, 1); if (p) refused.push(p); } catch (e) { refused.push(`${line.trim()} -> ${e.message}`); }
   }
   assert.deepEqual(refused, []);
-  assert.match(TRIAGE_SYSTEM, /varro-triage|triage|Varro/);
 });

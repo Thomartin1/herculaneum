@@ -715,7 +715,7 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
     const engine = new Engine({ store: openStore(dbFile, { legacyFile }), regenerator, commentResponder, cacheBytes: settings.cacheBytes });
     const { store } = engine;
     // Varro, the built-in agent: on only with a harness (tests pass one; the entry point passes the environment, where the key is read and nowhere else).
-    const harness = varroHarness ?? (varroEnv ? harnessFromEnv({ store, env: varroEnv, fullText: varroEnv.HERC_VARRO_FULL_TEXT === '1', now }) : null);
+    const harness = varroHarness ?? (varroEnv ? harnessFromEnv({ store, env: varroEnv, fullText: !!config.local && varroEnv.HERC_VARRO_FULL_TEXT === '1', now }) : null);
     const varro = harness ? new VarroService({ engine, harness }).attach() : null;
     // The first sign-in records which terms the person accepted (the sign-in page says so); only where terms are published.
     const gate = { suspended: (id) => store.isSuspended(id), signedIn: (id) => { if (settings.operator && !store.termsOf(id)) store.acceptTerms(id, TERMS_VERSION, Date.now()); } };

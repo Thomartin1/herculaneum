@@ -78,6 +78,15 @@ test('a waiting request lapses after 14 days, without a message, and the hourly 
   assert.deepEqual(v.said(r.comment.id), []);
 });
 
+test('a lapsed request is neither shown nor started, even when the sweep has not run', async () => {
+  const v = varroEnv({ script: byStep() });
+  await tag(v, 'bob', '@varro shorten the summary', 'Revenue');
+  v.now.t += 15 * DAY;
+  assert.deepEqual(v.service.state(v.doc.id, 'bob').waiting, []);
+  assert.match((await v.press('bob')).message, /Nothing is waiting/);
+  assert.equal(v.provider.calls.length, 0);
+});
+
 test('a press is refused for a viewer, where Varro is off, and while Varro is paused', async () => {
   const v = varroEnv({ script: byStep({ triage: [answer()] }) });
   await tag(v, 'bob', '@varro shorten the summary', 'Revenue');

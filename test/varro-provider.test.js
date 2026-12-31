@@ -73,10 +73,8 @@ test('Mistral: failures become typed errors that hold no key, no prompt and no p
 test('Mistral: the key comes from the environment only, and without it the provider cannot be made', () => {
   const saved = process.env.MISTRAL_API_KEY;
   try {
-    delete process.env.MISTRAL_API_KEY;
-    assert.throws(() => mistralProvider(), { kind: 'not-configured' });
     process.env.MISTRAL_API_KEY = KEY;
-    assert.equal(mistralProvider().name, 'mistral');
+    assert.throws(() => mistralProvider(), { kind: 'not-configured' }, 'the adapter never reads the environment itself');
   } finally { if (saved === undefined) delete process.env.MISTRAL_API_KEY; else process.env.MISTRAL_API_KEY = saved; }
 });
 

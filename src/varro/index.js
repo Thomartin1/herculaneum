@@ -11,5 +11,3 @@ export function harnessFromEnv({ store, env = process.env, fullText = false, ...
   const provider = mistralProvider({ apiKey: env.MISTRAL_API_KEY });
   return new Harness({ store, provider, ledger: new Ledger(store, { fullText }), env, ...rest });
 }
-
-export { Harness, varroEnabled, Ledger };

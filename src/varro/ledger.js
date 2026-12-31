@@ -1,8 +1,8 @@
 // varro_usage (what each call cost, 6.4) and varro_trace (what each step did, 4.5.1), in herculaneum.db.
 // The ledger never holds page text. A trace holds the messages sent, the answer and the tool results only when `fullText` is on,
-// which the server sets for a local installation (decided, question 9); everywhere else it keeps counts, model and verdicts.
+// (local mode, decided question 9); by default it keeps counts, model and verdicts only.
 
-const DAY = 86_400_000;
+export const DAY = 86_400_000;
 /** The UTC calendar, as the Mistral console's calendar windows use (6.1). */
 export const utcDayStart = (t) => Math.floor(t / DAY) * DAY;
 export const utcMonthStart = (t) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); };

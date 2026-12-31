@@ -1,5 +1,5 @@
 // Mistral chat completions on the EU endpoint (not the Agents API, whose conversations are stored at Mistral).
-// The key comes from MISTRAL_API_KEY only; it is read once, goes into one header, and appears in no error, log or prompt.
+// The key is handed in by harnessFromEnv (MISTRAL_API_KEY); it goes into one header and appears in no error, log or prompt.
 import { ProviderError, checkRequest, errorFromStatus, parseJsonAnswer, parseToolArgs, post } from './provider.js';
 
 export const MISTRAL_EU_URL = 'https://api.eu.mistral.ai/v1/chat/completions';
@@ -14,7 +14,7 @@ const toWire = (m) => {
 
 const textOf = (content) => (typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => (typeof c === 'string' ? c : c?.type === 'text' ? c.text : '')).join('') : '');
 
-export function mistralProvider({ apiKey = process.env.MISTRAL_API_KEY, fetchImpl = (...a) => globalThis.fetch(...a), url = MISTRAL_EU_URL } = {}) {
+export function mistralProvider({ apiKey, fetchImpl = (...a) => globalThis.fetch(...a), url = MISTRAL_EU_URL } = {}) {
   if (!apiKey) throw new ProviderError('not-configured', { message: 'MISTRAL_API_KEY is not set' });
   return {
     name: 'mistral',

@@ -77,15 +77,15 @@ test('a whole-page rewrite, an invented block id and a script that does not pars
   }
 });
 
-test('the editor reads at most four times: the fifth tool call gets a refusal, not data', async () => {
+test('the editor reads at most eight times (the captain asked for more reads after his try): the ninth tool call gets a refusal, not data', async () => {
   const call = (i) => ({ toolCalls: [{ id: `t${i}`, name: 'get_outline', args: { depth: 1 } }], message: '' });
-  const v = varroEnv({ script: byStep({ edit: [call(1), call(2), call(3), call(4), call(5), () => ({ json: reply('answer', 'Done.') })] }) });
+  const v = varroEnv({ script: byStep({ edit: [...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => call(i)), () => ({ json: reply('answer', 'Done.') })] }) });
   const r = await tag(v);
   const last = v.provider.calls.at(-1);
   const results = last.messages.filter((m) => m.role === 'tool');
-  assert.equal(results.length, 5);
-  assert.ok(results.slice(0, 4).every((m) => m.content.startsWith('<result tool="get_outline">')));
-  assert.equal(results[4].content, TOOL_BUDGET_SPENT);
+  assert.equal(results.length, 9);
+  assert.ok(results.slice(0, 8).every((m) => m.content.startsWith('<result tool="get_outline">')));
+  assert.equal(results[8].content, TOOL_BUDGET_SPENT);
   assert.match(TOOL_BUDGET_SPENT, /no tool calls left/);
   assert.deepEqual(v.said(r.comment.id), ['Done.']);
 });
@@ -149,4 +149,15 @@ test('a reply to a model that is down is a short public sentence with no provide
   const said = v.said(r.comment.id);
   assert.equal(said.length, 1);
   assert.doesNotMatch(said[0], /503|unavailable/i);
+});
+
+test('a script part is read in one call up to 200 lines, after the try where 120-line pieces spent every read', async () => {
+  const code = Array.from({ length: 300 }, (_, i) => `  const step${i} = ${i};`).join('\n');
+  let v;
+  const read = () => ({ toolCalls: [{ id: 't1', name: 'get_part_lines', args: { id: /<script[^>]*data-b="(b\d+)"/.exec(v.engine.doc(v.doc.id).html)[1], from: 1, to: 500 } }], message: '' });
+  v = varroEnv({ html: `<h1>Quarterly report</h1><p>Revenue grew by twelve percent.</p><script>\n${code}\n</script>`, script: byStep({ edit: [read, () => ({ json: reply('answer', 'Done.') })] }) });
+  await v.ask('bob', '@varro what does the script do?', { blockId: v.block('Revenue') });
+  const result = v.provider.calls.at(-1).messages.find((m) => m.role === 'tool').content;
+  assert.match(result, /\n200: /);
+  assert.doesNotMatch(result, /\n201: /);
 });

@@ -10,6 +10,7 @@ export const placeholders = (html) => String(html).replace(DATA_URI, (m, type) =
 const HIDING_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])|opacity\s*:\s*0(?![.\d])|height\s*:\s*0(?![.\d])[^;]*overflow\s*:\s*hidden/i;
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
+export const PART_LINES = 200; // one read covers a whole script of ordinary size, so the editor need not spend its tool calls on pieces
 export class Page {
   constructor(html) {
     this.html = html;
@@ -58,7 +59,7 @@ export class Page {
     const n = this.index.get(id);
     if (!n || !PART_TAGS.has(n.tagName)) return null;
     const lines = innerHtml(n).split('\n');
-    const a = Math.max(1, from), b = Math.min(lines.length, to);
+    const a = Math.max(1, from), b = Math.min(lines.length, to, a + PART_LINES - 1);
     return { total: lines.length, lines: lines.slice(a - 1, b).map((l, i) => `${a + i}: ${clip(l, 300)}`) };
   }
 

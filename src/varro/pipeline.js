@@ -14,7 +14,7 @@ import { createTools } from './tools.js';
 import { validateEditorAnswer } from './validator.js';
 
 export const STEPS = ['gate', 'context', 'triage', 'research', 'edit', 'validate', 'policy', 'output'];
-export const LIMITS = { questionsPerThread: 2, editAttempts: 3, toolCalls: 4, inputTokens: 32_000, callMs: 60_000, requestMs: 180_000, editTokens: 8000, waitDays: 14 };
+export const LIMITS = { questionsPerThread: 2, editAttempts: 3, toolCalls: 8, inputTokens: 32_000, callMs: 60_000, requestMs: 180_000, editTokens: 8000, waitDays: 14 };
 
 export const TEXT = {
   cannotEdit: "I couldn't turn that into a valid edit.",

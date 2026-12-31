@@ -44,7 +44,7 @@ export const CAPS = {
   personDay: EUR(1),
   personDayRequests: 100,
   requestCost: EUR(0.25),
-  requestCalls: 8,
+  requestCalls: 16,
   personHourCalls: 20,
   pageDayCalls: 60,
   jobsAtOnce: 2,

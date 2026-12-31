@@ -430,7 +430,11 @@ export class Engine {
   /** I12: whether Varro may be called on this page (its workspace has it on and the owner did not keep the page out). */
   varroAllowed(doc) { return varroAllowed(this.store, doc); }
   /** Whether Varro may still work for `user` on this page: the switch and the page's setting, and the person's own right to comment. */
-  varroMay(docId, user) { const doc = this.doc(docId); return !!doc && this.varroAllowed(doc) && this._atLeast(doc, user, 'commenter'); }
+  varroMay(docId, user) {
+    // Read from the store, not the cache: `admin varro page-off` and a member change are written by another process.
+    const doc = this.store.loadDoc(docId);
+    return !!doc && this.varroAllowed(doc) && this._atLeast(doc, user, 'commenter');
+  }
   _atLeast(doc, user, role) { const r = this._role(doc, user); return r !== null && ROLE_RANK[r] >= ROLE_RANK[role]; }
 
   // ---------- soft locks (a person has this block open) ----------
@@ -863,7 +867,7 @@ export class Engine {
     this._tx(() => {
       p.history.push({ kind: 'revise', version: p.version, ops: p.ops, ...(p.items ? { items: p.items, unit: p.unit } : {}), intent: p.intent, by: author, at: this.now() });
       p.ops = next;
-      if (shaped) { p.items = nextItems; if (unit) p.unit = unit.trim(); }
+      if (shaped) { if (p.items) this.store.keepVarroItems?.(p.id, nextItems.map((n) => p.items.findIndex((o) => o.threadId === n.threadId))); p.items = nextItems; if (unit) p.unit = unit.trim(); }
       if (intent) p.intent = p.intent === intent ? p.intent : `${p.intent}\n→ ${intent}`;
       p.baseRev = doc.rev;
       p.version += 1;

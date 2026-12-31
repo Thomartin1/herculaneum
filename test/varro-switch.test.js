@@ -69,6 +69,8 @@ test('Varro acts as a commenter: it can comment, but cannot edit, accept or shar
   assert.equal(v.engine.directEdit({ docId: v.doc.id, user: 'varro', ops: [{ op: 'patch', block: v.block('Revenue'), find: 'twelve', replace: '12' }] }).ok, false);
   assert.equal(v.engine.accept(p.id, 'varro', { seenVersion: p.version }).ok, false);
   assert.equal(v.engine.listProposals(v.doc.id)[0].status, 'open');
+  assert.equal(v.engine.removeMember(v.doc.id, 'bob', 'varro').ok, false);
+  assert.equal(v.engine.doc(v.doc.id).members.bob.role, 'commenter');
   v.store.setVarroWorkspace(doc.workspaceId, { enabled: false });
   assert.equal(v.engine._role(doc, 'varro'), null);
 });

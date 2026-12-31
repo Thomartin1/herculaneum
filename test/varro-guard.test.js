@@ -148,6 +148,8 @@ test('HERC-211: the context holds the anchored block, its neighbours and the thr
   assert.deepEqual(pack.items[0].comments.map((c) => c.role), ['requester', 'owner']);
   const text = renderContext(pack).text;
   assert.doesNotMatch(text, /\bbob\b|\bana\b/);
+  assert.match(text, /part="next block"[^>]*><p[^>]*>Costs stayed flat/);
+  assert.match(text, /part="previous block"/);
 });
 
 test('the context shows an embedded file as a placeholder, flags hidden content, and drops the whole page above the token limit', () => {
@@ -164,4 +166,80 @@ test('the context shows an embedded file as a placeholder, flags hidden content,
   const bigPack = buildContext({ engine: v.engine, doc: big, items: [] });
   assert.equal(bigPack.page, null);
   assert.match(renderContext(bigPack).text, /too large to show whole/);
+});
+
+test('page-off written by another process mid-job stops the editor call at once', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { SqliteStore } = await import('../src/store.js');
+  const { Engine } = await import('../src/engine.js');
+  const { Harness } = await import('../src/varro/harness.js');
+  const { Ledger } = await import('../src/varro/ledger.js');
+  const { VarroService } = await import('../src/varro/service.js');
+  const { standInProvider } = await import('../src/varro/standin.js');
+  const { RateLimit } = await import('../src/limits.js');
+  const { PAGE, NOW } = await import('./helpers-varro.js');
+  const file = join(mkdtempSync(join(tmpdir(), 'varro-xproc-')), 'h.db');
+  const store = new SqliteStore(file);
+  const engine = new Engine({ store, now: () => NOW });
+  const other = new SqliteStore(file); // the admin command's own connection
+  const provider = standInProvider(byStep({ triage: [() => { new Engine({ store: other, reindexOnLoad: false }).setPolicy(doc.id, { varroOff: true }, 'system:admin'); return { json: triage() }; }] }));
+  const harness = new Harness({ store, provider, ledger: new Ledger(store), now: () => NOW, rates: new RateLimit(() => NOW), env: {}, sleep: async () => {}, log: () => {}, backoffMs: 0 });
+  new VarroService({ engine, harness, log: () => {} }).attach();
+  const doc = engine.createDoc({ title: 'Quarterly report', html: PAGE, owner: 'ana' });
+  engine.addMember(doc.id, 'bob', 'commenter');
+  store.setVarroWorkspace(doc.workspaceId, { enabled: true });
+  const block = /<p data-b="(b\d+)">Revenue/.exec(engine.doc(doc.id).html)[1];
+  engine.addComment({ docId: doc.id, user: 'bob', body: '@varro shorten', blockId: block });
+  await engine.settle();
+  assert.equal(provider.calls.length, 1);
+});
+
+test('a re-asked request reorders the items of its proposal, and each item keeps the person who asked for it', async () => {
+  let v;
+  const costs = () => [{ op: 'patch', block: v.block('Costs'), find: 'Costs stayed flat', replace: 'Costs held flat' }];
+  v = varroEnv({ script: byStep({ triage: [triage(), triage(), triage()], edit: [
+    () => { const [t1, t2] = v.engine.listComments(v.doc.id).map((t) => t.id); return { json: proposal([item(t1, revenue(v)), item(t2, costs(), { title: 'Costs' })], { unit: 'the summary' }) }; },
+    () => { const [t1] = v.engine.listComments(v.doc.id).map((t) => t.id); return { json: proposal([item(t1, revenue(v, 'Revenue rose twelve percent in Q3.'), { title: 'Revenue again' })], { unit: 'the summary' }) }; },
+  ] }) });
+  const a = v.engine.addComment({ docId: v.doc.id, user: 'ana', body: '@varro shorten revenue', blockId: v.block('Revenue') });
+  v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tighten costs', blockId: v.block('Costs') });
+  await v.engine.settle(); await v.service.idle();
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.deepEqual(v.store.varroItems(p.id).map((r) => r.requester), ['ana', 'bob']);
+  await v.ask('ana', '@varro say it differently', { threadId: a.comment.id });
+  const [q] = v.engine.listProposals(v.doc.id);
+  assert.equal(q.id, p.id);
+  assert.deepEqual(q.items.map((i) => i.threadId), [v.engine.listComments(v.doc.id)[1].id, a.comment.id]);
+  assert.deepEqual(v.store.varroItems(p.id).map((r) => r.requester), ['bob', 'ana']);
+});
+
+test('a triage answer that is not JSON is asked for again once, and the request goes on', async () => {
+  const v = varroEnv({ script: byStep({ triage: [{ error: 'bad-output' }, triage({ next: 'answer', reply: 'Fine as it is.' })] }) });
+  const r = await v.ask('bob', '@varro is this right?', { blockId: v.block('Revenue') });
+  assert.equal(v.provider.calls.length, 2);
+  assert.match(v.provider.calls[1].messages.at(-1).content, /^Your answer was refused/);
+  assert.deepEqual(v.said(r.comment.id), ['Fine as it is.']);
+});
+
+test('a refresh that drops an item moves the records of the others up with them', async () => {
+  let v;
+  const costs = () => [{ op: 'patch', block: v.block('Costs'), find: 'Costs stayed flat', replace: 'Costs held flat' }];
+  v = varroEnv({ script: (req) => {
+    if (req.schema?.name === 'triage') return { json: triage() };
+    if (req.schema?.name === 'refresh') return { json: { obsolete: null, items: [{ item: 0, ops: null }] } };
+    const [t1, t2] = v.engine.listComments(v.doc.id).map((t) => t.id);
+    return { json: proposal([item(t1, revenue(v)), item(t2, costs(), { title: 'Costs' })], { unit: 'the summary' }) };
+  } });
+  v.engine.autoRefresh = false;
+  v.engine.addComment({ docId: v.doc.id, user: 'ana', body: '@varro shorten revenue', blockId: v.block('Revenue') });
+  v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tighten costs', blockId: v.block('Costs') });
+  await v.engine.settle(); await v.service.idle();
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.equal(p.items.length, 2);
+  v.engine.directEdit({ docId: v.doc.id, user: 'cleo', ops: [{ op: 'patch', block: v.block('Revenue'), find: 'Revenue grew by twelve percent in the third quarter', replace: 'Revenue grew by twelve percent over the third quarter' }] });
+  const r = await v.engine.refresh(p.id, { maxAttempts: 1 });
+  const after = v.engine.listProposals(v.doc.id)[0];
+  assert.deepEqual(v.store.varroItems(p.id).map((x) => x.requester), after.items.map((i) => (i.threadId === v.engine.listComments(v.doc.id)[0].id ? 'ana' : 'bob')), JSON.stringify(r));
 });

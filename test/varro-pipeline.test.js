@@ -86,6 +86,7 @@ test('the editor reads at most four times: the fifth tool call gets a refusal, n
   assert.equal(results.length, 5);
   assert.ok(results.slice(0, 4).every((m) => m.content.startsWith('<result tool="get_outline">')));
   assert.equal(results[4].content, TOOL_BUDGET_SPENT);
+  assert.match(TOOL_BUDGET_SPENT, /no tool calls left/);
   assert.deepEqual(v.said(r.comment.id), ['Done.']);
 });
 

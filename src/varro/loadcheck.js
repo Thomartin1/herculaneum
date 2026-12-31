@@ -3,7 +3,7 @@
 // The engine has no browser objects and no way out: the page's DOM is stood in for by a forgiving object that never throws, so only the
 // script's own mistakes (an undefined name, a name used before its declaration, a bad call on its own values) show. Nothing from this process
 // is passed in, no timer runs, the whole run (every script and the load callbacks) gets one second, and the engine's memory cannot grow past 64 MB.
-// It runs on the server's one thread, so a check costs at most that second; the page as it was before an edit is checked once and remembered.
+// It runs on the server's one thread, so each run blocks it for at most that second and yields to the event loop before it starts; the page as it was before an edit is checked once and remembered.
 
 const BUDGET_MS = 1000;
 const MEMORY_BYTES = 64 * 1024 * 1024;
@@ -63,6 +63,7 @@ async function quickjs() {
 /** The errors the page's scripts raise while loading: `{ errors: ['ReferenceError: x is not defined', ...], stopped: boolean }`. `scripts` is the code of each classic script, in page order. */
 export async function loadErrors(scripts) {
   const Q = await quickjs();
+  await new Promise((r) => setImmediate(r)); // resolved awaits are microtasks: without this, back-to-back runs would serve no request between them
   const rt = Q.newRuntime();
   rt.setMaxStackSize(STACK_BYTES);
   const deadline = Date.now() + BUDGET_MS; // one budget for the prelude, every script and the load callbacks together

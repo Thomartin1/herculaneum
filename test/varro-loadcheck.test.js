@@ -105,7 +105,6 @@ test('a refresh that would break the page is sent back like a fresh edit, and th
   assert.equal(v.engine.listProposals(v.doc.id)[0].ops[0].replace, 'Dispatch centre');
 });
 
-// Reviewer findings on the first version of the check: one budget for a whole run, a real memory cap, items a refresh drops, and edits that remove or move a script.
 test('many slow scripts share one second: the run is stopped and refused, not stretched to a second each', async () => {
   const slow = '{ const t = Date.now(); while (Date.now() - t < 400) {} }';
   const start = Date.now();
@@ -155,4 +154,12 @@ test('a refresh that drops one item and breaks the page\'s scripts in another is
   const calls = v.provider.calls.filter((c) => c.schema?.name === 'refresh');
   assert.equal(calls.length, 2);
   assert.match(calls[1].messages.at(-1).content, /\$\$ is not initialized/);
+});
+
+test('the server serves other work between runs: a timer set before a check fires before the check ends', async () => {
+  await loadErrors([SCRIPT]);
+  let fired = false;
+  setImmediate(() => { fired = true; });
+  await loadErrors([SCRIPT]);
+  assert.equal(fired, true);
 });

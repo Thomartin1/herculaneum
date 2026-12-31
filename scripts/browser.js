@@ -18,7 +18,7 @@ const CHROME_SHARDS = {
 const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/look.test.js', 'browser/framedomain.test.js'];
 // The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them.
 const READS_MOVES = ['browser/motions.test.js', 'browser/extra.test.js'];
-const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: JOURNEYS, webkit: JOURNEYS };
+const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: [...JOURNEYS, 'browser/firefox-native.test.js'], webkit: JOURNEYS };
 const INSTALL = { chrome: 'chromium', firefox: 'firefox', webkit: 'webkit' };
 
 const engines = [];

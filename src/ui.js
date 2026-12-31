@@ -39,6 +39,25 @@ addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;if("
 /** Chrome 152 and later enforce Connection-Allowlist, which is what closes WebRTC, dns-prefetch and preconnect for a document's own scripts.
  * Only a Chromium brand at that version in Sec-CH-UA counts; a request without the hint (plain HTTP away from localhost, any other browser) is sealed. */
 export const chromeFamily = (headers) => Number(/(?:^|,)\s*"Chromium"\s*;\s*v="(\d+)/.exec(headers['sec-ch-ua'] || '')?.[1]) >= 152;
+/** The first Firefox (Gecko) major version that enforces Connection-Allowlist by default, or null while none does (Mozilla bugs 2062159 and 2097582). Empty, so Firefox keeps the sealed
+ * route. Setting it also means changing the script note (SCRIPT_NOTE here and app/viewer.jsx), the README's Viewer paragraph and test/gecko.test.js's empty-gate test, once release Firefox passes the name-lookup test of browser/firefox-native.test.js. */
+export const GECKO_NATIVE_FROM = null;
+/** The Firefox major version a User-Agent names, or null for anything else. Firefox sends no Sec-CH-UA, so the User-Agent is all there is: it must carry Gecko's rv: and
+ * Firefox/ tokens, and not AppleWebKit (Firefox on iOS, FxiOS, is WebKit and has no Firefox/ token). The Firefox/ number is the version: ESR 115 says rv:109.0 Firefox/115.0,
+ * so an rv: above it is no Firefox. A browser that lies about this only changes the policy of its own frame. */
+export function geckoMajor(headers) {
+  const ua = String(headers['user-agent'] || '');
+  if (headers['sec-ch-ua'] || /AppleWebKit|FxiOS/.test(ua)) return null;
+  const rv = /; rv:(\d{1,4})\.\d+[;)]/.exec(ua), ff = /(?:^|\s)Firefox\/(\d{1,4})\.\d+(?:\s|$)/.exec(ua);
+  if (!rv || !ff || !/\sGecko\/\d+/.test(ua) || Number(rv[1]) > Number(ff[1])) return null;
+  return Number(ff[1]);
+}
+/** Whether a Firefox that enforces Connection-Allowlist asks for this frame: the gate is set, its version is at or above it, and the frame comes from the frame domain,
+ * where Firefox gives it a process of its own (same-site frames keep the sealed route). */
+export const geckoNative = (headers, { from = GECKO_NATIVE_FROM, secondSite = false } = {}) => {
+  const major = geckoMajor(headers);
+  return secondSite && from != null && major != null && major >= from;
+};
 /** The Connection-Allowlist header of the document's own response: Chrome 152 and later then refuse every connection the document starts,
  * WebRTC (STUN/TURN), dns-prefetch and preconnect included, which CSP does not govern. Other browsers ignore it. */
 export const FRAME_CONNECTIONS = '()';

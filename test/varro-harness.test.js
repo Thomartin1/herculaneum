@@ -74,12 +74,12 @@ test('request ceiling: a call whose worst case would cross 0.25 euro is refused 
   assert.ok((await req.complete(call())).costMicro > 0, 'a request that was refused once can still make a small call');
 });
 
-test('request calls: the ninth call of a request is refused', async () => {
+test('request calls: the seventeenth call of a request is refused (the ceiling was raised from 8 to 16 with the reads)', async () => {
   const { h, provider } = make();
   const req = begin(h);
-  for (let i = 0; i < 8; i++) await req.complete(call({ maxTokens: 10 }));
+  for (let i = 0; i < 16; i++) await req.complete(call({ maxTokens: 10 }));
   assert.equal((await refusedBy(req.complete(call({ maxTokens: 10 })))).layer, 'request-calls');
-  assert.equal(provider.calls.length, 8);
+  assert.equal(provider.calls.length, 16);
 });
 
 test('two calls in flight cannot both pass a cap that only one fits', async () => {

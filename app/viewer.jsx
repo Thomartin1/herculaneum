@@ -28,6 +28,7 @@ function newsOf(prev, next) {
   const oldP = new Set(prev.ps.map((p) => p.id)), ps = next.ps.filter((p) => !oldP.has(p.id) && p.author !== you);
   if (ps.length) return { tab: 'proposals', text: ps.length === 1 ? `${who(ps[0].author)} proposed an edit` : `${ps.length} new proposals` };
   const msgs = (d) => d.cs.flatMap((t) => [t, ...t.replies]), oldC = new Set(msgs(prev).map((c) => c.id)), cs = msgs(next).filter((c) => !oldC.has(c.id) && c.author !== you);
+  if (cs.length && cs.every((c) => c.author === 'varro')) return { tab: 'comments', text: 'Varro answered' };
   if (cs.length) return { tab: 'comments', text: cs.length === 1 ? `${who(cs[0].author)} commented` : `${cs.length} new comments` };
   const last = next.h[next.h.length - 1];
   if (next.h.length > prev.h.length && last && last.author !== you) return { tab: 'history', text: `${who(last.author)} added rev ${last.rev}` };
@@ -42,6 +43,10 @@ const stateOf = (t) => (t.status === 'resolved' ? 'resolved' : t.addressed ? 'ad
 const itemKey = (p, v) => `${p.id}:${v.threadId || `#${v.index}`}`;
 const codeKey = (p, v) => `${itemKey(p, v)}@${p.version}`;
 const tabs = ['proposals', 'comments', 'history', 'people'];
+// Varro's state on a page (GET /api/docs/<id>/varro): thread ids only. Read as "off" until the server says otherwise.
+const NO_VARRO = { canCall: false, canStart: false, working: [], waiting: [], asked: [], pausedUntil: null };
+const TAGS_VARRO = /(^|[\s(])@varro(?![\p{L}\p{N}_@])/iu;
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 async function api(p, m, b) {
   // A read the Home tile prepared is taken once, so opening a document does not ask for it twice.
@@ -94,6 +99,19 @@ function Live({ news, onOpen }) {
       </AnimatePresence>
     </m.span>
   );
+}
+
+/** The header's Varro control (3.5): Start Varro with the number waiting, and what Varro is doing. Nothing shows where Varro is off or has nothing to say. */
+function VarroPill({ vr, onStart }) {
+  const [sending, setSending] = useState(false);
+  useEffect(() => { if (!vr.working.length) setSending(false); }, [vr.working.length]);
+  const w = vr.waiting.length;
+  if (vr.pausedUntil) return <span className="varropill paused" role="status"><i className="dot" aria-hidden="true" />{`Varro is paused until ${clock(vr.pausedUntil)}`}</span>;
+  if (vr.working.length) return <span className="varropill busy" role="status"><i className="dot" aria-hidden="true" />{`Varro is working on ${vr.working.length}${w ? ` · ${w} waiting for the next press` : ''}`}</span>;
+  if (w && vr.canStart) return <button id="startvarro" className="varropill start" disabled={sending} onClick={async () => { setSending(true); await onStart(); setSending(false); }}><i className="dot" aria-hidden="true" />{`Start Varro · ${w} waiting`}</button>;
+  if (w) return <span className="varropill" role="status"><i className="dot" aria-hidden="true" />{`${w} waiting for Varro`}</span>;
+  if (vr.asked.length) return <span className="varropill" role="status"><i className="dot" aria-hidden="true" />Varro is waiting for an answer</span>;
+  return null;
 }
 
 function CollectionCard({ D, DOC, api, refresh, refuse, busy }) {
@@ -204,9 +222,9 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   }, [DOC]);
   const backToHead = useCallback(async () => { setMode({ kind: 'head' }); st.mode = { kind: 'head' }; setScrub(null); await loadHead(); await refresh(); }, []);
   const load = useCallback(async () => {
-    const [ps, h, cs, mb, nm, pp, nt] = await Promise.all([...['proposals', 'history', 'comments', 'members', 'names', 'people'].map((x) => api(`/api/docs/${DOC}/${x}`)), api('/api/notifications')]);
+    const [ps, h, cs, mb, nm, pp, vr, nt] = await Promise.all([...['proposals', 'history', 'comments', 'members', 'names', 'people', 'varro'].map((x) => api(`/api/docs/${DOC}/${x}`)), api('/api/notifications')]);
     if (ps.status === 404) { location.href = '/'; return new Promise(() => {}); }
-    const next = { ps: ps.body, h: h.body, cs: cs.body, mb: mb.body, nm: nm.body, pp: Array.isArray(pp.body) ? pp.body : [], un: Array.isArray(nt.body) ? nt.body.filter((n) => n.docId !== DOC).length : 0 };
+    const next = { ps: ps.body, h: h.body, cs: cs.body, mb: mb.body, nm: nm.body, pp: Array.isArray(pp.body) ? pp.body : [], vr: vr.status === 200 && vr.body ? vr.body : NO_VARRO, un: Array.isArray(nt.body) ? nt.body.filter((n) => n.docId !== DOC).length : 0 };
     st.D = next;
     const last = next.h.length ? next.h[next.h.length - 1].rev : 0;
     if (st.mode.kind === 'head' && last !== st.headRev) await loadHead();
@@ -316,7 +334,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   };
 
   const nm = (id) => (D?.nm && D.nm[id]) || id;
-  const by = (id, ch) => (ch && ch !== 'browser' && ch !== 'pherc' ? <>{`${ch} (agent), for ${nm(id)}`}</> : <>{nm(id)}{ch === 'pherc' ? <>{' '}<small>via pherc</small></> : null}</>);
+  const vr = D?.vr || NO_VARRO;
+  const by = (id, ch, requester) => (id === 'varro' && requester ? <>{`Varro, for ${nm(requester)}`}</> : ch && ch !== 'browser' && ch !== 'pherc' ? <>{`${ch} (agent), for ${nm(id)}`}</> : <>{nm(id)}{ch === 'pherc' ? <>{' '}<small>via pherc</small></> : null}</>);
 
   // ---- proposals ----
   const chosenOf = (p, unt = unticked) => (p.itemViews || []).filter((v) => v.clean && !(unt[p.id] || []).includes(itemKey(p, v))).map((v) => v.index);
@@ -365,8 +384,12 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const proposed = new Set((D?.ps || []).flatMap((p) => (p.itemViews || []).map((v) => v.threadId).filter(Boolean)));
   // A sent comment shows at once. The text first sits in the box as a bubble, then the same bubble is the new card in the thread: Motion carries it
   // across by the shared layoutId. When the server answers, the real thread takes over that id, so nothing is added twice.
-  async function addComment() {
-    const t = (drafts.nc || '').trim(); if (!t) return false;
+  // Ask Varro posts the comment with a tag, which joins the page's waiting list; on an empty box it only puts the tag there to be completed.
+  async function addComment(ask = false) {
+    let t = (drafts.nc || '').trim();
+    if (ask && !t) { setDrafts((d) => ({ ...d, nc: '@Varro ' })); st.after = () => { const el = document.getElementById('nc'); if (el) { el.focus(); el.setSelectionRange(7, 7); } }; return false; }
+    if (ask && !TAGS_VARRO.test(t)) t = `@Varro ${t}`;
+    if (!t) return false;
     const pid = `p${++pidN.current}`, anchor = sel;
     setSending({ pid, text: t }); sent('nc'); setSel(null);
     await nextFrame();
@@ -376,8 +399,10 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     alias.current[r.body.comment.threadId] = pid;
     await refresh(); setPend((l) => l.filter((x) => x.pid !== pid));
   }
-  async function reply(id) {
-    const f = `rp-${id}`; const t = drafts[f] || ''; if (!t.trim()) return false;
+  async function reply(id, ask = false) {
+    const f = `rp-${id}`; let t = drafts[f] || '';
+    if (ask && !TAGS_VARRO.test(t)) t = t.trim() ? `@Varro ${t.trim()}` : '@Varro'; // alone, the tag hands Varro the whole thread
+    if (!t.trim()) return false;
     setPendR((x) => ({ ...x, [id]: [...(x[id] || []), t] })); sent(f);
     const r = await api(`/api/docs/${DOC}/comments`, 'POST', { body: t, threadId: id, people: st.picks[f] || [] });
     let ok = true;
@@ -386,6 +411,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     setPendR((x) => { const n = { ...x }; delete n[id]; return n; });
     return ok;
   }
+  async function startVarro() { const r = await api(`/api/docs/${DOC}/varro/start`, 'POST', {}); refuse(r); await refresh(); }
   const sent = (id) => { setDrafts((d) => { const n = { ...d }; delete n[id]; return n; }); delete st.picks[id]; };
   async function resolve(id, on, back = false) {
     setHow('resolve'); const r = await api(`/api/docs/${DOC}/comments/${id}/${on ? 'resolve' : 'reopen'}`, 'POST', back ? { undo: true } : undefined); await refresh();
@@ -458,7 +484,9 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     const at = el.selectionStart - m[1].length - 1, q = fold(m[1]);
     const done = st.done;
     if (done && done.id === el.id && done.at === at && el.value.startsWith(done.text, at)) return closeSug();
-    const hits = D.pp.filter((p) => p.id !== D.mb.you && (fold(p.name).startsWith(q) || fold(p.name).split(/\s+/).some((w) => w.startsWith(q)) || (p.agent && fold(p.id).startsWith(q)))).slice(0, 8);
+    const found = D.pp.filter((p) => p.id !== D.mb.you && (fold(p.name).startsWith(q) || fold(p.name).split(/\s+/).some((w) => w.startsWith(q)) || (p.agent && fold(p.id).startsWith(q))));
+    // Varro comes last and is never the one the list cuts off.
+    const hits = [...found.filter((p) => !p.builtin).slice(0, 7), ...found.filter((p) => p.builtin)];
     if (!hits.length) return closeSug();
     el.setAttribute('aria-controls', 'sug');
     const s = { el, at, hits, i: 0 }; st.sug = s; setSug(s);
@@ -478,7 +506,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   }, [sug]);
   function mark(i) { const s = st.sug; const n = (i + s.hits.length) % s.hits.length; const next = { ...s, i: n }; st.sug = next; setSug(next); }
   function pick(i) {
-    const { el, at, hits } = st.sug, p = hits[i], text = `@${p.agent ? p.id : p.name} `, end = el.selectionStart;
+    const { el, at, hits } = st.sug, p = hits[i], text = `@${p.builtin ? p.name : p.agent ? p.id : p.name} `, end = el.selectionStart;
     const value = el.value.slice(0, at) + text + el.value.slice(end);
     setDrafts((d) => ({ ...d, [el.id]: value }));
     if (!p.agent) (st.picks[el.id] = st.picks[el.id] || []).push(p.id);
@@ -498,7 +526,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   // ---- render ----
   const body = (c) => <>{tagged(c, D).map((x, i) => (x.at ? <span key={i} className="at">{x.text}</span> : x.text))}</>;
   const msg = (c) => (
-    <div><b>{by(c.author, c.channel)}</b>{' '}<small>{`${new Date(c.createdAt).toLocaleString()}${c.edits && c.edits.length ? ' · edited' : ''}`}</small><div>{c.deleted ? <i>deleted</i> : body(c)}</div></div>
+    <div><b>{by(c.author, c.channel)}</b>{c.author === 'varro' ? <>{' '}<span className="badge">agent</span></> : null}{' '}<small>{`${new Date(c.createdAt).toLocaleString()}${c.edits && c.edits.length ? ' · edited' : ''}`}</small><div>{c.deleted ? <i>deleted</i> : body(c)}</div></div>
   );
   function anchor(t) {
     const a = t.anchorState || {};
@@ -511,6 +539,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   function thread(t) {
     const orphan = t.anchorState && t.anchorState.state === 'orphaned', s = stateOf(t), prop = s === 'open' && proposed.has(t.id);
     const field = `rp-${t.id}`, ids = lit(t), pid = alias.current[t.id];
+    const waits = vr.waiting.includes(t.id), works = vr.working.includes(t.id), asks = vr.asked.includes(t.id);
     const openRevBtn = (n, e) => { e.preventDefault(); openRev(n); };
     return (
       <Leaf key={pid || t.id} id={`th-${t.id}`} how={how} shared={`say-${pid || t.id}`} kept={!!pid} className={`card${t.id === focusT ? ' focus' : ''}`}
@@ -518,11 +547,14 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
         <div>{anchor(t)}{s === 'resolved' ? <>{' '}<span className="badge ok">resolved</span></> : null}
         {s !== 'open' && t.addressed ? <>{' '}<a href="#" className="badge ok" onClick={(e) => openRevBtn(t.addressed.rev, e)}>{`${t.addressed.agent ? 'AI-addressed' : 'Addressed'} · revision ${t.addressed.rev}`}</a></> : null}
         {prop ? <>{' '}<span className="badge warn">answer proposed</span></> : null}
+        {waits ? <>{' '}<span className="badge warn" data-varro="waiting">waiting for Varro</span></> : null}{asks ? <>{' '}<span className="badge warn" data-varro="asked">Varro asked</span></> : null}
         {t.anchor && t.anchor.quote ? <div><small>{`“${t.anchor.quote}”`}</small></div> : null}
         {orphan ? <div className="warn"><small>{`Its block was deleted in rev ${t.anchorState.deletedRev}.${t.anchorState.lastText ? ` It said: “${String(t.anchorState.lastText).slice(0, 120)}”` : ''}`}</small></div> : null}</div>
         {msg(t)}{t.replies.map((r) => <div className="reply" key={r.id}>{msg(r)}</div>)}
+        {works ? <div className="reply varroworking" data-varro="working" role="status"><b>Varro</b>{' '}<span className="badge">agent</span>{' · working…'}</div> : null}
         {(pendR[t.id] || []).map((x, i) => <m.div className="reply pending" key={`pr${i}`} initial={{ opacity: 0, y: IN / 2 }} animate={REST}><div><b>{nm(D.mb.you)}</b>{' '}<small>sending…</small><div>{x}</div></div></m.div>)}
-        <div className="rrow"><div className="rline"><input id={field} autoComplete="off" aria-autocomplete="list" aria-label="Reply" placeholder="Reply (@ to tag someone)" value={drafts[field] || ''} onChange={changeField} />{' '}<Answer answer="Sent" onPress={() => reply(t.id)}>Send</Answer></div>
+        <div className="rrow"><div className="rline"><input id={field} autoComplete="off" aria-autocomplete="list" aria-label="Reply" placeholder={asks ? 'Reply to answer Varro (no tag needed)' : 'Reply (@ to tag someone)'} value={drafts[field] || ''} onChange={changeField} />{' '}<Answer answer="Sent" onPress={() => reply(t.id)}>Send</Answer></div>
+          {vr.canCall && s !== 'resolved' && !waits && !works && !asks ? <Answer answer="Asked" className="askvarro" disabled={!!vr.pausedUntil} title={vr.pausedUntil ? `Varro is paused until ${clock(vr.pausedUntil)}` : 'Add this thread to the list Varro answers when someone presses Start Varro'} onPress={() => reply(t.id, true)}>Ask Varro</Answer> : null}
           <button className={s === 'addressed' ? 'primary' : undefined} onClick={() => resolve(t.id, s !== 'resolved')}>{s === 'resolved' ? 'Reopen' : 'Resolve'}</button>
           {t.addressed && s !== 'open' ? <>{' '}<button onClick={() => openRev(t.addressed.rev)}>{`View revision ${t.addressed.rev}`}</button></> : null}
           {t.anchorState && t.anchorState.blockId && !orphan ? <>{' '}<button onClick={() => show(t.anchorState.blockId)}>Show</button></> : null}</div></Leaf>
@@ -531,7 +563,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   function proposalCard(p) {
     const vs = p.itemViews || [], on = chosenOf(p).length;
     return (
-      <Leaf key={p.id} how={how}><b>{p.unit || String(p.intent || '(no description)').split('\n')[0]}</b><br /><small>Proposed revision · {by(p.author, p.channel)}{p.fresh ? null : <>{' · '}<span className="bad">out of date</span></>}</small>
+      <Leaf key={p.id} how={how}><b>{p.unit || String(p.intent || '(no description)').split('\n')[0]}</b><br /><small>Proposed revision · {by(p.author, p.channel, p.requester)}{p.fresh ? null : <>{' · '}<span className="bad">out of date</span></>}</small>
         {p.overlaps.length ? <div className="warn">{`Also touches the same part as another proposal by ${p.overlaps.map((o) => nm(o.requester)).join(', ')}`}</div> : null}
         {vs.map((v) => {
           const k = codeKey(p, v), sum = String(p.intent || '').split('\n').slice(1).join(' ');
@@ -558,7 +590,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
     return (
       <LayoutGroup><div className="card" id="ncbox" ref={ncBox}><b>New comment</b><div><small>{sel ? <>on <code>{sel.id}</code>{sel.quote ? ` · “${sel.quote}”` : ''}</> : 'Click a block in the document to anchor it, or leave it as a document comment.'}</small></div>
         {sending ? <m.div layoutId={`say-${sending.pid}`} className="ghost">{sending.text}</m.div> : null}
-        <textarea id="nc" rows={2} aria-autocomplete="list" aria-label="New comment" placeholder="Write a comment… (@ to tag someone)" value={drafts.nc || ''} onChange={changeField} /><p><Answer className="primary" answer="Sent" onPress={addComment}>Comment</Answer>{sel ? <>{' '}<button onClick={() => setSel(null)}>Clear anchor</button></> : null}</p></div>
+        <textarea id="nc" rows={2} aria-autocomplete="list" aria-label="New comment" placeholder="Write a comment… (@ to tag someone)" value={drafts.nc || ''} onChange={changeField} /><p><Answer className="primary" answer="Sent" onPress={() => addComment()}>Comment</Answer>{vr.canCall ? <>{' '}<Answer answer="Asked" id="ask-nc" disabled={!!vr.pausedUntil} title={vr.pausedUntil ? `Varro is paused until ${clock(vr.pausedUntil)}` : 'Post this with @Varro: it joins the list Varro answers when someone presses Start Varro'} onPress={() => addComment(true)}>Ask Varro</Answer></> : null}{sel ? <>{' '}<button onClick={() => setSel(null)}>Clear anchor</button></> : null}</p></div>
         {D.cs.length || pend.length ? <>{sect('Open', by3.open, 'Nothing open.', true)}{by3.addressed.length ? sect('Addressed', by3.addressed, '') : null}
           <details id="resolved" open={resolvedOpen}><summary onClick={(ev) => { ev.preventDefault(); setResolvedOpen(!resolvedOpen); }}>Resolved · <Roll value={by3.resolved.length} /></summary>{list(by3.resolved)}{by3.resolved.length ? null : <p><small>Nothing resolved yet.</small></p>}</details></> : <p>No comments yet.</p>}</LayoutGroup>
     );
@@ -630,7 +662,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   return (
     <>
       <header><a href="/">←</a><b className="doctitle viewtitle" title={doc.title}>{doc.title}</b><small>{doc.id}</small>
-        <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{(D ? D.un : unread) ? <a href="/" id="unread"><Roll value={D ? D.un : unread} />{' unread'}</a> : null}<Live news={news} onOpen={(n) => { setNews(null); onTab(n.tab); }} />
+        <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{(D ? D.un : unread) ? <a href="/" id="unread"><Roll value={D ? D.un : unread} />{' unread'}</a> : null}<Live news={news} onOpen={(n) => { setNews(null); onTab(n.tab); }} /><VarroPill vr={vr} onStart={startVarro} />
         <button id="focusbtn" className="focusbtn" aria-pressed={focus} onClick={toggleFocus}>Focus</button>
         <span className="lookswitch icons" role="group" aria-label="Show the document">{LOOKS.map(([v, name, icon]) => <button key={name} data-look-set={v || ''} aria-label={name} title={name} aria-pressed={look === v} onClick={() => pickLook(v)}><span className="lt">{name}</span><span className="li" aria-hidden="true">{icon}</span></button>)}</span><Account who={who} theme={theme} /></header>
       <m.div className="split" animate={touched.current && !phone ? { '--aside-w': focus ? '0px' : `${asideW.current}px` } : undefined}>

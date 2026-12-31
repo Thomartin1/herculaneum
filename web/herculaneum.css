@@ -183,6 +183,14 @@ html.reveal::view-transition-new(root){z-index:2;clip-path:circle(calc(var(--rev
 .live{border-radius:999px;display:inline-flex;align-items:center;gap:6px;padding:1px 9px;border:1px solid var(--line2);font-size:12px;line-height:1.7;background:transparent;color:inherit;overflow:hidden;white-space:nowrap}
 .live .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}.live.news{border-color:var(--acc-t)}.live .livetext{display:inline-block}
 .live button{border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.varropill{border-radius:999px;display:inline-flex;align-items:center;gap:6px;padding:1px 9px;border:1px solid var(--acc-t);font:inherit;font-size:12px;line-height:1.7;background:transparent;color:inherit;white-space:nowrap}
+.varropill .dot{width:6px;height:6px;border-radius:50%;background:var(--acc-t)}
+button.varropill{cursor:pointer;font-weight:600}.varropill:disabled{opacity:.55;cursor:default}
+.varropill.paused{border-color:var(--warn)}.varropill.paused .dot{background:var(--warn)}
+.varropill.busy .dot{animation:varropulse 1.2s ease-in-out infinite}
+@keyframes varropulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.varropill.busy .dot{animation:none}}
+.varroworking{color:var(--muted)}
 .ans{display:inline-grid;vertical-align:bottom}.ans>*{grid-area:1/1;white-space:nowrap}.check{vertical-align:-1px}
 .notice .undo{border:0;background:none;color:var(--acc-t);font-weight:600;padding:0 4px;text-decoration:underline;text-underline-offset:2px}
 .notice{position:relative;overflow:hidden}.notice .drain{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--acc-t);transform-origin:left}.notice .count{color:var(--muted);white-space:nowrap}

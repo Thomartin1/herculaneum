@@ -496,6 +496,10 @@ export class SqliteStore {
   getComment(id) { const r = this.q('SELECT data FROM comments WHERE id = ?').get(id); return r ? p(r.data) : null; }
   /** Thread roots where Varro waits for an answer. */
   awaitingThreads() { return this.q("SELECT data FROM comments WHERE json_extract(data, '$.awaiting') IS NOT NULL").all().map((r) => p(r.data)); }
+  /** Thread roots of a page that Varro holds a mark on: a question it waits on (`awaiting`) or a request waiting for the next start (`varroWaiting`). */
+  varroMarks(docId) { return this.q("SELECT data FROM comments WHERE doc_id = ? AND (json_extract(data, '$.awaiting') IS NOT NULL OR json_extract(data, '$.varroWaiting') IS NOT NULL) ORDER BY created_at, rowid").all(docId).map((r) => p(r.data)); }
+  /** Every thread root with a request waiting for a start, on any page (the hourly lapse reads these). */
+  waitingThreads() { return this.q("SELECT data FROM comments WHERE json_extract(data, '$.varroWaiting') IS NOT NULL").all().map((r) => p(r.data)); }
   listComments(docId) { return this.q('SELECT data FROM comments WHERE doc_id = ? ORDER BY created_at, rowid').all(docId).map((r) => p(r.data)); }
 
   // ---------- identity: tombstones and lineage ----------

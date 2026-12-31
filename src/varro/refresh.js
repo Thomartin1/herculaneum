@@ -7,7 +7,7 @@ import { asData } from './data.js';
 import { REFRESH_SYSTEM, REFRESH_VERSION, REPAIR } from './prompts.js';
 import { ProviderError } from './provider.js';
 import { issuesOf, jsonSchemaOf } from './schemas.js';
-import { opProblem } from './validator.js';
+import { opProblem, scriptProblem } from './validator.js';
 
 const REFRESH = z.object({ obsolete: z.string().max(200).nullable(), items: z.array(z.object({ item: z.number().int().min(0), ops: z.array(z.record(z.string(), z.unknown())).min(1).max(50).nullable() }).strict()).max(6) }).strict();
 
@@ -38,7 +38,8 @@ export async function regenerateVarro({ engine, harness }, { proposal, staleItem
     if (res) {
       const p = REFRESH.safeParse(res.json);
       if (p.success) {
-        const bad = p.data.items.flatMap((i) => i.ops ?? []).map((op, k) => opProblem(op, k + 1)).find(Boolean);
+        let bad = p.data.items.flatMap((i) => i.ops ?? []).map((op, k) => opProblem(op, k + 1)).find(Boolean);
+        if (!bad && !p.data.obsolete) bad = await scriptsBreak(engine, proposal, p.data.items);
         if (!bad) {
           if (p.data.obsolete) return { obsolete: p.data.obsolete };
           return { itemOps: Object.fromEntries(p.data.items.map((i) => [String(i.item), i.ops])) };
@@ -51,4 +52,11 @@ export async function regenerateVarro({ engine, harness }, { proposal, staleItem
     ({ model, reasoning } = route.onFailure[0]);
   }
   throw new Error('Varro could not turn the new page into a valid refresh; the revision waits for a person');
+}
+
+/** The same load check as a fresh edit gets, on the refreshed ops (and the items left as they were) against the page as it is now. Where the items do not apply to the head at all, the engine's own refresh refuses them. */
+async function scriptsBreak(engine, proposal, items) {
+  const ops = new Map(items.map((i) => [String(i.item), i.ops]));
+  const r = engine.dryRunProposal({ docId: proposal.docId, kind: proposal.kind ?? null, unit: proposal.unit, items: proposal.items.map((it, k) => ({ threadId: it.threadId, title: it.title, summary: it.summary, ops: ops.get(String(k)) ?? it.ops ?? [] })).filter((it) => it.ops.length) });
+  return r.ok ? scriptProblem(r.before, r.after) : null;
 }

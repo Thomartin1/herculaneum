@@ -23,13 +23,13 @@ export const proposal = (items, o = {}) => ({ type: 'propose', reply: 'Here is a
 export const reply = (type, text, options = []) => ({ type, reply: text, options, revisions: [] });
 
 /** `script`: an array of answers, or a function of (request, n). A string answer-name picks the schema: triage vs edit by request. */
-export function varroEnv({ script = [], caps = {}, env = {}, now = { t: NOW }, enable = true, fullText = false } = {}) {
+export function varroEnv({ script = [], caps = {}, env = {}, now = { t: NOW }, enable = true, fullText = false, html = PAGE } = {}) {
   const store = new SqliteStore(':memory:');
   const engine = new Engine({ store, now: () => now.t });
   const provider = standInProvider(script, { endpointFactor: 1.1 });
   const harness = new Harness({ store, provider, ledger: new Ledger(store, { fullText }), now: () => now.t, rates: new RateLimit(() => now.t), env, caps, sleep: async () => {}, log: () => {}, backoffMs: 0 });
   const service = new VarroService({ engine, harness, log: () => {} }).attach();
-  const doc = engine.createDoc({ title: 'Quarterly report', html: PAGE, owner: 'ana' });
+  const doc = engine.createDoc({ title: 'Quarterly report', html, owner: 'ana' });
   engine.addMember(doc.id, 'bob', 'commenter');
   engine.addMember(doc.id, 'cleo', 'editor');
   engine.addMember(doc.id, 'vic', 'viewer');

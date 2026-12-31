@@ -198,7 +198,7 @@ export class Pipeline {
         }
       }
       if (res) {
-        const v = validateEditorAnswer({ engine: this.engine, docId: job.docId, answer: res.json, threads });
+        const v = await validateEditorAnswer({ engine: this.engine, docId: job.docId, answer: res.json, threads });
         h.ledger.settleTrace(res.traceId, { verdict: v.ok ? 'valid' : `refused: ${v.error}`.slice(0, 300) });
         if (v.ok) return { ok: true, answer: v.answer };
         lastError = v.error;

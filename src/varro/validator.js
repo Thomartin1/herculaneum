@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { parse } from 'parse5';
 import { getAttr } from '../blocks.js';
 import { EDITOR, issuesOf } from './schemas.js';
+import { loadProblem } from './loadcheck.js';
 
 const PLACEHOLDER = /\[(image|file) \d+ KB\]/;
 export const LIMITS = { opsPerAnswer: 50, htmlPerOp: 20_000, bytesInAll: 60_000 };
@@ -43,21 +44,27 @@ function classicScripts(html) {
   return out;
 }
 
-/** Compiles every classic script the edit changed or added, without running it (`vm.Script` only parses). A module script is not parsed here. */
-export function scriptProblem(before, after) {
-  const was = classicScripts(before);
-  for (const [id, code] of classicScripts(after)) {
+/**
+ * Every classic script the edit changed or added must parse (`vm.Script` only parses, never runs), and the page's scripts, run once in the contained
+ * engine as the page loads, must raise no error they did not raise before the edit. Parsing alone let `$$` be used above its declaration through.
+ * A module script is neither parsed nor run here.
+ */
+export async function scriptProblem(before, after) {
+  const was = classicScripts(before), now = classicScripts(after);
+  let changed = false;
+  for (const [id, code] of now) {
     if (was.get(id) === code) continue;
+    changed = true;
     try { new vm.Script(code, { filename: 'varro-script' }); } catch (e) { return `the script ${id} no longer parses: ${String(e.message).slice(0, 120)}`; }
   }
-  return null;
+  return changed ? loadProblem([...was.values()], [...now.values()]) : null;
 }
 
 /**
  * answer: what the model returned. `threads`: the comment threads of this job's items. Returns { ok: true, answer } or { ok: false, error }.
  * `engine.dryRunProposal` proves, against the head, that every item applies alone and in every combination.
  */
-export function validateEditorAnswer({ engine, docId, answer, threads }) {
+export async function validateEditorAnswer({ engine, docId, answer, threads }) {
   const parsed = EDITOR.safeParse(answer);
   if (!parsed.success) return { ok: false, error: `the answer does not match the schema (${issuesOf(parsed.error)})` };
   const a = parsed.data;
@@ -88,7 +95,7 @@ export function validateEditorAnswer({ engine, docId, answer, threads }) {
   for (const rev of a.revisions) {
     const r = engine.dryRunProposal({ docId, kind: rev.kind, unit: rev.unit, items: rev.items.map((it) => ({ threadId: it.thread, title: it.title, summary: it.summary, ops: it.ops })) });
     if (!r.ok) return no(r.message);
-    const s = scriptProblem(r.before, r.after);
+    const s = await scriptProblem(r.before, r.after);
     if (s) return no(s);
   }
   return { ok: true, answer: a };

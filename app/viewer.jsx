@@ -5,7 +5,7 @@ import { AnimatePresence, LayoutGroup, animate, m, useIsPresent, useMotionValue 
 import { Account } from './shell.jsx';
 import { lookCookie, saveLook, LOOKS } from './look.js';
 import { acceptBackground } from './colour.js';
-import { NOTICE } from '../src/shared.js';
+import { NOTICE, STOPPED_NOTE } from '../src/shared.js';
 import { tagged } from './comments.js';
 import { Frames } from './frames.jsx';
 import { Tabs } from './tabs.jsx';
@@ -149,7 +149,10 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const [focusT, setFocusT] = useState(null);
   const [resolvedOpen, setResolvedOpen] = useState(false);
   const [banner, setBanner] = useState(null);
+  // The runner halts a script that runs for over a second and says so; each frame that loads starts without the notice.
+  const [stopped, setStopped] = useState(false);
   const [rev, setRev] = useState(0);
+  useEffect(() => { setStopped(false); }, [rev, banner]);
   const [rmsg, setRmsg] = useState('');
   const [drafts, setDrafts] = useState({});
   const [unticked, setUnticked] = useState({});
@@ -239,6 +242,7 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
       // The palette opens for the Cmd+K the person pressed inside the frame: focus is in the frame and the page holds a fresh user activation.
       // Neither is proof against a document that posts the same message, but together they stop it while the person types elsewhere or is idle.
       if (d.palette === true) { if (document.activeElement && document.activeElement.tagName === 'IFRAME' && (!navigator.userActivation || navigator.userActivation.isActive)) openPalette(); return; }
+      if (d.stopped === true) { setStopped(true); return; }
       if ('bg' in d) acceptBackground(d.bg);
     };
     window.addEventListener('message', onMsg);
@@ -632,7 +636,8 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
       <m.div className="split" animate={touched.current && !phone ? { '--aside-w': focus ? '0px' : `${asideW.current}px` } : undefined}>
         <ViewTransition name={`doc-${doc.id}`} default="none" share="herc-morph">
           <div className="stage"><div className={banner ? 'banner on' : 'banner'} id="banner">{banner ? <><span>{banner.kind === 'preview' ? <>Previewing <b>{banner.id}</b> (not applied). Changed blocks are outlined.</> : banner.kind === 'rev' ? <>Viewing <b>{`rev ${banner.n}`}</b> (read-only). Changed parts are outlined.</> : 'Herculaneum stopped this document from opening another page.'}</span><button onClick={backToHead}>Back to current</button></> : null}</div>
-            {scriptNote ? <p className="scriptnote" id="scriptnote">This document has scripts. They run here only in Chrome-family browsers.</p> : null}
+            {scriptNote ? <p className="scriptnote" id="scriptnote">This document has scripts. In Chrome they run as written; in other browsers they run in a contained engine, where a script that runs too long is stopped.</p> : null}
+            {stopped ? <p className="scriptnote" id="scriptstopped" role="status">{STOPPED_NOTE}</p> : null}
             <Frames ref={frames} /></div>
         </ViewTransition>
         <m.aside id="side" className={phone ? 'sheet' : undefined} ref={sideRef} onKeyDown={onKeyDown} onBlur={closeSug} onScroll={closeSug} inert={focus && !phone ? true : undefined} aria-hidden={focus && !phone ? true : undefined}

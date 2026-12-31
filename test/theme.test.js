@@ -61,7 +61,7 @@ test('pages: the server sets the cookie theme on <html>, an unknown value never 
 test('assets: the listed files with their type, long caching and nosniff; nothing else, not even by traversal', async () => {
   const s = await boot();
   try {
-    const types = { 'herculaneum.css': 'text/css', 'theme.js': 'text/javascript', 'cinzel-600.woff2': 'font/woff2', 'grain-light.png': 'image/png', 'grain-dark.png': 'image/png', 'favicon.svg': 'image/svg+xml', 'app.js': 'text/javascript' };
+    const types = { 'herculaneum.css': 'text/css', 'theme.js': 'text/javascript', 'cinzel-600.woff2': 'font/woff2', 'grain-light.png': 'image/png', 'grain-dark.png': 'image/png', 'favicon.svg': 'image/svg+xml', 'app.js': 'text/javascript', 'runner.js': 'text/javascript' };
     assert.deepEqual([...ASSETS.keys()].sort(), Object.keys(types).map((n) => `/assets/${n}`).sort());
     for (const [name, type] of Object.entries(types)) {
       const r = await fetch(`${s.base}/assets/${name}?v=whatever`);
@@ -69,7 +69,7 @@ test('assets: the listed files with their type, long caching and nosniff; nothin
       assert.equal(r.headers.get('x-content-type-options'), 'nosniff', name);
       assert.match(r.headers.get('cache-control'), /max-age=31536000.*immutable/, name);
       assert.equal(r.headers.get('set-cookie'), null, name);
-      if (name !== 'herculaneum.css') assert.deepEqual(Buffer.from(await r.arrayBuffer()), fs.readFileSync(path.join(ROOT, name === 'app.js' ? 'dist' : 'web', name)), name);
+      if (name !== 'herculaneum.css') assert.deepEqual(Buffer.from(await r.arrayBuffer()), fs.readFileSync(path.join(ROOT, name === 'app.js' || name === 'runner.js' ? 'dist' : 'web', name)), name);
     }
     const secret = fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8').slice(0, 40);
     for (const p of ['/assets/../package.json', '/assets/%2e%2e/package.json', '/assets/..%2fpackage.json', '/assets/%2E%2E%2Fpackage.json', '/assets/..%5cpackage.json', '/assets/../src/server.js', '/assets/herculaneum.css/', '/assets/herculaneum.css%00.png',
@@ -137,7 +137,7 @@ for (const [name, p] of Object.entries(palettes)) {
     assert.ok(danger, 'button.danger sets a colour');
     const dangerInk = danger[1].startsWith('var(') ? v(danger[1].slice(4, -1)) : hex(danger[1]);
     pairs['delete button on bg'] = [dangerInk, bg]; pairs['delete button on card'] = [dangerInk, surface]; pairs['delete button on grain'] = [dangerInk, grainBg];
-    // The line above a document that has scripts (they run only in Chrome-family browsers): ink on a grey tint over the page.
+    // The line above a document that has scripts (they run as written in Chrome and in the runner elsewhere): ink on a grey tint over the page.
     const note = css.match(/\.scriptnote\{[^}]*background:#([0-9a-f]{3})([0-9a-f])[;}]/i);
     assert.ok(note, '.scriptnote sets a #rgba background');
     pairs['ink on script note'] = [v('--ink'), mix(hex(`#${note[1]}`), parseInt(note[2], 16) / 15, grainBg)];

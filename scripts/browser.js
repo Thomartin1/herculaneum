@@ -1,5 +1,5 @@
 // npm run test:browser [chrome|firefox|webkit|chrome-a|chrome-b ...] [browser/*.test.js ...]: the viewer's journeys in Playwright's Chrome for Testing (never the installed Google Chrome, see browser/launch.js),
-// then again in Playwright's Firefox and WebKit (a document's own scripts are off there), against a scratch server. Chrome's files are split into two shards, which CI runs as two jobs.
+// then again in Playwright's Firefox and WebKit (a document's own scripts run in the runner there), against a scratch server. Chrome's files are split into two shards, which CI runs as two jobs.
 // With no argument it runs all three engines with their default files. Test files given with no engine or shard run in the engines whose defaults hold them (in Chrome when none does).
 // An engine named runs the files given in its place, or its defaults when none are given; a shard runs its own files, and files given with a shard run in Chrome too.
 // Without the builds of the engines it runs, it says so and fails.
@@ -18,7 +18,8 @@ const CHROME_SHARDS = {
 const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/look.test.js', 'browser/framedomain.test.js'];
 // The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them.
 const READS_MOVES = ['browser/motions.test.js', 'browser/extra.test.js'];
-const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: [...JOURNEYS, 'browser/firefox-native.test.js'], webkit: JOURNEYS };
+// The runner's journeys (browser/runner.test.js) are for the browsers that run documents in it, so Chrome does not have them.
+const DEFAULT_FILES = { chrome: Object.values(CHROME_SHARDS).flat(), firefox: [...JOURNEYS, 'browser/firefox-native.test.js', 'browser/runner.test.js'], webkit: [...JOURNEYS, 'browser/runner.test.js'] };
 const INSTALL = { chrome: 'chromium', firefox: 'firefox', webkit: 'webkit' };
 
 const engines = [];

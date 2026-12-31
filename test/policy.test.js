@@ -119,8 +119,8 @@ test('a document renders in the same mode at its own address and on its read-onl
   } finally { s.close(); }
 });
 
-// Firefox, Safari and every iOS browser do not enforce Connection-Allowlist, so a document's own scripts must not run there.
-test('outside Chrome 152 and later a document is served sealed: no document scripts, no DNS prefetch, no hint links', async () => {
+// Firefox, Safari and every iOS browser do not enforce Connection-Allowlist, so the browser must not run a document's own scripts there: the runner does (decision 0036).
+test('outside Chrome 152 and later a document is served sealed: the browser runs only the bridge and the runner, no DNS prefetch, no hint links', async () => {
   const s = await boot();
   try {
     const me = await s.signIn('ana@example.com');
@@ -129,7 +129,7 @@ test('outside Chrome 152 and later a document is served sealed: no document scri
     // A CSP hash source also admits an external script whose integrity attribute carries that hash, and the bridge's text is public.
     const probe = await me.post('/api/docs', { title: 'P', html: '<p>probe</p>' });
     const probeBody = await (await fetch(`${s.base}/frame/${probe.body.id}`, { headers: { cookie, ...FRAMED } })).text();
-    const bridgeHash = `sha256-${crypto.createHash('sha256').update(all(parse(probeBody)).filter((n) => n.tagName === 'script').at(-1).childNodes[0].value).digest('base64')}`;
+    const bridgeHash = `sha256-${crypto.createHash('sha256').update(all(parse(probeBody)).filter((n) => n.tagName === 'script' && n.childNodes.length).at(-1).childNodes[0].value).digest('base64')}`;
     const html = '<!doctype html><title>T</title><link rel="DNS-Prefetch" href="//a.example"><link rel="stylesheet preload" href="/x.css"><link rel="icon" href="/i.png"><link rel="modulepreload" href="/m.js"><p onclick="go()">hi</p><a href="javascript:go()">x</a><script>var a = 1;</script><script src="https://author.example/x.js" integrity="' + bridgeHash + '"></script>';
     const made = await me.post('/api/docs', { title: 'T', html });
     const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
@@ -138,7 +138,8 @@ test('outside Chrome 152 and later a document is served sealed: no document scri
       for (const [who, ua] of [['Firefox or Safari', {}], ['Chrome 151', { 'sec-ch-ua': CHROME_151 }]]) {
         const res = await fetch(url, { headers: { ...h, ...ua } });
         const d = directives(res.headers.get('content-security-policy'));
-        assert.match(d['script-src'], place === 'viewer' ? /^'nonce-[A-Za-z0-9+/=]+'$/ : /^'none'$/, `${place}, ${who}: only the bridge's nonce, and nothing on the link page, never 'unsafe-inline' or a hash`);
+        assert.match(d['script-src'], /^'nonce-[A-Za-z0-9+\/=]+' 'wasm-unsafe-eval'$/, `${place}, ${who}: only the response's nonce and 'wasm-unsafe-eval', never 'unsafe-inline' or a hash`);
+        assert.equal(res.headers.get('cross-origin-embedder-policy'), null);
         assert.equal(d.sandbox, 'allow-scripts');
         assert.equal(res.headers.get('x-dns-prefetch-control'), 'off', `${place}, ${who}`);
         assert.equal(res.headers.get('vary'), 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest');
@@ -146,12 +147,12 @@ test('outside Chrome 152 and later a document is served sealed: no document scri
         const links = all(parse(body)).filter((n) => n.tagName === 'link').map((n) => attr(n, 'rel'));
         assert.deepEqual(links, ['icon'], `${place}, ${who}: only the icon link is left`);
         const scripts = all(parse(body)).filter((n) => n.tagName === 'script');
-        if (place === 'viewer') {
-          assert.equal(scripts.length, 3, 'the document\'s two scripts and the viewer bridge are in the markup; the policy refuses the first two');
-          assert.deepEqual(scripts.map((n) => attr(n, 'nonce')).slice(0, 2), [undefined, undefined]);
-          assert.equal(`'nonce-${attr(scripts.at(-1), 'nonce')}'`, d['script-src'], 'the policy admits exactly the bridge, by its nonce');
-          assert.ok(!d['script-src'].includes(bridgeHash), 'the bridge\'s hash, which a document can quote in an integrity attribute, admits nothing');
-        }
+        const mine = place === 'viewer' ? 2 : 1;
+        assert.equal(scripts.length, 2 + mine, 'the document\'s two scripts, the runner and on the viewer the bridge are in the markup; the policy refuses the first two');
+        assert.deepEqual(scripts.map((n) => attr(n, 'nonce')).slice(0, 2), [undefined, undefined]);
+        assert.deepEqual(scripts.slice(2).map((n) => `'nonce-${attr(n, 'nonce')}' 'wasm-unsafe-eval'`), Array(mine).fill(d['script-src']), 'the policy admits exactly the bridge and the runner, by their nonce');
+        assert.match(attr(scripts.at(-1), 'src'), /^\/assets\/runner\.js\?v=[0-9a-f]{10}$/, 'the runner is the last script, a versioned asset');
+        assert.ok(!d['script-src'].includes(bridgeHash), 'the bridge\'s hash, which a document can quote in an integrity attribute, admits nothing');
       }
     }
   } finally { s.close(); }
@@ -161,22 +162,22 @@ test('Chrome-family browsers keep the document\'s scripts only from Chromium 152
   const s = await boot();
   try {
     const me = await s.signIn('ana@example.com');
-    const made = await me.post('/api/docs', { title: 'T', html: '<link rel="preconnect" href="//a.example"><p>hi</p>' });
+    const made = await me.post('/api/docs', { title: 'T', html: '<link rel="preconnect" href="//a.example"><p>hi</p><script>var a = 1;</script>' });
     const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
     const get = async (ua) => { const r = await fetch(`${link}/frame`, { headers: { ...FRAMED, ...(ua ? { 'sec-ch-ua': ua } : {}) } }); return { csp: directives(r.headers.get('content-security-policy'))['script-src'], body: await r.text() }; };
-    for (const ua of [CHROME_152, EDGE_153]) { const r = await get(ua); assert.equal(r.csp, "'unsafe-inline'", ua); assert.match(r.body, /rel="preconnect"/, 'Chrome keeps the markup as written'); }
-    for (const ua of [CHROME_151, '"Google Chrome";v="160"', '"Chromium";v="15"', '']) assert.equal((await get(ua)).csp, "'none'", `"${ua}" is sealed`);
+    for (const ua of [CHROME_152, EDGE_153]) { const r = await get(ua); assert.equal(r.csp, "'unsafe-inline'", ua); assert.match(r.body, /rel="preconnect"/, 'Chrome keeps the markup as written'); assert.doesNotMatch(r.body, /runner\.js/, 'Chrome has its native route, no runner'); }
+    for (const ua of [CHROME_151, '"Google Chrome";v="160"', '"Chromium";v="15"', '']) { const r = await get(ua); assert.match(r.csp, /^'nonce-[^']+' 'wasm-unsafe-eval'$/, `"${ua}" is sealed, and gets the runner`); assert.match(r.body, /runner\.js/); }
   } finally { s.close(); }
 });
 
-test('the viewer and the read-only link page say once that scripts run only in Chrome-family browsers, and only for a document with scripts', async () => {
+test('the viewer and the read-only link page say once that scripts run in a contained engine outside Chrome, and only for a document with scripts', async () => {
   const s = await boot();
   try {
     const me = await s.signIn('ana@example.com');
     const withScript = await me.post('/api/docs', { title: 'A', html: '<p>hi</p><script>var a = 1;</script>' });
     const handler = await me.post('/api/docs', { title: 'B', html: '<button onclick="go()">x</button>' });
     const plain = await me.post('/api/docs', { title: 'C', html: '<p>The text &lt;script&gt; and javascript: stay plain text.</p>' });
-    const note = /They run here only in Chrome-family browsers\./g;
+    const note = /In Chrome they run as written; in other browsers they run in a contained engine, where a script that runs too long is stopped\./g;
     for (const [id, count] of [[withScript.body.id, 1], [handler.body.id, 1], [plain.body.id, 0]]) {
       const { link } = (await me.post(`/api/docs/${id}/access`, { link: true })).body;
       assert.equal(((await me.get(`/d/${id}`)).body.match(note) || []).length, count, `viewer ${id}`);
@@ -237,5 +238,35 @@ test('a document\'s own address is served only to an iframe; any other visit is 
     assert.equal((await me.get(`/frame/${made.body.id}`, FRAMED)).status, 200);
     assert.equal((await fetch(`${link}/frame`, { headers: FRAMED })).status, 200);
     assert.equal((await fetch(`${s.base}/s/${'x'.repeat(24)}/frame`, { redirect: 'manual' })).status, 404, 'a dead link still looks like one that never existed');
+  } finally { s.close(); }
+});
+
+// Source: the brief of the script runner. The runner is public code that a sealed frame (an opaque origin, so no cookie) loads, before any sign-in check.
+test('the runner is one public, versioned asset: served without a cookie, cached for a year, and without Cross-Origin-Resource-Policy same-origin', async () => {
+  const s = await boot();
+  try {
+    const me = await s.signIn('ana@example.com');
+    const made = await me.post('/api/docs', { title: 'T', html: '<p>hi</p><script>var a = 1;</script>' });
+    const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body;
+    const frame = await (await fetch(`${link}/frame`, { headers: FRAMED })).text();
+    const src = /<script nonce="[^"]+" src="(\/assets\/runner\.js\?v=[0-9a-f]{10})"><\/script>/.exec(frame)?.[1];
+    assert.ok(src, 'the frame names the runner');
+    const res = await fetch(`${s.base}${src}`);
+    assert.equal(res.status, 200, 'no cookie, no sign-in');
+    assert.equal(res.headers.get('cross-origin-resource-policy'), null);
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.match(res.headers.get('content-type'), /^text\/javascript/);
+    const css = await fetch(`${s.base}/assets/herculaneum.css`);
+    assert.equal(css.headers.get('cross-origin-resource-policy'), 'same-origin', 'the other files keep it');
+  } finally { s.close(); }
+});
+
+test('a sealed frame carries the runner only when its document has something that runs', async () => {
+  const s = await boot();
+  try {
+    const me = await s.signIn('ana@example.com');
+    const frameOf = async (html) => { const made = await me.post('/api/docs', { title: 'T', html }); const { link } = (await me.post(`/api/docs/${made.body.id}/access`, { link: true })).body; return (await fetch(`${link}/frame`, { headers: FRAMED })).text(); };
+    assert.doesNotMatch(await frameOf('<p>A plain note with the text &lt;script&gt; in it.</p>'), /runner\.js/);
+    for (const html of ['<p>x</p><script>var a = 1;</script>', '<button onclick="go()">x</button>', '<a href="javascript:go()">x</a>']) assert.match(await frameOf(html), /runner\.js/, html);
   } finally { s.close(); }
 });

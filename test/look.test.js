@@ -91,7 +91,7 @@ test('the frame: as made has no filter; an invert look carries the fixed style o
   assert.doesNotMatch(light, /herc-look/, 'a page already light stays as made');
   const bridged = renderFrame(html, { bridge: true });
   assert.match(bridged, /<style id="herc-look" media="not all">/);
-  assert.match(renderFrame(html, { bridge: true, look: 'dark' }), /<style id="herc-look" data-look="dark">/);
+  assert.match(renderFrame(html, { bridge: true, look: 'dark' }), /<style id="herc-look"(?: nonce="[^"]+")? data-look="dark">/);
   assert.equal(renderFrame(html, { look: 'sepia' }), made, 'an unknown look is the document as made');
 });
 
@@ -124,7 +124,7 @@ test('over HTTP: the cookie reaches the frame, the policy headers do not change,
     const plainBody = await plain.text();
     assert.doesNotMatch(plainBody, /data-look=/);
     const viaCookie = await get(`/frame/${made.id}`, '; herc_look=dark');
-    assert.match(await viaCookie.text(), /<style id="herc-look" data-look="dark">/);
+    assert.match(await viaCookie.text(), /<style id="herc-look"(?: nonce="[^"]+")? data-look="dark">/);
     const viaParam = await get(`/frame/${made.id}?look=dark`);
     assert.doesNotMatch(await viaParam.text(), /data-look=/, 'the viewer\'s frame follows the cookie only');
     const same = (r, h) => r.headers.get(h).replace(/nonce-[^']*/, 'nonce-N');
@@ -136,7 +136,7 @@ test('over HTTP: the cookie reaches the frame, the policy headers do not change,
     const { link } = (await me.post(`/api/docs/${made.id}/access`, { link: true })).body;
     const shared = (q, extra = '') => fetch(`${link}/frame${q}`, { headers: { 'sec-fetch-dest': 'iframe', cookie: extra } });
     const sharedDark = await shared('?look=dark');
-    assert.match(await sharedDark.text(), /id="herc-look" data-look="dark"/);
+    assert.match(await sharedDark.text(), /id="herc-look"(?: nonce="[^"]+")? data-look="dark"/);
     const sharedPlain = await shared('', 'herc_look=dark');
     assert.doesNotMatch(await sharedPlain.text(), /herc-look/);
     assert.equal(same(sharedDark, 'content-security-policy'), same(sharedPlain, 'content-security-policy'));

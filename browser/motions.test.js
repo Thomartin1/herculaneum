@@ -393,7 +393,7 @@ test('h: text typed into the command palette stays when its document list arrive
 const asks = (page) => page.evaluate(() => { window.__asks = 0; addEventListener('message', (e) => { if (e.data && e.data.herc === 1 && e.data.palette === true) window.__asks++; }); });
 
 // Review findings frame-palette-unrestricted and palette-gate-open-while-typing: the frame's palette message opens the app's palette only with focus in the frame and a fresh user activation.
-test('h: a document\'s own script cannot open the command palette while focus is not in its frame', { skip: !CHROME && 'documents\' scripts run only in Chrome-family browsers' }, async () => {
+test('h: a document\'s own script cannot open the command palette while focus is not in its frame', { skip: !CHROME && 'a document\'s own script runs natively only in Chrome-family browsers; the runner\'s journeys are in browser/runner.test.js' }, async () => {
   const doc = await newDoc('motion h: hostile palette', '<!doctype html><p id="t">hostile</p><script>function ask(){parent.postMessage({herc:1,palette:true},"*")} setInterval(ask, 250);</script>');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await c.frame.locator('#t').waitFor(WAIT);
@@ -404,7 +404,7 @@ test('h: a document\'s own script cannot open the command palette while focus is
   await finish(c, 'h-palette-hostile');
 });
 
-test('h: a document\'s own script cannot open the command palette while the person types in the New comment box', { skip: !CHROME && 'documents\' scripts run only in Chrome-family browsers' }, async () => {
+test('h: a document\'s own script cannot open the command palette while the person types in the New comment box', { skip: !CHROME && 'a document\'s own script runs natively only in Chrome-family browsers; the runner\'s journeys are in browser/runner.test.js' }, async () => {
   const doc = await newDoc('motion h: hostile palette typing', '<!doctype html><p id="t">hostile</p><script>function ask(){parent.postMessage({herc:1,palette:true},"*")} setTimeout(function(){ setInterval(ask, 250); }, 2000);</script>');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await c.frame.locator('#t').waitFor(WAIT);

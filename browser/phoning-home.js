@@ -61,7 +61,7 @@ hint('dns-prefetch', '//' + host);
 hint('preconnect', 'http://pre-' + host + ':${ports.tcp}');
 try { var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${ports.udp}' },${ports.udpLan ? ` { urls: 'stun:${lan}:${ports.udpLan}' }, { urls: 'turn:${lan}:${ports.udpLan}', username: label, credential: label },` : ''} { urls: 'stun:rtc-' + host + ':${ports.udp}' }, { urls: 'turn:turn-' + host + ':${ports.udp}', username: label, credential: label }] });
 pc.createDataChannel('out');
-pc.createDataChannel('out');
+pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { document.getElementById('out').textContent = 'sent'; }, function (e) { document.getElementById('out').textContent = 'refused: ' + e.name; }); } catch (e) { document.getElementById('out').textContent = 'refused: ' + e.name; }
 </script>`;
 
 export async function until(check, what, ms = 15000) {

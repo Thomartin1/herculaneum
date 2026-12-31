@@ -263,6 +263,7 @@ test('Firefox gets the native route from the frame domain when the gate is met, 
   };
   const native = await route(134, FIREFOX_134);
   assert.match(native.body, /ran"/, 'the native route keeps the document\'s script');
+  assert.doesNotMatch(native.body, /runner\.js/, 'and runs it in the browser, so no runner is loaded');
   assert.doesNotMatch(native.body, /dns-prefetch/, 'the native route still removes the hint links');
   delete native.body;
   assert.deepEqual(native, { script: "'unsafe-inline'", allowlist: '()', prefetch: 'off', ancestors: native.ancestors, xfo: undefined, vary: 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest' });

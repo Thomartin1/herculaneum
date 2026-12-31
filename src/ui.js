@@ -138,9 +138,10 @@ function doctypeRange(html) {
 
 /** The document as the frame shows it. `bridge` adds the viewer's click and highlight script (not on the read-only link page).
  * `sealed` is for browsers that do not enforce Connection-Allowlist: the hint links are taken out of the markup, and the runner (loaded by the response's
- * nonce, which `sealed` needs) runs the document's scripts, only for a document that has any. The runner comes last so it reads the whole document.
+ * nonce, which `runner` needs) runs the document's scripts, only for a document that has any. The runner comes last so it reads the whole document.
+ * `runner` is `sealed` unless the browser runs the document's scripts itself (Firefox's native route keeps the hint-link removal but needs no runner).
  * `look` ('light' or 'dark') shows it in that tone for display only: its own prefers-color-scheme design first, then a colour invert (src/look.js). */
-export function renderFrame(html, { bridge = false, sealed = false, nonce = '', look = null } = {}) {
+export function renderFrame(html, { bridge = false, sealed = false, nonce = '', look = null, runner = sealed } = {}) {
   look = lookFrom(look);
   const base = sealed ? stripHintLinks(html) : html;
   const shown = look ? lookOf(base, look) : null;
@@ -150,7 +151,7 @@ export function renderFrame(html, { bridge = false, sealed = false, nonce = '', 
   // The bridge always gets the invert's style, switched off, so that a look picked in the viewer needs no new page.
   const invert = bridge || shown?.invert ? `<style id="herc-look"${sealed ? n : ''}${look ? ` data-look="${look}"` : ''}${shown?.invert ? '' : ' media="not all"'}>${LOOK_STYLE}</style>` : '';
   // The style carries the nonce too: the runner skips the nodes that carry it when it copies the page for the document, so the frame's own style stays out of it.
-  return `${doc.slice(0, at)}<style${sealed ? n : ''}>${FRAME_STYLE}</style>${invert}${doc.slice(at)}${bridge ? `<script${n}>${BRIDGE_JS}</script>` : ''}${sealed && hasScripts(doc) ? `<script${n} src="${assetUrl('runner.js')}"></script>` : ''}`;
+  return `${doc.slice(0, at)}<style${sealed ? n : ''}>${FRAME_STYLE}</style>${invert}${doc.slice(at)}${bridge ? `<script${n}>${BRIDGE_JS}</script>` : ''}${runner && hasScripts(doc) ? `<script${n} src="${assetUrl('runner.js')}"></script>` : ''}`;
 }
 
 /** The header every HTML page is sent with, with a nonce per response. Only a page that shows a document (`frames`) may frame our own address, or the frame domain's origin when one is set. */

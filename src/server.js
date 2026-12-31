@@ -87,7 +87,7 @@ const sendFrame = (req, res, html, opts, ancestor = null, geckoFrom = undefined)
   const sealed = !chrome && !geckoNative(req.headers, { from: geckoFrom, secondSite: Boolean(ancestor) });
   const nonce = sealed ? randomBytes(16).toString('base64') : '';
   // Firefox's native route opens script-src only: it keeps the hint-link removal and X-DNS-Prefetch-Control, since Firefox 162 with the header on still looks up dns-prefetch names (Mozilla bug 2097582).
-  send(res, 200, renderFrame(html, { ...opts, sealed: !chrome, nonce }), 'text/html', {
+  send(res, 200, renderFrame(html, { ...opts, sealed: !chrome, runner: sealed, nonce }), 'text/html', {
     'content-security-policy': sealed ? sealedHeaderCsp(nonce, ancestor ?? "'self'") : ancestor ? frameHeaderCsp(ancestor) : FRAME_HEADER_CSP, 'connection-allowlist': FRAME_CONNECTIONS, 'x-frame-options': ancestor ? null : 'SAMEORIGIN', vary: FRAME_VARY,
     ...(chrome ? {} : { 'x-dns-prefetch-control': 'off' }),
   });

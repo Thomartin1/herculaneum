@@ -74,7 +74,7 @@ test('request ceiling: a call whose worst case would cross 0.25 euro is refused 
   assert.ok((await req.complete(call())).costMicro > 0, 'a request that was refused once can still make a small call');
 });
 
-test('request calls: the seventeenth call of a request is refused (the ceiling was raised from 8 to 16 with the reads)', async () => {
+test('request calls: the seventeenth call of a request is refused', async () => {
   const { h, provider } = make();
   const req = begin(h);
   for (let i = 0; i < 16; i++) await req.complete(call({ maxTokens: 10 }));

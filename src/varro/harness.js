@@ -2,12 +2,11 @@
 // A caller gets a Request from beginRequest() and makes every call of that request through request.complete(), which checks each
 // layer against the worst case of that call BEFORE the provider is reached. Nothing here reads a key: the provider holds it.
 import { RateLimit } from '../limits.js';
-import { CAPS, ModelRefused, costMicro, usableModel } from './config.js';
-import { Ledger, nextUtcMonth, utcDayStart, utcMonthStart } from './ledger.js';
+import { CAPS, costMicro, usableModel } from './config.js';
+import { DAY, Ledger, nextUtcMonth, utcDayStart, utcMonthStart } from './ledger.js';
 import { ProviderError, requestChars } from './provider.js';
 
 const HOUR = 3_600_000;
-const DAY = 86_400_000;
 /** A token is counted as two characters, so that a page of code, markup or non-Latin text is not undercounted. */
 export const CHARS_PER_TOKEN = 2;
 
@@ -17,6 +16,7 @@ export const REPLIES = {
   'workspace-month': "Varro's allowance for this workspace is used up this month.",
   'page-month': "Varro's allowance for this page is used up this month; the owner can raise it.",
   'person-day': "You have used your Varro allowance for today; it is available again tomorrow.",
+  'person-hour': 'You are asking Varro a lot just now; try again in a while.',
   'page-day': 'Varro has answered the most it will on this page today.',
   'request-cost': 'I stopped here: this request was growing past what one request may use.',
   'request-calls': 'I stopped here: this request was growing past what one request may use.',
@@ -38,7 +38,7 @@ export class Harness {
     this.caps = { ...CAPS, ...caps };
     this.pending = new Map(); // scope -> micro-euros reserved by calls in flight
     this.jobs = 0;
-    this.told = new Set(); // people already told that their day is used up
+    this.told = new Set(); // windows in which a person was already told their limit was reached
     this.seq = 0;
   }
 
@@ -70,13 +70,14 @@ export class Harness {
     };
     if (!this.enabled) return { ok: false, layer: 'off', reply: null };
     if (this.pausedUntil()) return refuse('paused');
-    if (!this.rates.ok(`varro:person-hour:${requester}`, this.caps.personHourCalls, HOUR)) return refuse('person-hour', { silent: true });
+    if (!this.rates.ok(`varro:person-hour:${requester}`, this.caps.personHourCalls, HOUR)) return refuse('person-hour', { silent: this._told('hour', requester, Math.floor(t / HOUR)) });
     if (!this.rates.ok(`varro:page-day:${docId}`, this.caps.pageDayCalls, DAY)) return refuse('page-day');
-    if (this.ledger.requestsBy(requester, utcDayStart(t)) >= this.caps.personDayRequests) return refuse('person-day', { silent: this._told(requester, t) });
+    if (this.ledger.requestsBy(requester, utcDayStart(t)) >= this.caps.personDayRequests) return refuse('person-day', { silent: this._told('day', requester, utcDayStart(t)) });
     return { ok: true, request: new Request(this, { docId, workspaceId, requester, threadId, jobId, id: `r${t}-${++this.seq}` }) };
   }
 
-  _told(requester, t) { const k = `${requester}:${utcDayStart(t)}`; const had = this.told.has(k); this.told.add(k); return had; }
+  /** A person is told once per window (hour or day) that a limit was reached; true when they already were. */
+  _told(window, requester, bucket) { const k = `${window}:${requester}:${bucket}`; const had = this.told.has(k); this.told.add(k); return had; }
 
   worstCase(req) {
     const inTokens = Math.ceil(requestChars(req) / CHARS_PER_TOKEN);
@@ -109,18 +110,18 @@ class Request {
       ['request-cost', this.spent + held(this.id), h.caps.requestCost],
     ];
     for (const [layer, used, cap] of layers) {
-      if (used + worst > cap) refuse(layer, layer === 'person-day' ? { silent: h._told(this.requester, t) } : undefined);
+      if (used + worst > cap) refuse(layer, layer === 'person-day' ? { silent: h._told('day', this.requester, day) } : undefined);
     }
     const keys = [this.id, `person:${this.requester}`, `page:${this.docId}`, `ws:${this.workspaceId}`, 'server'];
     for (const k of keys) h.pending.set(k, held(k) + worst);
     try {
-      return await this._call(req, base, step);
+      return await this._call(req, base, step, worst);
     } finally {
       for (const k of keys) { const left = held(k) - worst; if (left > 0) h.pending.set(k, left); else h.pending.delete(k); }
     }
   }
 
-  async _call(req, base, step, retried = false) {
+  async _call(req, base, step, worst, retried = false) {
     const h = this.h;
     this.calls++;
     let res;
@@ -128,10 +129,13 @@ class Request {
       res = await h.provider.complete(req);
     } catch (e) {
       const kind = e instanceof ProviderError ? e.kind : 'unavailable';
-      h.ledger.record({ ...base, model: req.model, outcome: `error:${kind}`, requestId: e.requestId ?? null });
+      // A timed-out call may still be billed for what Mistral processed, so the caps keep counting its worst case.
+      const billed = kind === 'timeout' ? worst : 0;
+      this.spent += billed;
+      h.ledger.record({ ...base, model: req.model, costMicro: billed, outcome: `error:${kind}`, requestId: e.requestId ?? null });
       h.log(`varro: ${step} call failed (${kind}${e.status ? ` ${e.status}` : ''})`);
       if (kind === 'quota') { h.pause(); throw new CapError('paused', REPLIES.paused); }
-      if (kind === 'rate' && !retried && this.calls < h.caps.requestCalls) { await h.sleep(h.backoffMs); return this._call(req, base, step, true); }
+      if (kind === 'rate' && !retried && this.calls < h.caps.requestCalls) { await h.sleep(h.backoffMs); return this._call(req, base, step, worst, true); }
       throw e;
     }
     const cost = costMicro(req.model, res.usage, { endpointFactor: h.provider.endpointFactor });
@@ -144,5 +148,3 @@ class Request {
     return { ...res, usageId, traceId, costMicro: cost };
   }
 }
-
-export { ModelRefused };

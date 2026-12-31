@@ -25,14 +25,14 @@ export const MODELS = {
   'codestral-2508': { name: 'Codestral', stage: 'deprecated', context: 128_000, eur: null, retires: '2026-12-31' },
 };
 
-/** Step and class -> first model and its settings, then the model to escalate to on a validation failure (design 5.2). */
+/** Step and class -> first model and its settings, then the models to try in order after each validation failure (design 5.2). */
 export const ROUTING = {
-  triage: { model: 'mistral-small-2603', reasoning: 'none', maxTokens: 400, onFailure: { model: 'mistral-small-2603', reasoning: 'none' } },
-  answer: { model: 'mistral-small-2603', reasoning: 'none', onFailure: { model: 'mistral-large-4-0', reasoning: 'low' } },
-  typo: { model: 'mistral-small-2603', reasoning: 'none', onFailure: { model: 'mistral-large-4-0', reasoning: 'low' } },
-  restyle: { model: 'mistral-small-2603', reasoning: 'high', onFailure: { model: 'mistral-large-4-0', reasoning: 'medium' } },
-  script: { model: 'mistral-large-4-0', reasoning: 'low', onFailure: { model: 'mistral-large-4-0', reasoning: 'high' } },
-  refresh: { model: 'mistral-small-2603', reasoning: 'high', onFailure: { model: 'mistral-large-4-0', reasoning: 'medium' } },
+  triage: { model: 'mistral-small-2603', reasoning: 'none', maxTokens: 400, onFailure: [{ model: 'mistral-small-2603', reasoning: 'none' }] },
+  answer: { model: 'mistral-small-2603', reasoning: 'none', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'low' }] },
+  typo: { model: 'mistral-small-2603', reasoning: 'none', onFailure: [{ model: 'mistral-small-2603', reasoning: 'high' }, { model: 'mistral-large-4-0', reasoning: 'low' }] },
+  restyle: { model: 'mistral-small-2603', reasoning: 'high', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'medium' }] },
+  script: { model: 'mistral-large-4-0', reasoning: 'low', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'high' }] },
+  refresh: { model: 'mistral-small-2603', reasoning: 'high', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'medium' }] },
 };
 
 /** Euro a month, per layer; micro-euros are what the code counts. The operator can set the first two. */
@@ -58,7 +58,7 @@ const retireTime = (m) => (m.retires ? Date.parse(`${m.retires}T23:59:59Z`) : nu
 
 /** Models that retire within `days` days of `now` and are in the routing tables, for a warning in the server log. */
 export function retiringSoon(now = Date.now(), days = RETIREMENT_WARNING_DAYS, routing = ROUTING, models = MODELS) {
-  const used = new Set(Object.values(routing).flatMap((r) => [r.model, r.onFailure?.model]).filter(Boolean));
+  const used = new Set(Object.values(routing).flatMap((r) => [r.model, ...(r.onFailure ?? []).map((f) => f.model)]).filter(Boolean));
   return [...used].filter((id) => { const t = models[id] && retireTime(models[id]); return t != null && t - now <= days * DAY; }).map((id) => ({ model: id, retires: models[id].retires }));
 }
 

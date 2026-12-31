@@ -19,7 +19,7 @@ const SMALL = 'mistral-small-2603';
 const LARGE = 'mistral-large-4-0';
 const NOW = Date.parse('2027-01-15T10:00:00Z');
 const ctx = { docId: 'd1', workspaceId: 'w1', requester: 'ana', threadId: 'c1', jobId: 'j1' };
-// About 6 070 characters sent (the message plus its JSON wrapper), at 2 per token: 3 035 in. Worst case on Small 4, EU endpoint, 1 000 out: ceil((3035 x 0.1275 + 1000 x 0.51) x 1.1) = 987 micro-euros.
+// About 6 065 characters sent (the message plus its JSON wrapper), at 2 per token: 3 033 in. Worst case on Small 4, EU endpoint, 1 000 out: ceil((3033 x 0.1275 + 1000 x 0.51) x 1.1) = 985 micro-euros.
 const call = (o = {}) => ({ step: 'edit', promptVersion: 'varro-edit@1', model: SMALL, system: 's', messages: [{ role: 'user', content: 'x'.repeat(6000) }], maxTokens: 1000, timeoutMs: 5000, ...o });
 const answer = (inn = 3000, out = 500) => ({ json: { ok: true }, usage: { in: inn, out, cachedIn: 0 } });
 
@@ -63,7 +63,7 @@ test('traces keep the text of a call only on a local server; a hosted one keeps 
 });
 
 test('request ceiling: a call whose worst case would cross 0.25 euro is refused although the spend so far is under it', async () => {
-  // Large 4, 3 000 in and 100 000 out: worst case far above 0.25; Small 4 with a small answer is fine.
+  // Large 4, 3 000 in and 130 000 out: worst case far above 0.25; Small 4 with a small answer is fine.
   const { h, provider } = make();
   const req = begin(h);
   const e = await refusedBy(req.complete(call({ model: LARGE, maxTokens: 130_000 })));
@@ -83,7 +83,7 @@ test('request calls: the ninth call of a request is refused', async () => {
 });
 
 test('two calls in flight cannot both pass a cap that only one fits', async () => {
-  // each worst case is 987; a page cap of 1 500 micro-euros fits one
+  // each worst case is 985; a page cap of 1 500 micro-euros fits one
   const gate = Promise.withResolvers();
   const { h, provider } = make({ script: () => async () => { await gate.promise; return answer(); }, caps: { pageMonth: 1500 } });
   const first = begin(h).complete(call());
@@ -111,7 +111,7 @@ test('page month (2 euros): the page is stopped before the call that could cross
 
 test('workspace month reads the workspace setting and never goes above the server cap; the server cap stops everyone', async () => {
   const { h, store, provider } = make({ caps: { pageMonth: microEuros(50), personDay: microEuros(50) } });
-  store.setWorkspaceSetting('w1', 'varro.cap_eur', 0.0009); // 900 micro-euros: below this call's worst case of 987
+  store.setWorkspaceSetting('w1', 'varro.cap_eur', 0.0009); // 900 micro-euros: below this call's worst case of 985
   assert.equal((await refusedBy(begin(h).complete(call()))).layer, 'workspace-month');
   assert.equal(h.workspaceCap('w1'), 900);
   store.setWorkspaceSetting('w1', 'varro.cap_eur', 1000);
@@ -140,11 +140,12 @@ test('person day: 1 euro, answered once and then silence; and 100 requests a day
   assert.ok(busy.h.beginRequest({ ...ctx, requester: 'bob' }).ok, 'another person is not affected');
 });
 
-test('rates: 20 requests an hour per person (silent), 60 a day per page, 3 refreshes a proposal a day, 2 jobs at a time', () => {
+test('rates: 20 requests an hour per person (answered once an hour), 60 a day per page, 3 refreshes a proposal a day, 2 jobs at a time', () => {
   const { h, now } = make();
   for (let i = 0; i < 20; i++) assert.ok(h.beginRequest(ctx).ok);
   const hour = h.beginRequest(ctx);
-  assert.deepEqual({ ok: hour.ok, layer: hour.layer, reply: hour.reply }, { ok: false, layer: 'person-hour', reply: null });
+  assert.deepEqual({ ok: hour.ok, layer: hour.layer, reply: hour.reply }, { ok: false, layer: 'person-hour', reply: REPLIES['person-hour'] });
+  assert.equal(h.beginRequest(ctx).reply, null, 'told once in the hour, then silence');
   now.t += 3_600_001;
   assert.ok(h.beginRequest(ctx).ok, 'the window passed');
 
@@ -174,6 +175,15 @@ test('HERC_VARRO=off stops every new request at once, with no reply and no call'
   assert.equal(harnessFromEnv({ store: on.store, env: { HERC_VARRO: 'off', MISTRAL_API_KEY: 'k' } }), null);
   assert.equal(harnessFromEnv({ store: on.store, env: {} }), null, 'no key, no harness');
   assert.ok(harnessFromEnv({ store: on.store, env: { MISTRAL_API_KEY: 'test-key' } }) instanceof Harness);
+});
+
+test('a timed-out call is counted at its worst case, so that the caps do not under-count what Mistral may bill', async () => {
+  const { h, store } = make({ script: [{ error: 'timeout' }, { error: 'timeout' }], caps: { pageMonth: 2500 } });
+  const req = begin(h);
+  await assert.rejects(req.complete(call()), { kind: 'timeout' });
+  assert.equal(rows(store)[0].cost_micro, 985);
+  await assert.rejects(req.complete(call()), { kind: 'timeout' });
+  assert.equal((await refusedBy(req.complete(call()))).layer, 'page-month', 'two timeouts used 1 970 of the 2 500; a third could cross it');
 });
 
 test('a 402 pauses Varro for the month and the operator can lift it; a 429 gets one retry after a back-off, then fails', async () => {
@@ -212,12 +222,15 @@ test('the key never reaches the ledger, a trace or a log line, even from a provi
   const KEY = 'test-key-secret-0123456789';
   const logs = [];
   const store = new SqliteStore(':memory:');
-  const provider = standInProvider([{ error: 'unavailable', status: 500 }]);
+  // A broken provider whose error text echoes the key and the prompt.
+  const provider = standInProvider(() => () => { throw Object.assign(new Error(`HTTP 500 for Bearer ${KEY}: be brief`), { status: 500 }); });
   const h = new Harness({ store, provider, now: () => NOW, env: { MISTRAL_API_KEY: KEY }, log: (m) => logs.push(m), sleep: async () => {} });
+  await assert.rejects(begin(h).complete(call({ system: 'be brief' })));
   await assert.rejects(begin(h).complete(call({ system: 'be brief' })));
   const all = JSON.stringify([rows(store), store.db.prepare('SELECT * FROM varro_trace').all(), logs]);
   assert.doesNotMatch(all, /secret-0123/);
-  assert.match(logs.join(), /unavailable 500/);
+  assert.match(logs.join(), /unavailable/);
+  assert.doesNotMatch(logs.join(), /Bearer|be brief/);
 });
 
 test('a failing comment responder posts one generic reply in the thread, never the provider text', async () => {
@@ -270,7 +283,7 @@ test('admin varro-usage totals the month per page, person and workspace; varro-c
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('purging a document erases its traces, and an old database gains the ledger tables by migration', () => {
+test('purging a document erases its traces and keeps the traces of other documents', () => {
   const store = new SqliteStore(':memory:');
   const l = new Ledger(store, { fullText: true });
   const e = new Engine({ store });

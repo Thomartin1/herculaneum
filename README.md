@@ -103,7 +103,7 @@ A release is a tag `vX.Y.Z` that matches the `version` in `package.json` and poi
 - Email notifications and invitation emails.
 - Deleting or renaming a document.
 - Editing in the viewer (direct edits go through the CLI or API) and live co-typing (planned: per-block Yjs text).
-- `src/claude.js` has only been tested with stubs; it needs a real API key.
+- `src/claude.js` has only been tested with stubs; it needs a real API key. Both its calls go through the provider interface in `src/varro/`, which also holds a Mistral adapter, the price and routing tables, a usage ledger and the spending caps for Varro's future model calls (nothing in the app calls them yet). `HERC_VARRO=off` switches every Varro hook off; `MISTRAL_API_KEY` is read from the environment only; `admin varro-usage` shows the month's spend.
 
 ## Persistence, history and audit (v2)
 

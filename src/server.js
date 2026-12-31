@@ -9,6 +9,8 @@ import { Engine, ROLE_RANK } from './engine.js';
 import { openStore } from './migrate.js';
 import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { varroEnabled } from './varro/harness.js';
+import { harnessFromEnv } from './varro/index.js';
+import { VarroService } from './varro/service.js';
 import { OpError } from './ops.js';
 import { ASSETS, PUBLIC_ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
@@ -702,7 +704,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
   };
 }
 
-export async function startServer({ dbFile = ':memory:', legacyFile = null, dataDir = null, host = '127.0.0.1', port = 4180, regenerator = null, commentResponder = null, config = authConfig({}), settings = serverSettings({}), mailer = null, now = () => Date.now(), geckoFrom = undefined } = {}) {
+export async function startServer({ dbFile = ':memory:', legacyFile = null, dataDir = null, host = '127.0.0.1', port = 4180, regenerator = null, commentResponder = null, config = authConfig({}), settings = serverSettings({}), mailer = null, now = () => Date.now(), geckoFrom = undefined, varroHarness = null, varroEnv = null } = {}) {
   if (config.local && !isLoopback(host)) throw new Error(`Refusing to listen on ${host} without a sign-in method: set GOOGLE_CLIENT_ID or OIDC_ISSUER first.`);
   // Listen first (port 0 picks a free port, and the public address depends on it), answer once sign-in is ready.
   let handler = (req, res) => send(res, 503, { error: 'starting' });
@@ -712,6 +714,9 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
     const actual = server.address().port;
     const engine = new Engine({ store: openStore(dbFile, { legacyFile }), regenerator, commentResponder, cacheBytes: settings.cacheBytes });
     const { store } = engine;
+    // Varro, the built-in agent: on only with a harness (tests pass one; the entry point passes the environment, where the key is read and nowhere else).
+    const harness = varroHarness ?? (varroEnv ? harnessFromEnv({ store, env: varroEnv, fullText: varroEnv.HERC_VARRO_FULL_TEXT === '1', now }) : null);
+    const varro = harness ? new VarroService({ engine, harness }).attach() : null;
     // The first sign-in records which terms the person accepted (the sign-in page says so); only where terms are published.
     const gate = { suspended: (id) => store.isSuspended(id), signedIn: (id) => { if (settings.operator && !store.termsOf(id)) store.acceptTerms(id, TERMS_VERSION, Date.now()); } };
     const auth = await createAuth({ config, dataDir, mailer, gate, now, baseUrl: `http://${isLoopback(host) || host === '0.0.0.0' ? '127.0.0.1' : host}:${actual}` });
@@ -730,8 +735,10 @@ export async function startServer({ dbFile = ':memory:', legacyFile = null, data
       timer.unref();
     };
     indexSoon(1000);
-    server.on('close', () => clearTimeout(timer));
-    return { server, engine, auth, port: actual };
+    const lapse = varro ? setInterval(() => varro.sweep(), 3_600_000) : null;
+    lapse?.unref();
+    server.on('close', () => { clearTimeout(timer); clearInterval(lapse); });
+    return { server, engine, auth, port: actual, varro };
   } catch (e) { server.close(); throw e; }
 }
 
@@ -746,10 +753,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     fs.mkdirSync(path.dirname(dbFile), { recursive: true });
     const settings = serverSettings();
-    const { server, engine, auth } = await startServer({ dbFile, legacyFile, dataDir, host, port, config: authConfig(), settings, regenerator: key ? claudeRegenerator() : null, commentResponder: key ? claudeCommentResponder() : null });
+    const { server, engine, auth, varro } = await startServer({ dbFile, legacyFile, dataDir, host, port, config: authConfig(), settings, regenerator: key ? claudeRegenerator() : null, commentResponder: key ? claudeCommentResponder() : null, varroEnv: process.env });
     const mig = engine.store.migrated;
     const ways = [auth.methods.google && 'Google', auth.methods.claude && 'Claude', auth.methods.oidc && 'OIDC', auth.methods.link && 'email link', auth.methods.password && 'password', auth.local && 'local (no password)'].filter(Boolean).join(' + ');
-    console.log(`herculaneum listening on ${auth.url} (db: ${dbFile}, sign-in: ${ways}, claude: ${key ? 'on' : 'off'})${mig?.docs ? `; migrated ${mig.docs} documents from ${legacyFile}` : ''}`);
+    console.log(`herculaneum listening on ${auth.url} (db: ${dbFile}, sign-in: ${ways}, claude: ${key ? 'on' : 'off'}, varro: ${varro ? 'ready (on for the workspaces that turn it on)' : 'off'})${mig?.docs ? `; migrated ${mig.docs} documents from ${legacyFile}` : ''}`);
     if (auth.open) console.log(`warning: ALLOWED_DOMAINS is empty, so anyone can create an account here${settings.mode === 'multi' ? '' : '. Sharing with "everyone" is off; set ALLOWED_DOMAINS, or HERC_WORKSPACES=multi for public sign-up'}`);
     if (auth.open && !auth.methods.captcha) console.log('warning: public sign-up without Cloudflare Turnstile (HERC_TURNSTILE_SITE_KEY and HERC_TURNSTILE_SECRET): bots can request password links');
     if (auth.open && settings.mode === 'multi' && !settings.operator) console.log('warning: public sign-up without HERC_OPERATOR and HERC_CONTACT: no terms, privacy or legal notice page is shown');

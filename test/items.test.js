@@ -7,7 +7,7 @@ import { boot } from './helpers.js';
 import { orbit, ORBIT, orbitIds, orbitItems, COMMENT_COLOURS, COMMENT_OPTIONS } from './helpers-orbit.js';
 
 const unit = 'The simulation';
-const propose = (o, extra = {}) => o.e.propose({ docId: o.id, author: 'varro', requester: 'thomas', intent: 'Answer the review', unit, items: [o.colourItem, o.optionItem], ...extra });
+const propose = (o, extra = {}) => o.e.propose({ docId: o.id, author: 'atlas', requester: 'thomas', intent: 'Answer the review', unit, items: [o.colourItem, o.optionItem], ...extra });
 const state = (o, thread) => o.e.listComments(o.id).find((t) => t.id === thread);
 
 test('two comments on one part become one revision with two items, each written in plain words', () => {
@@ -78,7 +78,7 @@ test('only a resolve closes a comment; resolved comments leave the open list; a 
   assert.equal(state(o, o.colours).status, 'open');
   assert.equal(state(o, o.colours).addressed, undefined);
   // A reply on an addressed thread reopens it too; an agent's reply does not.
-  assert.ok(o.e.addComment({ docId: o.id, user: 'varro', body: 'Noted', threadId: o.options }).ok);
+  assert.ok(o.e.addComment({ docId: o.id, user: 'atlas', body: 'Noted', threadId: o.options }).ok);
   assert.ok(state(o, o.options).addressed);
   assert.ok(o.e.addComment({ docId: o.id, user: 'thomas', body: 'Not quite', threadId: o.options }).ok);
   assert.equal(state(o, o.options).addressed, undefined);
@@ -93,7 +93,7 @@ test('a revision is refused beyond six items, for a comment already in another o
   assert.equal(dup.reason, 'duplicate');
   const clash = orbit();
   const same = { op: 'patch', block: clash.ids.legend, find: 'yours', replace: 'one' };
-  const r = clash.e.propose({ docId: clash.id, author: 'varro', requester: 'thomas', unit, intent: 'x', items: [{ ...clash.colourItem, ops: [same] }, { ...clash.optionItem, ops: [{ ...same, replace: 'two' }] }] });
+  const r = clash.e.propose({ docId: clash.id, author: 'atlas', requester: 'thomas', unit, intent: 'x', items: [{ ...clash.colourItem, ops: [same] }, { ...clash.optionItem, ops: [{ ...same, replace: 'two' }] }] });
   assert.equal(r.reason, 'invalid');
   assert.match(r.message, /do not apply together/);
 });
@@ -101,10 +101,10 @@ test('a revision is refused beyond six items, for a comment already in another o
 test('a new comment on a part with an open revision is added to it, and the same comment again replaces its item', () => {
   const o = orbit();
   const first = propose(o, { items: [o.colourItem] }).proposal;
-  const added = o.e.propose({ docId: o.id, author: 'varro', requester: 'thomas', unit: 'the simulation', intent: 'x', items: [o.optionItem] });
+  const added = o.e.propose({ docId: o.id, author: 'atlas', requester: 'thomas', unit: 'the simulation', intent: 'x', items: [o.optionItem] });
   assert.equal(added.proposal.id, first.id);
   assert.deepEqual(o.e.proposal(first.id).items.map((i) => i.threadId), [o.colours, o.options]);
-  const again = o.e.propose({ docId: o.id, author: 'varro', requester: 'thomas', unit, intent: 'x', items: [{ ...o.colourItem, title: 'Warmer yellow' }] });
+  const again = o.e.propose({ docId: o.id, author: 'atlas', requester: 'thomas', unit, intent: 'x', items: [{ ...o.colourItem, title: 'Warmer yellow' }] });
   assert.equal(again.proposal.id, first.id);
   assert.deepEqual(o.e.proposal(first.id).items.map((i) => i.title), ['A button for a comet', 'Warmer yellow']);
 });
@@ -125,7 +125,7 @@ test('a refresh keeps each edit in its item', async () => {
 
 test('a proposal without items reads as one item and its accept addresses its thread', () => {
   const o = orbit();
-  const p = o.e.propose({ docId: o.id, author: 'varro', requester: 'thomas', threadId: o.colours, intent: 'Make the orbits yellow and green', ops: o.colourItem.ops }).proposal;
+  const p = o.e.propose({ docId: o.id, author: 'atlas', requester: 'thomas', threadId: o.colours, intent: 'Make the orbits yellow and green', ops: o.colourItem.ops }).proposal;
   const [only] = o.e.itemViews(p.id);
   assert.equal(only.comment.body, 'Change the colors to yellow and green');
   assert.equal(only.summary, 'Make the orbits yellow and green');
@@ -175,8 +175,8 @@ test('over HTTP: the list leaves the code out, one item\'s code is asked for alo
 test('the in-app agent sees its own open revisions, with their unit and items, when it answers a new comment', async () => {
   const seen = [];
   const o = orbit({ commentResponder: async (x) => { seen.push(x.openRevisions); return {}; } });
-  const first = o.e.propose({ docId: o.id, author: 'varro', requester: 'thomas', intent: 'x', unit, items: [o.colourItem] }).proposal;
-  o.e.addComment({ docId: o.id, user: 'thomas', body: '@varro and the options?', threadId: o.options });
+  const first = o.e.propose({ docId: o.id, author: 'atlas', requester: 'thomas', intent: 'x', unit, items: [o.colourItem] }).proposal;
+  o.e.addComment({ docId: o.id, user: 'thomas', body: '@atlas and the options?', threadId: o.options });
   await o.e.settle();
   assert.deepEqual(seen, [[{ id: first.id, unit, intent: 'x', items: [{ title: 'Yellow and green orbits', summary: o.colourItem.summary }] }]]);
 });

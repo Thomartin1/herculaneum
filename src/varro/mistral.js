@@ -29,7 +29,7 @@ export function mistralProvider({ apiKey, fetchImpl = (...a) => globalThis.fetch
         stream: false,
       };
       if (req.tools?.length) { body.tools = req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description ?? '', parameters: t.parameters } })); body.tool_choice = 'auto'; }
-      if (req.schema) body.response_format = { type: 'json_schema', json_schema: { name: req.schema.name, schema: req.schema.schema, strict: true } };
+      if (req.schema) body.response_format = { type: 'json_schema', json_schema: { name: req.schema.name, schema: req.schema.schema, strict: req.schema.strict !== false } };
       if (req.cacheKey) body.prompt_cache_key = req.cacheKey;
       if (req.reasoning) body.reasoning_effort = req.reasoning;
       const t0 = Date.now();

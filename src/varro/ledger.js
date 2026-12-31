@@ -12,19 +12,19 @@ export class Ledger {
   constructor(store, { fullText = false } = {}) { this.store = store; this.fullText = fullText; }
 
   /** One row per model call, or per refusal (cost 0, outcome `refused:<layer>`). Returns its id. */
-  record({ at, docId = null, workspaceId = null, requester = null, threadId = null, jobId = null, req = null, step, model, usage = {}, costMicro = 0, outcome, promptVersion = null, requestId = null, latencyMs = null }) {
-    const r = this.store.q(`INSERT INTO varro_usage (at, doc_id, workspace_id, requester, thread_id, job_id, req, step, model, tokens_in, tokens_out, tokens_cached, cost_micro, outcome, prompt_version, request_id, latency_ms)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(at, docId, workspaceId, requester, threadId, jobId, req, step, model, usage.in ?? 0, usage.out ?? 0, usage.cachedIn ?? 0, costMicro, outcome, promptVersion, requestId, latencyMs);
+  record({ at, docId = null, workspaceId = null, requester = null, threadId = null, jobId = null, req = null, step, model, usage = {}, costMicro = 0, outcome, promptVersion = null, requestId = null, latencyMs = null, payer = 'operator' }) {
+    const r = this.store.q(`INSERT INTO varro_usage (at, doc_id, workspace_id, requester, thread_id, job_id, req, step, model, tokens_in, tokens_out, tokens_cached, cost_micro, outcome, prompt_version, request_id, latency_ms, payer)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(at, docId, workspaceId, requester, threadId, jobId, req, step, model, usage.in ?? 0, usage.out ?? 0, usage.cachedIn ?? 0, costMicro, outcome, promptVersion, requestId, latencyMs, payer);
     return Number(r.lastInsertRowid);
   }
 
   /** The trace of one step. `sent`, `answer` and `toolResults` are kept only in full-text mode. */
-  trace({ usageId = null, at, docId = null, jobId = null, item = null, step, promptVersion = null, toolCalls = 0, usage = {}, latencyMs = null, verdict = null, outcome = null, sent, answer, toolResults }) {
+  trace({ usageId = null, at, docId = null, jobId = null, item = null, step, promptVersion = null, toolCalls = 0, usage = {}, latencyMs = null, verdict = null, outcome = null, sent, answer, toolResults, payer = 'operator', sourceId = null, tool = null, bytes = null }) {
     const text = (v) => (this.fullText && v !== undefined ? JSON.stringify(v) : null);
-    const r = this.store.q(`INSERT INTO varro_trace (usage_id, at, doc_id, job_id, item, step, prompt_version, tool_calls, tokens_in, tokens_out, latency_ms, verdict, outcome, messages, answer, tools)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(usageId, at, docId, jobId, item, step, promptVersion, toolCalls, usage.in ?? 0, usage.out ?? 0, latencyMs, verdict, outcome, text(sent), text(answer), text(toolResults));
+    const r = this.store.q(`INSERT INTO varro_trace (usage_id, at, doc_id, job_id, item, step, prompt_version, tool_calls, tokens_in, tokens_out, latency_ms, verdict, outcome, messages, answer, tools, payer, source_id, tool, bytes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(usageId, at, docId, jobId, item, step, promptVersion, toolCalls, usage.in ?? 0, usage.out ?? 0, latencyMs, verdict, outcome, text(sent), text(answer), text(toolResults), payer, sourceId, tool, bytes);
     return Number(r.lastInsertRowid);
   }
 

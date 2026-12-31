@@ -108,6 +108,17 @@ const MIGRATIONS = [
      verdict TEXT, outcome TEXT, messages TEXT, answer TEXT, tools TEXT);
    CREATE INDEX varro_trace_job ON varro_trace (job_id, item);
    CREATE INDEX varro_trace_doc ON varro_trace (doc_id);`,
+  // 8: Varro's workspace record (I14, design 10.10), the columns the research step will need on the ledger and traces (I9), and Varro's
+  // own per-item record (I8). The workspace cap that part 1 kept in the kv table moves into the record.
+  `CREATE TABLE varro_workspace (workspace_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, caps TEXT NOT NULL DEFAULT '{}', settings TEXT NOT NULL DEFAULT '{}');
+   INSERT INTO varro_workspace (workspace_id, caps) SELECT substr(k, 10, length(k) - 23), json_object('cap_eur', CAST(v AS REAL)) FROM kv WHERE k LIKE 'wsetting.%.varro.cap_eur';
+   DELETE FROM kv WHERE k LIKE 'wsetting.%.varro.cap_eur';
+   ALTER TABLE varro_usage ADD COLUMN payer TEXT NOT NULL DEFAULT 'operator';
+   ALTER TABLE varro_trace ADD COLUMN payer TEXT NOT NULL DEFAULT 'operator';
+   ALTER TABLE varro_trace ADD COLUMN source_id TEXT;
+   ALTER TABLE varro_trace ADD COLUMN tool TEXT;
+   ALTER TABLE varro_trace ADD COLUMN bytes INTEGER;
+   CREATE TABLE varro_item (proposal_id TEXT NOT NULL, item_index INTEGER NOT NULL, job_id TEXT NOT NULL, requester TEXT NOT NULL, sources TEXT, PRIMARY KEY (proposal_id, item_index));`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -201,9 +212,23 @@ export class SqliteStore {
     return alias;
   }
 
-  /** A setting of one workspace (Varro's cap, and later its switch), kept in the same table as the server's. */
-  getWorkspaceSetting(workspaceId, k) { return this.q('SELECT v FROM kv WHERE k = ?').get(`wsetting.${workspaceId}.${k}`)?.v ?? null; }
-  setWorkspaceSetting(workspaceId, k, v) { this.q('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(`wsetting.${workspaceId}.${k}`, String(v)); }
+  /** Varro's record for one workspace (I14): the switch (off by default), its caps and its other settings. */
+  varroWorkspace(workspaceId) {
+    const r = this.q('SELECT enabled, caps, settings FROM varro_workspace WHERE workspace_id = ?').get(String(workspaceId));
+    return r ? { enabled: !!r.enabled, caps: JSON.parse(r.caps), settings: JSON.parse(r.settings) } : { enabled: false, caps: {}, settings: {} };
+  }
+  setVarroWorkspace(workspaceId, patch) {
+    const cur = this.varroWorkspace(workspaceId);
+    const next = { ...cur, ...patch, caps: { ...cur.caps, ...patch.caps }, settings: { ...cur.settings, ...patch.settings } };
+    this.q('INSERT INTO varro_workspace (workspace_id, enabled, caps, settings) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET enabled = excluded.enabled, caps = excluded.caps, settings = excluded.settings')
+      .run(String(workspaceId), next.enabled ? 1 : 0, JSON.stringify(next.caps), JSON.stringify(next.settings));
+    return next;
+  }
+  /** Varro's own record of the items of a proposal it wrote: who each answered, and (later) the passages it cites. */
+  putVarroItem({ proposalId, index, jobId, requester, sources = null }) {
+    this.q('INSERT OR REPLACE INTO varro_item (proposal_id, item_index, job_id, requester, sources) VALUES (?, ?, ?, ?, ?)').run(proposalId, index, jobId, requester, sources ? JSON.stringify(sources) : null);
+  }
+  varroItems(proposalId) { return this.q('SELECT item_index AS "index", job_id AS jobId, requester, sources FROM varro_item WHERE proposal_id = ? ORDER BY item_index').all(proposalId).map((r) => ({ ...r, sources: r.sources ? JSON.parse(r.sources) : null })); }
   getSetting(k) { return this.q('SELECT v FROM kv WHERE k = ?').get(`setting.${k}`)?.v ?? null; }
   setSetting(k, v) { this.q('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(`setting.${k}`, v); }
 
@@ -338,6 +363,7 @@ export class SqliteStore {
       this.db.exec('DROP TRIGGER audit_no_delete; DROP TRIGGER revisions_no_delete');
       run('DELETE FROM blobs WHERE hash IN (SELECT html_hash FROM keyframes WHERE doc_id = ?) AND hash NOT IN (SELECT html_hash FROM keyframes WHERE doc_id <> ?)', docId, docId);
       run('DELETE FROM assets WHERE hash IN (SELECT hash FROM doc_assets WHERE doc_id = ?) AND hash NOT IN (SELECT hash FROM doc_assets WHERE doc_id <> ?)', docId, docId);
+      run('DELETE FROM varro_item WHERE proposal_id IN (SELECT id FROM proposals WHERE doc_id = ?)', docId);
       for (const t of ['documents WHERE id', 'revisions WHERE doc_id', 'keyframes WHERE doc_id', 'proposals WHERE doc_id', 'comments WHERE doc_id', 'invites WHERE doc_id', 'doc_props WHERE doc_id',
         'notifications WHERE doc_id', 'tombstones WHERE doc_id', 'lineage WHERE doc_id', 'audit WHERE doc_id', 'doc_members WHERE doc_id', 'doc_text WHERE doc_id', 'doc_assets WHERE doc_id',
         'takedowns WHERE doc_id', 'reports WHERE doc_id', 'varro_trace WHERE doc_id']) run(`DELETE FROM ${t} = ?`, docId);
@@ -460,6 +486,8 @@ export class SqliteStore {
       .run(c.id, c.docId, c.threadId, c.anchor?.blockId ?? null, c.author, c.status, c.createdAt, j(c));
   }
   getComment(id) { const r = this.q('SELECT data FROM comments WHERE id = ?').get(id); return r ? p(r.data) : null; }
+  /** Thread roots where Varro waits for an answer. */
+  awaitingThreads() { return this.q("SELECT data FROM comments WHERE json_extract(data, '$.awaiting') IS NOT NULL").all().map((r) => p(r.data)); }
   listComments(docId) { return this.q('SELECT data FROM comments WHERE doc_id = ? ORDER BY created_at, rowid').all(docId).map((r) => p(r.data)); }
 
   // ---------- identity: tombstones and lineage ----------

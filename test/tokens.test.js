@@ -86,7 +86,7 @@ test('what each kind may do: read gets GET only (not a page\'s access settings),
     const doc = (await ann.b.post('/api/docs', { title: 'Plan', html: '<p>un</p><p>deux</p>' })).body.id;
     await ann.b.post(`/api/docs/${doc}/members`, { user: 'bob@example.org', role: 'editor' });
     const read = call(w, (await make(ann.b, { kind: 'read', name: 'lecteur' })).secret);
-    const agent = call(w, (await make(ann.b, { kind: 'agent', name: 'Varro' })).secret);
+    const agent = call(w, (await make(ann.b, { kind: 'agent', name: 'Atlas' })).secret);
     const full = call(w, (await login(w, ann.b)).access_token);
 
     assert.equal((await read('GET', `/api/docs/${doc}`)).status, 200);
@@ -100,10 +100,10 @@ test('what each kind may do: read gets GET only (not a page\'s access settings),
     assert.equal((await read('POST', '/api/notifications/read', {})).status, 403);
 
     assert.equal((await agent('GET', `/api/docs/${doc}/access`)).status, 403);
-    assert.equal((await agent('POST', `/api/docs/${doc}/comments`, { body: 'from Varro' })).body.comment.channel, 'Varro');
+    assert.equal((await agent('POST', `/api/docs/${doc}/comments`, { body: 'from Atlas' })).body.comment.channel, 'Atlas');
     assert.equal((await agent('POST', `/api/docs/${doc}/members`, { user: 'bob@example.org', role: 'owner' })).status, 403);
     assert.equal((await agent('POST', `/api/docs/${doc}/delete`, { title: 'Plan' })).status, 403);
-    assert.equal((await agent('POST', '/api/docs', { title: 'Varro page', html: '<p>x</p>' })).status, 201);
+    assert.equal((await agent('POST', '/api/docs', { title: 'Atlas page', html: '<p>x</p>' })).status, 201);
 
     assert.equal((await full('POST', `/api/docs/${doc}/comments`, { body: 'from the terminal' })).body.comment.channel, 'pherc');
     assert.equal((await full('GET', `/api/docs/${doc}/access`)).status, 200, 'a full token has a person\'s pherc rights');
@@ -139,7 +139,7 @@ test('the Account page makes read or agent tokens only, with a name and 1 to 90 
     for (const kind of ['admin', undefined, 'FULL']) assert.equal((await ann.b.post('/api/tokens', { name: 'x', kind })).status, 400, String(kind));
     for (const name of ['', '   ', 'x'.repeat(41)]) assert.equal((await make(ann.b, { name })).status, 400, `name ${name.length}`);
     for (const name of ['browser', 'PHERC', '<b>']) assert.equal((await make(ann.b, { kind: 'agent', name })).status, 400, `agent ${name}`);
-    assert.equal((await make(ann.b, { kind: 'agent', name: 'Varro' })).token.kind, 'agent');
+    assert.equal((await make(ann.b, { kind: 'agent', name: 'Atlas' })).token.kind, 'agent');
     assert.equal((await ann.b.get('/api/tokens')).body.tokens.length, 4);
     for (let i = 4; i < MAX_TOKENS; i++) assert.equal((await make(ann.b, { name: `t${i}` })).status, 201);
     assert.equal((await make(ann.b, { name: 'one too many' })).status, 409, 'a person holds a bounded number');
@@ -201,11 +201,11 @@ test('pherc login hands the terminal a full token, pherc login --agent an agent 
     const sessions = () => { const db = w.authDb(); try { return db.prepare('SELECT COUNT(*) AS n FROM session').get().n; } finally { db.close(); } };
     const n = sessions();
     const mailed = w.mail.length;
-    const full = await login(w, ann.b); const agent = await login(w, ann.b, 'agent:Varro');
+    const full = await login(w, ann.b); const agent = await login(w, ann.b, 'agent:Atlas');
     const notes = w.mail.slice(mailed).filter((m) => m.to === 'ann@example.org' && /token was made/i.test(m.subject));
     assert.equal(notes.length, 2, 'each pherc login mails the person');
     assert.match(notes[0].text, /^A full token named "pherc \d{4}-\d\d-\d\d" was made .* by pherc login/);
-    assert.match(notes[1].text, /^An agent token for Varro named "Varro"/);
+    assert.match(notes[1].text, /^An agent token for Atlas named "Atlas"/);
     assert.ok(!notes.some((m) => m.text.includes(full.access_token) || m.text.includes(agent.access_token)), 'the mail never carries the secret');
     assert.equal(sessions(), n, 'approving a terminal makes no session');
     assert.match(full.access_token, /^herc_/);
@@ -213,8 +213,8 @@ test('pherc login hands the terminal a full token, pherc login --agent an agent 
     const rowsNow = rows(w);
     assert.deepEqual(rowsNow.map((r) => [r.kind, r.made_by]), [['full', 'pherc login'], ['agent', 'pherc login']]);
     assert.equal(full.herc_ends, rowsNow[0].ends); assert.equal(Math.round((full.herc_ends - rowsNow[0].created) / DAY), 30);
-    assert.equal(rowsNow[1].name, 'Varro');
-    assert.equal((await call(w, agent.access_token)('GET', '/api/me')).body.agent, 'Varro');
+    assert.equal(rowsNow[1].name, 'Atlas');
+    assert.equal((await call(w, agent.access_token)('GET', '/api/me')).body.agent, 'Atlas');
     assert.equal((await call(w, full.access_token)('GET', '/api/me')).body.token.kind, 'full');
     const listed = (await ann.b.get('/api/tokens')).body.tokens;
     assert.deepEqual(listed.map((t) => t.kind).sort(), ['agent', 'full']);
@@ -281,7 +281,7 @@ test('tokens made before this change do not exist: sessions that came from the d
     for (const t of ['old-device-session-aaaaaaaaaaaaaaaaaaaaaaaa', 'old-device-agent-bbbbbbbbbbbbbbbbbbbbbbbbbbbb']) db.prepare('INSERT INTO session (id, expiresAt, token, createdAt, updatedAt, userId) VALUES (?, ?, ?, ?, ?, ?)').run(`s-${t}`, exp, t, now, now, user);
     db.exec('CREATE TABLE herc_device_session (token TEXT PRIMARY KEY, agent TEXT, created_at INTEGER NOT NULL)');
     db.prepare('INSERT INTO herc_device_session VALUES (?, ?, ?)').run('old-device-session-aaaaaaaaaaaaaaaaaaaaaaaa', null, Date.now());
-    db.prepare('INSERT INTO herc_device_session VALUES (?, ?, ?)').run('old-device-agent-bbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'Varro', Date.now());
+    db.prepare('INSERT INTO herc_device_session VALUES (?, ?, ?)').run('old-device-agent-bbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'Atlas', Date.now());
     db.close();
     const old = () => browser(w.base).get('/api/me', as('old-device-session-aaaaaaaaaaaaaaaaaaaaaaaa'));
     assert.equal((await old()).status, 200, 'before the deploy, the session was a working bearer');

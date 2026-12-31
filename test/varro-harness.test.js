@@ -111,10 +111,10 @@ test('page month (2 euros): the page is stopped before the call that could cross
 
 test('workspace month reads the workspace setting and never goes above the server cap; the server cap stops everyone', async () => {
   const { h, store, provider } = make({ caps: { pageMonth: microEuros(50), personDay: microEuros(50) } });
-  store.setWorkspaceSetting('w1', 'varro.cap_eur', 0.0009); // 900 micro-euros: below this call's worst case of 985
+  store.setVarroWorkspace('w1', { caps: { cap_eur: 0.0009 } }); // 900 micro-euros: below this call's worst case of 985
   assert.equal((await refusedBy(begin(h).complete(call()))).layer, 'workspace-month');
   assert.equal(h.workspaceCap('w1'), 900);
-  store.setWorkspaceSetting('w1', 'varro.cap_eur', 1000);
+  store.setVarroWorkspace('w1', { caps: { cap_eur: 1000 } });
   assert.equal(h.workspaceCap('w1'), microEuros(9), 'a workspace setting above the server cap is cut to it');
   const tight = make({ env: { HERC_VARRO_SERVER_CAP_EUR: '0.0009' } });
   assert.equal((await refusedBy(begin(tight.h).complete(call()))).layer, 'server-month');
@@ -286,7 +286,7 @@ test('admin varro-usage totals the month per page, person and workspace; varro-c
     await assert.rejects(go('varro-cap', 'nope', '4'), /workspace id that exists/);
     await go('varro-resume');
     const s = new SqliteStore(path.join(dir, 'herculaneum.db'));
-    assert.equal(s.getWorkspaceSetting('w1', 'varro.cap_eur'), '4');
+    assert.equal(s.varroWorkspace('w1').caps.cap_eur, 4);
     assert.equal(s.getSetting('varro.paused_until'), '0');
     s.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

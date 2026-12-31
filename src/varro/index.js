@@ -1,4 +1,4 @@
-// Varro's harness from the environment. Nothing in the server calls this yet: the reasoning pipeline (a later part) will.
+// Varro's harness from the environment, built by the server at start.
 import { Harness, varroEnabled } from './harness.js';
 import { Ledger } from './ledger.js';
 import { mistralProvider } from './mistral.js';

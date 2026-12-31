@@ -30,6 +30,8 @@ admin suspend <email>               sign them out, refuse them, kill the links o
 admin terms-notice [--send]         email each account that accepted an earlier version of the terms, once: what changed (legal/changes/<version>.txt) and the link; without --send it only shows who and the mail
 admin varro-usage [--month YYYY-MM] what Varro cost this month (UTC), in euros: the server's total, then per page, person and workspace, from the ledger
 admin varro-cap <workspace> <euros> set a workspace's monthly Varro allowance (never above the server's, HERC_VARRO_SERVER_CAP_EUR) | admin varro-resume lifts the pause a Mistral 402 caused
+admin varro on|off <workspace>      turn Varro on or off for every page of a workspace (off by default; turning it on lets anyone who can comment send that page's text to Mistral)
+admin varro page-off|page-on <doc>  keep one page away from Varro whatever its workspace says (the owner's own setting, set here until the browser has it)
 admin backup <folder>               a consistent copy, safe while the server runs
 admin restore <backup> --yes        replace the data with a backup; stop the server first
 admin check                         replay every document against its history
@@ -94,6 +96,26 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
     if (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) throw new Error(`a server is answering on port ${port}: stop it first`);
     const r = restore(dataDir, path.resolve(a)); out(r); if (r.bad.length) process.exitCode = 2; return;
   }
+  if (cmd === 'varro') {
+    const store = new SqliteStore(env.HERC_DB ?? path.join(dataDir, FILES[0]));
+    try {
+      const target = rest[0];
+      if (a === 'on' || a === 'off') {
+        if (!target || !store.getWorkspace(target)) throw new Error('varro on|off needs a workspace id that exists');
+        store.tx(() => {
+          store.setVarroWorkspace(target, { enabled: a === 'on' });
+          store.appendAudit(`ws:${target}`, { at: Date.now(), actor: 'system:admin', type: `varro.${a}`, data: {} });
+        });
+        return out(a === 'on' ? `Varro is on for workspace ${target}: anyone who can comment on a page of it can send that page's text to Mistral by tagging @varro (a page whose owner kept it out stays out)` : `Varro is off for workspace ${target}`);
+      }
+      if (a === 'page-off' || a === 'page-on') {
+        if (!target || !store.loadDoc(target)) throw new Error('varro page-off|page-on needs a document id that exists');
+        new Engine({ store, reindexOnLoad: false }).setPolicy(target, { varroOff: a === 'page-off' }, 'system:admin');
+        return out(a === 'page-off' ? `${target} is kept away from Varro` : `${target} follows its workspace's Varro setting again`);
+      }
+      throw new Error('varro needs on, off, page-off or page-on, then a workspace or document id');
+    } finally { store.close(); }
+  }
   if (cmd === 'varro-usage' || cmd === 'varro-cap' || cmd === 'varro-resume') {
     const store = new SqliteStore(env.HERC_DB ?? path.join(dataDir, FILES[0]));
     try {
@@ -102,7 +124,7 @@ export async function run(argv, { env = process.env, out = (x) => console.log(ty
         const eur = Number(rest[0]);
         if (!a || !store.getWorkspace(a)) throw new Error(`varro-cap needs a workspace id that exists`);
         if (!Number.isFinite(eur) || eur < 0) throw new Error('varro-cap needs an amount in euros, such as 10');
-        store.setWorkspaceSetting(a, 'varro.cap_eur', eur);
+        store.setVarroWorkspace(a, { caps: { cap_eur: eur } });
         return out(`workspace ${a}: Varro may spend up to ${eur} euros a month (never more than the server's cap)`);
       }
       const at = Date.now();

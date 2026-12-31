@@ -30,12 +30,12 @@ import { MAX_TOKENS, TOKEN_DAYS, bearerSecret, newSecret, secretHash, wellFormed
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 export const isLoopback = (h) => LOOPBACK.has(h);
 const CLI_CLIENT = 'herc-cli';
-/** A terminal signs in as an agent by asking for the scope `agent:<name>`; no other scope is accepted. 'browser' and 'pherc' name channels, so no agent may take them. */
+/** A terminal signs in as an agent by asking for the scope `agent:<name>`; no other scope is accepted. 'browser' and 'pherc' name channels, and 'varro' is the built-in agent, so no token may take them. */
 export const AGENT_SCOPE = 'agent:';
 export const agentName = (scope) => {
   if (typeof scope !== 'string' || !scope.startsWith(AGENT_SCOPE)) return null;
   const n = scope.slice(AGENT_SCOPE.length).trim();
-  return /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(n) && !['browser', 'pherc'].includes(n.toLowerCase()) ? n : null;
+  return /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(n) && !['browser', 'pherc', 'varro'].includes(n.toLowerCase()) ? n : null;
 };
 export { isEmail };
 /** 15 characters is what NIST SP 800-63B-4 asks of a password used alone; there are no character rules and no forced changes. */
@@ -418,7 +418,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         // Counted for any address typed, so the pause says nothing about whether the account exists. Even the right password is refused during it.
         if (c.path === '/sign-in/email' && attempts.paused(c.body?.email)) throw new APIError('TOO_MANY_REQUESTS', { message: PAUSED });
         // A terminal asks for a scope that is either nothing or an agent name: the person reads exactly this on the approval page.
-        if (c.path === '/device/code' && c.body?.scope !== undefined && !agentName(c.body.scope)) throw new APIError('BAD_REQUEST', { error: 'invalid_scope', error_description: 'An agent name has 1 to 40 letters, digits, spaces, dots, dashes or underscores, and is not "browser" or "pherc".' });
+        if (c.path === '/device/code' && c.body?.scope !== undefined && !agentName(c.body.scope)) throw new APIError('BAD_REQUEST', { error: 'invalid_scope', error_description: 'An agent name has 1 to 40 letters, digits, spaces, dots, dashes or underscores, and is not "browser", "pherc" or "varro".' });
         if (c.path.startsWith('/device')) {
           const s = await getSessionFromCtx(c).catch(() => null);
           // A suspended person may hold no session, but the device flow is checked here too: nothing is approved on their behalf.
@@ -581,7 +581,7 @@ export async function createAuth({ config = authConfig(), dataDir = null, baseUr
         if (!['read', 'agent'].includes(kind)) return bad('Choose read or agent.');
         const label = typeof name === 'string' ? name.trim() : '';
         if (!label || label.length > 40) return bad('Give the token a name of 1 to 40 characters.');
-        if (kind === 'agent' && !agentName(`${AGENT_SCOPE}${label}`)) return bad('An agent name has 1 to 40 letters, digits, spaces, dots, dashes or underscores, and is not "browser" or "pherc".');
+        if (kind === 'agent' && !agentName(`${AGENT_SCOPE}${label}`)) return bad('An agent name has 1 to 40 letters, digits, spaces, dots, dashes or underscores, and is not "browser", "pherc" or "varro".');
         const d = days === undefined || days === null || days === '' ? TOKEN_DAYS.default : Number(days);
         if (!Number.isInteger(d) || d < 1 || d > TOKEN_DAYS.max) return bad(`A token lasts 1 to ${TOKEN_DAYS.max} days.`);
         if (db.prepare('SELECT COUNT(*) AS n FROM herc_token WHERE user_id = ? AND ends > ?').get(user.id, now()).n >= MAX_TOKENS) return bad(`You hold ${MAX_TOKENS} tokens already. Revoke one first.`, 'quota');

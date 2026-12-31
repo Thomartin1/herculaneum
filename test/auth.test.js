@@ -257,7 +257,7 @@ test('a terminal token, named or not, reaches nothing of the sign-in system, and
       assert.match(tok, /^herc_/);
       return { tok, as: { authorization: `Bearer ${tok}` } };
     };
-    const plain = await terminal(); const agent = await terminal('agent:Varro');
+    const plain = await terminal(); const agent = await terminal('agent:Atlas');
 
     const mine = await t.get('/api/auth/list-sessions');
     assert.equal(mine.status, 200);

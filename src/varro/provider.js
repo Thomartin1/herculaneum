@@ -2,7 +2,7 @@
 //   complete({model, system, messages, tools, schema, maxTokens, timeoutMs, cacheKey, reasoning})
 //     -> {message, toolCalls: [{id, name, args}], json, usage: {in, out, cachedIn}, model, latencyMs, requestId}
 // messages: {role: 'user'|'assistant'|'tool', content, toolCalls?, toolCallId?, name?}. tools: [{name, description, parameters}].
-// schema: {name, schema} (a JSON schema); the reply is then parsed into `json`.
+// schema: {name, schema, strict?} (a JSON schema, strict unless `strict: false`); the reply is then parsed into `json`.
 
 /** What went wrong with a call, without the provider's own words: those can echo a prompt or a key. */
 export class ProviderError extends Error {

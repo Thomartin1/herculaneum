@@ -9,6 +9,7 @@ import { regenerateVarro } from './refresh.js';
 import { VARRO_ID, isVarroName } from './switch.js';
 
 const DAY = 86_400_000;
+const ADMIN = 'system:admin'; // the operator's `admin varro start`, which holds no seat on the page; each item is still charged to its own requester
 
 export class VarroService {
   constructor({ engine, harness, pipeline = null, log = (m) => console.error(m) }) {
@@ -73,7 +74,7 @@ export class VarroService {
     const { engine, harness } = this;
     const doc = engine.doc(docId);
     if (!doc || !harness.enabled || !engine.varroAllowed(doc)) return { ok: false, reason: 'invalid', message: 'Varro is not on for this page.' };
-    if (!engine._atLeast(doc, user, 'commenter')) return { ok: false, reason: 'forbidden' };
+    if (user !== ADMIN && !engine._atLeast(doc, user, 'commenter')) return { ok: false, reason: 'forbidden' };
     if (harness.pausedUntil()) return { ok: false, reason: 'closed', message: REPLIES.paused };
     const st = this.docs.get(docId);
     if (st?.running) return { ok: false, reason: 'closed', message: 'Varro is already working on this page. Press Start again when it is done.' };

@@ -115,13 +115,18 @@ test('a request that arrives while a job runs waits for the next job: one job pe
   let running = 0, peak = 0;
   v.provider.complete = async (req) => { running++; peak = Math.max(peak, running); started(); await gate; try { return await inner(req); } finally { running--; } };
   const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro first question?', blockId: v.block('Revenue') });
+  assert.equal(v.service.start(v.doc.id, 'bob').started, 1);
   await hold;
   const b = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro second question?', blockId: v.block('Costs') });
+  assert.equal(v.service.start(v.doc.id, 'bob').ok, false, 'a press during a job starts no second job');
   release();
   await v.engine.settle();
   await v.service.idle();
-  assert.equal(peak, 1);
   assert.deepEqual(v.said(a.comment.id), ['ok']);
+  assert.deepEqual(v.said(b.comment.id), [], 'the request that arrived during the job waits for the next press');
+  assert.deepEqual(v.service.state(v.doc.id, 'bob').waiting, [b.comment.id]);
+  await v.press('bob');
+  assert.equal(peak, 1);
   assert.deepEqual(v.said(b.comment.id), ['ok']);
 });
 
@@ -133,7 +138,7 @@ test('two people asking at once get one editor call paid by both, and one propos
   }] }) });
   const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tighten the revenue sentence', blockId: v.block('Revenue') });
   const b = v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: '@varro tighten the costs sentence', blockId: v.block('Costs') });
-  await v.engine.settle(); await v.service.idle();
+  await v.press('bob'); await v.service.idle();
   const calls = v.provider.calls.filter((c) => c.schema?.name !== 'triage').length;
   assert.equal(calls, 1);
   assert.equal(v.engine.listProposals(v.doc.id).length, 1);

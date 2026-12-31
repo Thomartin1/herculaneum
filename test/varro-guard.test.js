@@ -70,7 +70,7 @@ test('two people with two requests between them are charged once each for the sh
   v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro shorten revenue', blockId: v.block('Revenue') });
   v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tighten costs', blockId: v.block('Costs') });
   v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: '@varro soften the outlook', blockId: v.block('We expect') });
-  await v.engine.settle(); await v.service.idle();
+  await v.press('bob'); await v.service.idle();
   const rows = v.usage().filter((u) => u.step === 'edit');
   assert.deepEqual(rows.map((r) => r.requester).sort(), ['bob', 'cleo']);
   const total = rows.reduce((n, r) => n + r.cost_micro, 0);
@@ -97,7 +97,7 @@ test('I3 several requests on one page give one proposal per part of the page, ea
   }] }) });
   const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro shorten revenue', blockId: v.block('Revenue') });
   const b = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tighten costs', blockId: v.block('Costs') });
-  await v.engine.settle(); await v.service.idle();
+  await v.press('bob'); await v.service.idle();
   assert.deepEqual(v.engine.listProposals(v.doc.id).map((p) => p.unit).sort(), ['the costs sentence', 'the revenue sentence']);
   assert.match(v.said(a.comment.id)[0], /Proposed as p\d/);
   assert.match(v.said(b.comment.id)[0], /Proposed as p\d/);
@@ -192,6 +192,7 @@ test('page-off written by another process mid-job stops the editor call at once'
   store.setVarroWorkspace(doc.workspaceId, { enabled: true });
   const block = /<p data-b="(b\d+)">Revenue/.exec(engine.doc(doc.id).html)[1];
   engine.addComment({ docId: doc.id, user: 'bob', body: '@varro shorten', blockId: block });
+  engine.varro.start(doc.id, 'bob');
   await engine.settle();
   assert.equal(provider.calls.length, 1);
 });
@@ -205,7 +206,7 @@ test('a re-asked request reorders the items of its proposal, and each item keeps
   ] }) });
   const a = v.engine.addComment({ docId: v.doc.id, user: 'ana', body: '@varro shorten revenue', blockId: v.block('Revenue') });
   v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tighten costs', blockId: v.block('Costs') });
-  await v.engine.settle(); await v.service.idle();
+  await v.press('bob'); await v.service.idle();
   const [p] = v.engine.listProposals(v.doc.id);
   assert.deepEqual(v.store.varroItems(p.id).map((r) => r.requester), ['ana', 'bob']);
   await v.ask('ana', '@varro say it differently', { threadId: a.comment.id });
@@ -235,7 +236,7 @@ test('a refresh that drops an item moves the records of the others up with them'
   v.engine.autoRefresh = false;
   v.engine.addComment({ docId: v.doc.id, user: 'ana', body: '@varro shorten revenue', blockId: v.block('Revenue') });
   v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tighten costs', blockId: v.block('Costs') });
-  await v.engine.settle(); await v.service.idle();
+  await v.press('bob'); await v.service.idle();
   const [p] = v.engine.listProposals(v.doc.id);
   assert.equal(p.items.length, 2);
   v.engine.directEdit({ docId: v.doc.id, user: 'cleo', ops: [{ op: 'patch', block: v.block('Revenue'), find: 'Revenue grew by twelve percent in the third quarter', replace: 'Revenue grew by twelve percent over the third quarter' }] });
@@ -248,6 +249,6 @@ test('a page deleted between triage and edit stops the job before the editor rec
   let v;
   v = varroEnv({ script: byStep({ triage: [() => { v.engine.deleteDoc(v.doc.id, 'ana', { title: 'Quarterly report' }); return { json: triage() }; }] }) });
   v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro shorten', blockId: v.block('Revenue') });
-  await v.engine.settle(); await v.service.idle();
+  await v.press('bob'); await v.service.idle();
   assert.equal(v.provider.calls.length, 1);
 });

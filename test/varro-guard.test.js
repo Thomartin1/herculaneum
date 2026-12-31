@@ -243,3 +243,11 @@ test('a refresh that drops an item moves the records of the others up with them'
   const after = v.engine.listProposals(v.doc.id)[0];
   assert.deepEqual(v.store.varroItems(p.id).map((x) => x.requester), after.items.map((i) => (i.threadId === v.engine.listComments(v.doc.id)[0].id ? 'ana' : 'bob')), JSON.stringify(r));
 });
+
+test('a page deleted between triage and edit stops the job before the editor receives its text', async () => {
+  let v;
+  v = varroEnv({ script: byStep({ triage: [() => { v.engine.deleteDoc(v.doc.id, 'ana', { title: 'Quarterly report' }); return { json: triage() }; }] }) });
+  v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro shorten', blockId: v.block('Revenue') });
+  await v.engine.settle(); await v.service.idle();
+  assert.equal(v.provider.calls.length, 1);
+});

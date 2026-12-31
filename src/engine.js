@@ -432,7 +432,7 @@ export class Engine {
   /** Whether Varro may still work for `user` on this page: the switch and the page's setting, and the person's own right to comment. */
   varroMay(docId, user) {
     // Read from the store, not the cache: `admin varro page-off` and a member change are written by another process.
-    const doc = this.store.loadDoc(docId);
+    const doc = this.store.isHidden(docId) ? null : this.store.loadDoc(docId); // a deleted page is out too
     return !!doc && this.varroAllowed(doc) && this._atLeast(doc, user, 'commenter');
   }
   _atLeast(doc, user, role) { const r = this._role(doc, user); return r !== null && ROLE_RANK[r] >= ROLE_RANK[role]; }

@@ -162,3 +162,18 @@ test('a style whose address is split across two text nodes is refused, and so is
   second.g.apply([['data', 102, 'l(https://example.test/a.png)}']]);
   assert.equal(second.document.querySelector('style').textContent, 'a{background:urx');
 });
+
+test('a drop forgets only the nodes that are no longer in the page, and a connected one is refused', () => {
+  const { g, bodyId, document } = setup();
+  const kept = make(g, bodyId, 'html', 'p', 100);
+  g.apply([['create', 101, NS.html, 'p']]);
+  assert.ok(g.nodes.has(101), 'a node made and never placed is held');
+  g.apply([['drop', [100, 101, 999]]]);
+  assert.equal(g.nodes.has(101), false, 'a node outside the page is forgotten');
+  assert.equal(g.nodes.get(100), kept, 'a node in the page is kept');
+  assert.equal(g.ids.get(kept), 100);
+  assert.ok(document.body.contains(kept));
+  g.apply([['create', 101, NS.html, 'span'], ['children', bodyId, [100, 101]]]);
+  assert.equal(g.nodes.get(101).localName, 'span', 'a forgotten id can be made again');
+  assert.equal(g.ids.get(g.nodes.get(bodyId)), bodyId, 'the page\'s own body stays');
+});

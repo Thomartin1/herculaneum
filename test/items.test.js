@@ -145,6 +145,11 @@ test('what a change touches: colours, other styles, script and links', () => {
   // A handler on a custom element runs like any other (a hyphen in the element's name used to make it read as links).
   assert.deepEqual(activeChanges('<p>x</p>', '<p>x<my-widget onclick="go()">y</my-widget></p>'), { colours: false, styles: false, script: true, links: false });
   assert.deepEqual(activeChanges('<map-widget onclick="a()">m</map-widget>', '<map-widget onclick="b()">m</map-widget>'), { colours: false, styles: false, script: true, links: false });
+  // An element read whole that sends the page to an address or fetches one carries the links warning, not the script one.
+  const links = { colours: false, styles: false, script: false, links: true };
+  assert.deepEqual(activeChanges('<p>x</p>', '<meta http-equiv="refresh" content="0;url=https://pixel.example/"><p>x</p>'), links, 'meta refresh');
+  assert.deepEqual(activeChanges('<link rel="author" href="https://pixel.example/s.css">', '<link rel="stylesheet" href="https://pixel.example/s.css">'), links, 'link rel');
+  assert.deepEqual(activeChanges('<svg><image></image></svg>', '<svg><image><set attributeName="href" to="https://pixel.example/p.gif"/></image></svg>'), links, 'SVG set of href');
 });
 
 test('over HTTP: the list leaves the code out, one item\'s code is asked for alone, and a second author\'s item for a comment already in an open revision is refused with 409', async () => {

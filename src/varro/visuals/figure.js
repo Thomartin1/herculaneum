@@ -37,7 +37,7 @@ export function stylesheet(ref, spec, theme, width) {
   rule(S, `margin:1.5em 0;padding:${theme.panel ? '12px' : '0'};${theme.panel ? `background:${theme.bg};border-radius:6px;` : ''}color:${theme.ink};${mono}`);
   rule(`${S} svg`, `display:block;width:100%;max-width:${Math.ceil(width)}px;height:auto;margin:0 auto`);
   rule(`${S} figcaption`, `margin-top:.5em;color:${theme.ink};${mono}`);
-  rule(`${S} .hv-pausebox`, 'position:absolute;opacity:0;width:1px;height:1px;margin:0');
+  rule(`${S} .hv-pausebox`, 'opacity:0;width:1px;height:1px;margin:0');
   rule(`${S} .hv-pause`, `display:inline-block;margin:.5em 0;padding:.25em .7em;border:1px solid ${theme.muted};border-radius:4px;color:${theme.ink};cursor:pointer;${mono}`);
   rule(`${S} .hv-pausebox:focus-visible ~ .hv-pause`, `outline:2px solid ${theme.edge};outline-offset:2px`);
   rule(`${S} .hv-pausebox:not(:checked) ~ .hv-pause .hv-on`, 'display:none');

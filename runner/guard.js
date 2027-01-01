@@ -16,7 +16,7 @@ export const SVG_OK = set(`svg g defs desc title symbol use path rect circle ell
 const MATH_OK = set(`math mi mn mo ms mtext mspace mrow mfrac msqrt mroot mstyle merror mpadded mphantom menclose msub msup msubsup munder mover
   munderover mmultiscripts mprescripts none mtable mtr mtd semantics annotation`);
 // Named only so the refusal log says what was tried; anything not in the lists above is refused the same way.
-export const REFUSED_KNOWN = set(`script link meta base iframe frame frameset object embed applet form portal fencedframe noscript noembed noframes param
+const REFUSED_KNOWN = set(`script link meta base iframe frame frameset object embed applet form portal fencedframe noscript noembed noframes param
   plaintext xmp area map image foreignObject a animate animateMotion animateTransform set mpath discard feImage annotation-xml maction mglyph`);
 
 const GLOBAL_ATTRS = set(`id class style title lang dir hidden tabindex role translate spellcheck draggable contenteditable inert slot part accesskey

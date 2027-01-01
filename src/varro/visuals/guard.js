@@ -14,7 +14,7 @@ const ANIM = /^(animation|transition)/;
 
 // What a scoped stylesheet may set: layout and text of a figure, and the animation of a visual.
 const PROPS = new Set(`margin margin-top margin-bottom margin-left margin-right padding padding-top padding-bottom padding-left padding-right background border border-radius color font
-  display width max-width height position opacity overflow cursor outline outline-offset text-align font-weight border-collapse list-style font-size line-height
+  display width max-width height opacity overflow cursor outline outline-offset text-align font-weight border-collapse list-style font-size line-height
   animation animation-play-state`.split(/\s+/));
 
 export const words = (s) => String(s).replace(/\s+/g, ' ').trim();
@@ -25,9 +25,6 @@ function* walk(n) { yield n; for (const c of kids(n)) yield* walk(c); if (n.cont
 
 /** A figure's name is put in selectors and ids: it is a short lowercase word or nothing is built from it. */
 export const REF = /^[a-z][a-z0-9-]{0,23}$/;
-
-// The one rule the server writes for the hidden pause checkbox: a figure's own rule for it may say nothing else.
-const PAUSEBOX = new Set(['position:absolute', 'opacity:0', 'width:1px', 'height:1px', 'margin:0']);
 
 /** The problem with a figure's stylesheet, or null. */
 export function cssProblem(css, ref) {
@@ -64,15 +61,13 @@ export function cssProblem(css, ref) {
         const sels = head.split(',').map((x) => x.trim());
         // After the scope only the end of the selector, a space or a child combinator may follow: `.hv ~ *` or `[attr] + *` would reach the page's own blocks after the figure.
         for (const sel of sels) if (!sel.startsWith(scope) || !/^(\s|>|$)/.test(sel.slice(scope.length)) || /^\s*[~+]/.test(sel.slice(scope.length))) return `a selector outside the figure: ${sel.slice(0, 40)}`;
-        const box = sels.every((x) => /\.hv-pausebox$/.test(x));
-        if (box && body.split(';').map((d) => d.replace(/\s+/g, '').toLowerCase()).filter(Boolean).some((d) => !PAUSEBOX.has(d))) return 'a pause box rule that says more than the server does';
-        const pr = decls(body, inMotion === 'yes', box); if (pr) return pr;
+        const pr = decls(body, inMotion === 'yes'); if (pr) return pr;
       }
       k = close + 1;
     }
     return null;
   }
-  function decls(body, motion, pausebox = false) {
+  function decls(body, motion) {
     for (const d of body.split(';')) {
       const t = d.trim();
       if (!t) continue;
@@ -82,8 +77,6 @@ export function cssProblem(css, ref) {
       if (!PROPS.has(name)) return `the property ${name.slice(0, 30)} is not allowed`;
       if (ANIM.test(name) && !motion) return 'motion outside the no-preference query';
       if (/@|url\(|image-set|var\(/i.test(value)) return `a value that reaches outside (${name})`;
-      // Only the visually hidden checkbox is taken out of the flow; a positioned box of any size could cover the page.
-      if (name === 'position' && !(pausebox && /^\s*absolute\s*$/.test(value))) return 'a position that lifts the figure out of the page flow';
       if (name.startsWith('margin') && !value.trim().split(/\s+/).every((v) => v === 'auto' || /^\d*\.?\d+(px|em|rem|%)?$/.test(v))) return 'a margin that is not a plain non-negative length';
     }
     return null;
@@ -128,6 +121,8 @@ export function figureProblem(root, ref) {
       const probe = { namespaceURI: n.namespaceURI, localName: tag };
       const bad = attributeVerdict(probe, a.name, a.value);
       if (bad) return `${a.name} on ${tag}: ${bad}`;
+      // The server writes no style attribute on an html element or on the svg root; one there could lift a box out of the page flow, which no stylesheet rule may.
+      if (low === 'style' && (ns === 0 || (tag === 'svg' && p === root))) return `a style attribute on ${tag}`;
       if (a.name === 'style' && /[\\]|expression|behavior|-moz-binding/i.test(a.value)) return 'a style attribute that uses a construct a figure may not';
       if (low === 'id') { if (!a.value.startsWith(idPrefix) || !/^[\w-]+$/.test(a.value) || seen.has(a.value)) return `an id outside the figure's own: ${a.value.slice(0, 30)}`; seen.add(a.value); }
       if (low === 'class' && !/^[\w -]*$/.test(a.value)) return 'a class of odd characters';

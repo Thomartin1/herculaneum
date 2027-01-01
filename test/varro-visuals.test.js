@@ -298,6 +298,25 @@ test('a refreshed proposal shows its figure to the model as a placeholder and ke
   assert.equal(heldFigure(q), held);
 });
 
+test('a refresh of a revision that replaces a figure sends the old figure to the model as a placeholder, in the blocks too', async () => {
+  const fig = await figureOf(REVENUE, { ref: 'old' });
+  let ctx = '';
+  const inner = byStep({ triage: [triage({ visual: 'chart' })], edit: [() => {
+    const old = figBlock(v, 'old');
+    return { json: answer(v, idOf(v), [{ ref: 'v1', spec: { ...REVENUE, title: 'Revenue, renamed' } }], [{ op: 'patch', block: v.block('Revenue'), find: 'Revenue grew by twelve percent in the third quarter', replace: 'Revenue grew twelve percent in the third quarter' }, drawOp(v), { op: 'delete', block: old }]) };
+  }] });
+  const v = varroEnv({ html: `${PAGE}\n${fig}`, script: (req) => { if (req.schema?.name === 'refresh') { ctx = JSON.stringify(req.messages); return { json: { obsolete: 'done', items: [] } }; } return inner(req); } });
+  v.engine.autoRefresh = false;
+  await run(v);
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.ok(p, JSON.stringify(refusals(v)));
+  v.engine.directEdit({ docId: v.doc.id, user: 'cleo', ops: [{ op: 'patch', block: v.block('Revenue'), find: 'Revenue grew by twelve percent in the third quarter', replace: 'Revenue grew by twelve percent over the third quarter' }] });
+  await v.engine.refresh(p.id, { maxAttempts: 1 });
+  assert.ok(ctx, 'the model was asked');
+  assert.match(ctx, /ref old/);
+  assert.doesNotMatch(ctx, /<svg|<style|<table/);
+});
+
 test('a refresh that writes a placeholder for a figure the revision does not hold is refused', async () => {
   const { v, p } = await staleWithFigure(() => ({ json: { obsolete: null, items: [{ item: 0, ops: [{ op: 'insert', after: v.block('Costs stayed'), html: '<figure>[visual bar 3 KB, ref nope] spec: {}</figure>' }] }] } }));
   const r = await v.engine.refresh(p.id, { maxAttempts: 1 });
@@ -311,7 +330,7 @@ test('words that only look like drawing requests are not drawing requests', () =
   }
   assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: 'Draw a diagram of the workflow' }).visual, 'diagram');
   assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: 'Sketch the flow' }).visual, 'diagram');
-  for (const q of ['Add a timeline of the releases', 'make a quick timeline', 'Ajoute une chronologie des versions', 'Create a plot of revenue']) assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: q }).act, 'edit', q);
+  for (const q of ['Add a timeline of the releases', 'make a quick timeline', 'Ajoute une chronologie des versions', 'Create a plot of revenue', 'Plot revenue by quarter', '@varro please plot the costs', "Trace la courbe du chiffre d'affaires", 'Montre une chronologie des versions', 'Insère une chronologie']) assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: q }).act, 'edit', q);
   assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.', visual: 'diagram' }), { request: 'What is the timeline for launch?' }).act, 'edit', 'the triage model may still say drawing');
 });
 
@@ -337,9 +356,10 @@ test('a render that times out ends its own worker and its neighbours on it, and 
 test('a mark that two steps light is lit from the first of them', async () => {
   const wire = { ...CHANGE_FLOW, steps: [{ caption: 'Draft.', targets: ['draft'] }, { caption: 'Review.', targets: ['review'] }, { caption: 'Back to draft.', targets: ['draft', 'merge'] }] };
   const html = await figureOf(wire);
-  const draft = /<g[^>]*class="[^"]*hv-s(\d)[^"]*"[^>]*data-id="draft"|data-id="draft"[^>]*class="[^"]*hv-s(\d)/.exec(html);
   assert.ok(!/hv-s0[^"]*hv-s2|hv-s2[^"]*hv-s0/.test(html), 'no mark carries two step classes');
-  assert.ok(draft === null || (draft[1] ?? draft[2]) === '0');
+  // Draft is lit at steps 0 and 2 and takes the class of step 0; among the nodes only merge, lit by step 2 alone, carries hv-s2.
+  assert.equal(html.match(/class="node default hv-s0"/g)?.length, 1);
+  assert.equal(html.match(/class="node default hv-s2"/g)?.length, 1);
 });
 
 test('difference and mean are computed by the renderer and shown in the table and the description', async () => {

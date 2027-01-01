@@ -25,7 +25,7 @@ export async function regenerateVarro({ engine, harness }, { proposal, staleItem
   const body = [
     `Stale item numbers: ${JSON.stringify(staleItemNumbers)}.`,
     asData('revision', { unit: proposal.unit ?? '' }, JSON.stringify({ intent: proposal.intent, items: proposal.items.map((it) => ({ ...it, ops: it.ops?.map((op) => mapHtml(op, placeholders)) })) })).text,
-    asData('page', { part: 'current blocks' }, JSON.stringify(blocks)).text,
+    asData('page', { part: 'current blocks' }, JSON.stringify(blocks, (k, v) => (typeof v === 'string' ? placeholders(v) : v))).text,
   ].join('\n');
   const route = ROUTING.refresh;
   const messages = [{ role: 'user', content: body }];
@@ -66,7 +66,6 @@ export async function regenerateVarro({ engine, harness }, { proposal, staleItem
   throw new Error('Varro could not turn the new page into a valid refresh; the revision waits for a person');
 }
 
-/** The same load check as a fresh edit gets, on the refreshed ops (and the items left as they were) against the page as it is now. Where the items do not apply to the head at all, the engine's own refresh refuses them. */
 const PLACEHOLDER_FIGURE = /<figure\b[^>]*>\[visual [a-z-]+ \d+ KB, ref ([a-z][a-z0-9-]*)\][\s\S]*?<\/figure>/g;
 /** The op with `fn` applied to every html string it writes. */
 const mapHtml = (op, fn) => {
@@ -76,8 +75,9 @@ const mapHtml = (op, fn) => {
   return out;
 };
 const heldByRef = (proposal) => { const m = new Map(); for (const op of [...(proposal.items ?? []).flatMap((it) => it.ops ?? []), ...(proposal.ops ?? [])]) for (const h of [op.html, op.replace].flat()) if (typeof h === 'string') for (const f of figuresIn(h)) m.set(f.ref, h.slice(f.start, f.end)); return m; };
-const heldFigures = (proposal) => new Set([...(proposal.items ?? []).flatMap((it) => it.ops ?? []), ...(proposal.ops ?? [])].flatMap((op) => [op.html, op.replace].flat()).filter((h) => typeof h === 'string').flatMap((h) => figuresIn(h).map((f) => h.slice(f.start, f.end))));
+const heldFigures = (proposal) => new Set(heldByRef(proposal).values());
 
+/** The same load check as a fresh edit gets, on the refreshed ops (and the items left as they were) against the page as it is now. Where the items do not apply to the head at all, the engine's own refresh refuses them. */
 async function scriptsBreak(engine, proposal, items, held) {
   const ops = new Map(items.map((i) => [String(i.item), i.ops]));
   const r = engine.dryRunProposal({ docId: proposal.docId, kind: proposal.kind ?? null, unit: proposal.unit, items: proposal.items.map((it, k) => ({ threadId: it.threadId, title: it.title, summary: it.summary, ops: ops.has(String(k)) ? ops.get(String(k)) ?? [] : it.ops ?? [] })).filter((it) => it.ops.length) });

@@ -30,8 +30,10 @@ export const TEXT = {
 /** Words that ask for a drawing. Code reads them too, so one label of the triage model is never all that separates a drawing from a decline (HERC-309). */
 const STRONG = /\b(?:charts?|graphs?|graphiques?|diagrams?|diagrammes?|flow ?charts?|organigrammes?|infographics?|visuali[sz]\w*|animat\w*|draw(?:s|n|ing|ings)?|dessin\w*|sketch(?:es|ed|ing)?|histogrammes?|camemberts?)\b/i;
 // These words are ordinary prose ("a timeline for launch", "an example to illustrate"): they ask for a drawing only as what a making verb is to produce.
-const WEAK = /\b(?:add|make|create|build|generate|produce|insert|show|include|put|ajoute\w*|fais|faire|cr[ée]e\w*)\s+(?:(?:a|an|the|me|us|some|another|new|simple|small|quick|un|une|le|la|des)\s+){0,3}(?:illustrat\w*|plots?|timelines?|chronologies?|courbes?)\b/i;
-export const DRAWING = { test: (r) => STRONG.test(r ?? '') || WEAK.test(r ?? '') };
+const WEAK = /\b(?:add|make|create|build|generate|produce|insert|show|include|put|ajoute\w*|fais|faire|cr[ée]e\w*|trace\w*|montre\w*|ins[èe]re\w*)\s+(?:(?:a|an|the|me|us|some|another|new|simple|small|quick|un|une|le|la|les|des)\s+|l['’]\s*){0,3}(?:illustrat\w*|plots?|timelines?|chronologies?|courbes?)\b/i;
+// "Plot revenue by quarter": plot as the verb, at the start of the request or after a polite opening.
+const PLOT_VERB = /(?:^|[.!?]\s+|\b(?:please|can you|could you|would you|will you|s'il te pla[iî]t|svp)[,\s]+)(?:@\w+[,\s]+)*plot\b/i;
+export const DRAWING = { test: (r) => STRONG.test(r ?? '') || WEAK.test(r ?? '') || PLOT_VERB.test(r ?? '') };
 export const wantsDrawing = (t, request) => (t.visual ?? 'none') !== 'none' || DRAWING.test(request ?? '');
 
 /**

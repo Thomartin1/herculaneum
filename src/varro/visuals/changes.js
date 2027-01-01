@@ -23,7 +23,7 @@ export function visualChanges(before, after) {
   const added = [];
   for (const f of now) {
     if ((had.get(f.text) ?? 0) > 0) { had.set(f.text, had.get(f.text) - 1); continue; }
-    const name = (Object.hasOwn(KIND_NAMES, f.kind) ? KIND_NAMES[f.kind] : 'visual').toLowerCase() ?? 'visual';
+    const name = (Object.hasOwn(KIND_NAMES, f.kind) ? KIND_NAMES[f.kind] : 'visual').toLowerCase();
     added.push(`${f.animated ? 'an animated' : /^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`.replace('an animated an ', 'an animated '));
   }
   return { added, before: bare(before, was), after: bare(after, now) };

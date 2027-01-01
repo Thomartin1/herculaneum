@@ -67,6 +67,18 @@ const hasText = (n) => {
   if (!blank.has(n)) blank.set(n, (n.childNodes ?? []).some(hasText));
   return blank.get(n);
 };
+/** The first `max` characters of an element's text, reading at most `nodes` nodes: a link only needs its start, and SVG links nest without limit. */
+function textStart(n, max = 300, nodes = 300) {
+  let out = '', left = nodes;
+  const walk = (x) => {
+    for (const c of x.childNodes ?? []) {
+      if (out.length >= max || --left <= 0) return;
+      if (c.nodeName === '#text') out += c.value; else walk(c);
+    }
+  };
+  walk(n);
+  return out.slice(0, max);
+}
 const textOf = (n) => (n.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value : textOf(c))).join('');
 
 function toRgb(value) {
@@ -148,13 +160,14 @@ function hidingSelectors(tree) {
   };
   visit(tree);
   let checks = 0;
-  const fits = (r, name, attrs, classes) => { checks++; return (!r.tag || r.tag === name) && r.classes.every((c) => classes.includes(c)) && r.ids.every((i) => attrs.id === i); };
+  const fits = (r, name, attrs, classes) => { checks++; return (!r.tag || r.tag === name) && r.classes.every((c) => classes.has(c)) && r.ids.every((i) => attrs.id === i); };
   return {
     matches(name, attrs) {
       if (!byId.size && !byClass.size && !byTag.size && !any.length) return false;
       // Walked in place: copying the lists of a class shared by thousands of rules would cost as much as the tries the budget bounds.
-      const classes = (attrs.class ?? '').split(/\s+/).filter(Boolean);
-      const lists = [byId.get(attrs.id), ...classes.map((c) => byClass.get(c)), byTag.get(name), any];
+      const list = (attrs.class ?? '').split(/\s+/).filter(Boolean);
+      const classes = new Set(list);
+      const lists = [byId.get(attrs.id), ...list.map((c) => byClass.get(c)), byTag.get(name), any];
       for (const list of lists) {
         if (!list) continue;
         for (const r of list) { if (checks >= MAX_RULE_CHECKS) return true; if (fits(r, name, attrs, classes)) return true; }
@@ -217,7 +230,7 @@ function findings(html) {
       if (hiddenNow && !inHidden) hiddenText(n);
       hid = inHidden || hiddenNow;
       if (n.tagName === 'a' && attrs.href) {
-        const shown = textOf(n).trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
+        const shown = textStart(n).trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
         const host = (() => { try { return new URL(attrs.href, 'https://page.invalid/').hostname.toLowerCase(); } catch { return null; } })();
         if (shown && host && host !== 'page.invalid' && shown[1].toLowerCase().replace(/^www\./, '') !== host.replace(/^www\./, '')) add('hidden', `link shows ${shown[1].toLowerCase()} but goes to ${host}`);
       }

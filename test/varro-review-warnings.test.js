@@ -181,7 +181,7 @@ test('a new element that a rule of the page hides is flagged by its text (T4, 7.
   assert.deepEqual(reviewWarnings(sheet, `${sheet}<div class="panel">shown</div>`), [], 'only one of the two classes');
 });
 
-test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidden elements, are read in linear time, also when all the rules share one class (pages are untrusted and up to 5 MB)', () => {
+test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidden elements, are read in linear time, also when all the rules share one class, links nest 2,000 deep or one element holds 40,000 classes (pages are untrusted and up to 5 MB)', () => {
   const rules = Array.from({ length: 20_000 }, (_, i) => `.c${i}{display:none}`).join('');
   const els = Array.from({ length: 20_000 }, (_, i) => `<div class="c${i}">x${i}</div>`).join('');
   let started = Date.now();
@@ -192,6 +192,15 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   started = Date.now();
   assert.deepEqual(reviewWarnings(`<style>${shared}</style>${cards}`, `<style>${shared}</style>${cards}<p>new</p>`), []);
   assert.ok(Date.now() - started < 5000, `rules sharing a class took ${Date.now() - started} ms`);
+  const links = (x) => '<svg>' + '<a href="/x">'.repeat(2000) + x + '</a>'.repeat(2000) + '</svg>';
+  started = Date.now();
+  reviewWarnings(links('a'), links('b'));
+  assert.ok(Date.now() - started < 3000, `nested links took ${Date.now() - started} ms`);
+  const many = Array.from({ length: 40_000 }, (_, i) => `.k${i}{display:none}`).join('');
+  const klass = Array.from({ length: 40_000 }, (_, i) => `k${i}`).join(' ');
+  started = Date.now();
+  reviewWarnings(`<style>${many}</style><p>Hi</p>`, `<style>${many}</style><p>Hi</p><p class="${klass}">x</p>`);
+  assert.ok(Date.now() - started < 5000, `one element with 40,000 classes took ${Date.now() - started} ms`);
   const nest = (x) => `<div hidden>${'lorem ipsum '.repeat(10)}`.repeat(1000) + x + '</div>'.repeat(1000);
   started = Date.now();
   assert.deepEqual(reviewWarnings(nest('a'), nest('b')), [W.hidden]);

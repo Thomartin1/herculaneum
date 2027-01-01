@@ -44,7 +44,7 @@ export const COMMENT_OPTIONS = 'We should enable more options beyond the default
 export function orbit(opts = {}) {
   const e = new Engine(opts);
   const d = e.createDoc({ title: 'Why orbits are ellipses', html: ORBIT, owner: 'thomas' });
-  e.addMember(d.id, 'varro', 'commenter', { agent: true });
+  e.addMember(d.id, 'atlas', 'commenter', { agent: true });
   e.addMember(d.id, 'ines', 'editor');
   const ids = orbitIds(e.doc(d.id).html);
   const colours = e.addComment({ docId: d.id, user: 'thomas', body: COMMENT_COLOURS, blockId: ids.canvas }).comment.id;

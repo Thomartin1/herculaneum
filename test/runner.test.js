@@ -19,7 +19,8 @@ test('the runner downloads in under 480 KB gzip, and the guard alone in under 7 
 });
 
 test('the runner\'s libraries are pinned to one exact version, so a build never takes another', () => {
-  const dev = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).devDependencies;
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const dev = { ...pkg.devDependencies, ...pkg.dependencies }; // the engine is a runtime dependency since Varro's load check runs it on the server
   assert.deepEqual(
     { linkedom: dev.linkedom, 'quickjs-emscripten-core': dev['quickjs-emscripten-core'], '@jitl/quickjs-singlefile-browser-release-sync': dev['@jitl/quickjs-singlefile-browser-release-sync'] },
     { linkedom: '0.18.15', 'quickjs-emscripten-core': '0.32.0', '@jitl/quickjs-singlefile-browser-release-sync': '0.32.0' },

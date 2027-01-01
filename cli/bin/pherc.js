@@ -257,7 +257,7 @@ async function main() {
   switch (cmd) {
     case 'up': case 'down': case 'status': case 'logs':
       throw new Error(`pherc ${cmd} runs a Herculaneum server from its source checkout; this package only talks to a server. Sign in to one with: pherc login <address>`);
-    case 'login': { const agent = need('--agent', 'a name, e.g. --agent Varro'); noMoreFlags(); if (!args[0] && !base) throw noServer(); return login((args[0] ?? base).replace(/\/$/, ''), agent); }
+    case 'login': { const agent = need('--agent', 'a name, e.g. --agent Atlas'); noMoreFlags(); if (!args[0] && !base) throw noServer(); return login((args[0] ?? base).replace(/\/$/, ''), agent); }
     case 'logout': {
       if (!base) throw noServer();
       if (creds.servers[base]) { try { await call('POST', '/api/tokens/self/revoke', {}); } catch (e) { if (e.status === 404) { try { await call('POST', '/api/auth/sign-out', {}); } catch { /* server gone */ } } /* else: server gone, forget the token anyway */ } delete creds.servers[base]; }

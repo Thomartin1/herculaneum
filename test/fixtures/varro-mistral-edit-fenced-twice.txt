@@ -1,0 +1,113 @@
+```json
+{
+  "type": "propose",
+  "reply": "I will update the document and title fonts to Arial, add a paragraph to the introduction, and translate the instruction text to French.",
+  "options": [],
+  "revisions": [
+    {
+      "unit": "style block b1",
+      "intent": "Change font family from Georgia,serif to Arial,sans-serif for the entire document",
+      "kind": "restyle",
+      "items": [
+        {
+          "thread": "c1",
+          "title": "Update fonts to Arial",
+          "summary": "Replace Georgia,serif with Arial,sans-serif in the CSS style block",
+          "ops": [
+            {"op": "patch", "block": "b1", "find": "Georgia,serif", "replace": "Arial,sans-serif"}
+          ],
+          "sources": []
+        }
+      ]
+    },
+    {
+      "unit": "intro paragraph b4",
+      "intent": "Expand the introduction with an additional paragraph",
+      "kind": "restyle",
+      "items": [
+        {
+          "thread": "c2",
+          "title": "Add paragraph to introduction",
+          "summary": "Insert new paragraph after b4 to elaborate on the proposal workflow",
+          "ops": [
+            {"op": "insert", "after": "b4", "html": "<p data-b=\"b4b\">Proposals capture both intent and version, ensuring every change is reviewed and understood before finalization.</p>"}
+          ],
+          "sources": []
+        }
+      ]
+    },
+    {
+      "unit": "list item paragraph b9",
+      "intent": "Translate the editing instruction text to French",
+      "kind": "restyle",
+      "items": [
+        {
+          "thread": "c3",
+          "title": "Translate text to French",
+          "summary": "Replace English instruction with accurate French translation",
+          "ops": [
+            {"op": "patch", "block": "b9", "find": "<strong>Edit or propose.</strong> Editors change a block directly, with a version check and a soft lock while someone has it open. Anyone with comment rights, including Claude, opens a proposal. One open proposal exists per comment thread: a follow-up comment revises it instead of creating a parallel one.", "replace": "<strong>Modifier ou proposer.</strong> Les éditeurs modifient un bloc directement, avec vérification de version et verrouillage temporaire tant que le bloc est ouvert. Toute personne disposant de droits de commentaire, y compris Claude, ouvre une proposition. Une seule proposition ouverte existe par fil de commentaire : un commentaire de suivi révise celle-ci au lieu d'en créer une parallèle."}
+          ],
+          "sources": []
+        }
+      ]
+    }
+  ]
+}
+``````json
+{
+  "type": "propose",
+  "reply": "I will update the document and title fonts to Arial, add a paragraph to the introduction, and translate the instruction text to French.",
+  "options": [],
+  "revisions": [
+    {
+      "unit": "style block b1",
+      "intent": "Change font family from Georgia,serif to Arial,sans-serif for the entire document",
+      "kind": "restyle",
+      "items": [
+        {
+          "thread": "c1",
+          "title": "Update fonts to Arial",
+          "summary": "Replace Georgia,serif with Arial,sans-serif in the CSS style block",
+          "ops": [
+            {"op": "patch", "block": "b1", "find": "Georgia,serif", "replace": "Arial,sans-serif"}
+          ],
+          "sources": []
+        }
+      ]
+    },
+    {
+      "unit": "intro paragraph b4",
+      "intent": "Expand the introduction with an additional paragraph",
+      "kind": "restyle",
+      "items": [
+        {
+          "thread": "c2",
+          "title": "Add paragraph to introduction",
+          "summary": "Insert new paragraph after b4 to elaborate on the proposal workflow",
+          "ops": [
+            {"op": "insert", "after": "b4", "html": "<p data-b=\"b4b\">Proposals capture both intent and version, ensuring every change is reviewed and understood before finalization.</p>"}
+          ],
+          "sources": []
+        }
+      ]
+    },
+    {
+      "unit": "list item paragraph b9",
+      "intent": "Translate the editing instruction text to French",
+      "kind": "restyle",
+      "items": [
+        {
+          "thread": "c3",
+          "title": "Translate text to French",
+          "summary": "Replace English instruction with accurate French translation",
+          "ops": [
+            {"op": "patch", "block": "b9", "find": "Edit or propose.", "replace": "Modifier ou proposer."}
+          ],
+          "sources": []
+        }
+      ]
+    }
+  ]
+}
+```

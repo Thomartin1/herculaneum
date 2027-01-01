@@ -31,7 +31,7 @@ async function world() {
   const app = await boot();
   const thomas = await app.signIn('thomas@example.com');
   const marie = await app.signIn('marie@example.com');
-  const varroToken = (await deviceSignIn(app.base, thomas, 'agent:Varro')).token;
+  const varroToken = (await deviceSignIn(app.base, thomas, 'agent:Atlas')).token;
   const varro = bearer(app.base, varroToken);
   const terminalToken = (await deviceSignIn(app.base, thomas, null)).token;
   const terminal = bearer(app.base, terminalToken);
@@ -47,9 +47,9 @@ test('a terminal asks to sign in as an agent only with a plain name; the person 
       const r = await deviceSignIn(w.base, w.thomas, scope);
       assert.equal(r.start.status, 400, scope);
     }
-    const ok = await deviceSignIn(w.base, w.thomas, 'agent:Varro');
-    assert.equal(ok.seen.scope, 'agent:Varro');
-    assert.equal((await w.varro('GET', '/api/me')).body.agent, 'Varro');
+    const ok = await deviceSignIn(w.base, w.thomas, 'agent:Atlas');
+    assert.equal(ok.seen.scope, 'agent:Atlas');
+    assert.equal((await w.varro('GET', '/api/me')).body.agent, 'Atlas');
     assert.equal((await w.terminal('GET', '/api/me')).body.agent, null);
   } finally { w.close(); }
 });
@@ -63,7 +63,7 @@ test('an agent reads, comments, replies, proposes and creates pages', async () =
     assert.equal((await w.varro('POST', `/api/docs/${w.page}/comments`, { body: 'More', threadId: c.body.comment.id })).status, 201);
     const p = await w.varro('POST', `/api/docs/${w.page}/proposals`, { intent: 'shorter', ops: [{ op: 'rewrite', html: '<p>one</p>' }] });
     assert.equal(p.status, 201);
-    const made = await w.varro('POST', '/api/docs', { title: 'By Varro', html: '<p>hi</p>' });
+    const made = await w.varro('POST', '/api/docs', { title: 'By Atlas', html: '<p>hi</p>' });
     assert.equal(made.status, 201);
     assert.equal(w.engine.roleOf(w.engine.doc(made.body.id), w.thomas.id), 'owner', 'the page belongs to the person the agent acts for');
   } finally { w.close(); }
@@ -122,7 +122,7 @@ test('an agent is refused accept, resolve, reopen, sharing, access, links, delet
 test('no bearer token approves: not an agent, not a person\'s pherc sign-in, not the local key; a browser session does', async () => {
   const w = await world();
   try {
-    const open = async () => (await w.varro('POST', `/api/docs/${w.page}/proposals`, { intent: 'by Varro', ops: [{ op: 'rewrite', html: '<p>proposed</p>' }] })).body.proposal;
+    const open = async () => (await w.varro('POST', `/api/docs/${w.page}/proposals`, { intent: 'by Atlas', ops: [{ op: 'rewrite', html: '<p>proposed</p>' }] })).body.proposal;
     const p = await open();
     for (const [who, call] of [['the agent that opened it', w.varro], ['a person\'s pherc sign-in', w.terminal], ['the local key', w.key]]) {
       const r = await call('POST', `/api/proposals/${p.id}/accept`, {});
@@ -145,7 +145,7 @@ test('rejecting from a terminal withdraws only a proposal you opened; an agent w
   const w = await world();
   try {
     const mine = (await w.thomas.post(`/api/docs/${w.page}/proposals`, { intent: 'from the browser', ops: [{ op: 'rewrite', html: '<p>a</p>' }] })).body.proposal;
-    const varros = (await w.varro('POST', `/api/docs/${w.page}/proposals`, { intent: 'from Varro', ops: [{ op: 'rewrite', html: '<p>b</p>' }] })).body.proposal;
+    const varros = (await w.varro('POST', `/api/docs/${w.page}/proposals`, { intent: 'from Atlas', ops: [{ op: 'rewrite', html: '<p>b</p>' }] })).body.proposal;
     assert.equal((await w.varro('POST', `/api/proposals/${mine.id}/reject`, {})).status, 403, 'a proposal the person opened in the browser is not the agent\'s');
     assert.equal((await w.varro('POST', `/api/proposals/${varros.id}/reject`, {})).status, 200);
     assert.equal(w.engine.proposal(varros.id).status, 'withdrawn');
@@ -161,16 +161,16 @@ test('rejecting from a terminal withdraws only a proposal you opened; an agent w
 test('comments, proposals and audit entries record the channel, taken from the sign-in and never from the request', async () => {
   const w = await world();
   try {
-    const spoof = { 'x-herc-channel': 'Varro', channel: 'browser' };
-    const viaBrowser = (await w.thomas.post(`/api/docs/${w.page}/comments`, { body: 'b', channel: 'Varro' })).body.comment;
+    const spoof = { 'x-herc-channel': 'Atlas', channel: 'browser' };
+    const viaBrowser = (await w.thomas.post(`/api/docs/${w.page}/comments`, { body: 'b', channel: 'Atlas' })).body.comment;
     const viaPherc = (await w.terminal('POST', `/api/docs/${w.page}/comments`, { body: 'p', ...spoof }, spoof)).body.comment;
     const viaAgent = (await w.varro('POST', `/api/docs/${w.page}/comments`, { body: 'a', ...spoof }, spoof)).body.comment;
-    assert.deepEqual([viaBrowser.channel, viaPherc.channel, viaAgent.channel], ['browser', 'pherc', 'Varro']);
+    assert.deepEqual([viaBrowser.channel, viaPherc.channel, viaAgent.channel], ['browser', 'pherc', 'Atlas']);
     const p = (await w.varro('POST', `/api/docs/${w.page}/proposals`, { intent: 'x', ops: [{ op: 'rewrite', html: '<p>z</p>' }] })).body.proposal;
-    assert.equal(w.engine.proposal(p.id).channel, 'Varro');
+    assert.equal(w.engine.proposal(p.id).channel, 'Atlas');
     const audit = (await w.thomas.get(`/api/docs/${w.page}/audit`)).body;
-    assert.deepEqual(audit.filter((a) => a.type === 'comment.add').map((a) => a.data.channel), ['browser', 'pherc', 'Varro']);
-    assert.equal(audit.find((a) => a.type === 'proposal.open').data.channel, 'Varro');
+    assert.deepEqual(audit.filter((a) => a.type === 'comment.add').map((a) => a.data.channel), ['browser', 'pherc', 'Atlas']);
+    assert.equal(audit.find((a) => a.type === 'proposal.open').data.channel, 'Atlas');
     assert.equal(audit.find((a) => a.type === 'doc.create').data.channel, 'browser');
     assert.equal(w.engine.verify(w.page).ok, true, 'the audit chain still verifies');
   } finally { w.close(); }
@@ -183,14 +183,14 @@ test('pherc login --agent: the person approves a named agent, and the terminal t
   try {
     const bad = await herc('login', '--agent', 'browser').done;
     assert.notEqual(bad.code, 0); assert.match(bad.out, /agent name/);
-    const l = herc('login', '--agent', 'Varro');
+    const l = herc('login', '--agent', 'Atlas');
     for (let i = 0; i < 200 && !/code (\w+)/.test(l.text()); i++) await new Promise((r) => setTimeout(r, 30));
     const code = /code (\w+)/.exec(l.text())[1];
-    assert.equal((await w.thomas.get(`/api/auth/device?user_code=${code}`)).body.scope, 'agent:Varro');
+    assert.equal((await w.thomas.get(`/api/auth/device?user_code=${code}`)).body.scope, 'agent:Atlas');
     assert.equal((await w.thomas.post('/api/auth/device/approve', { userCode: code })).status, 200);
-    const done = await l.done; assert.equal(done.code, 0, done.out); assert.match(done.out, /Varro \(agent token\)/);
-    assert.match((await herc('whoami').done).out, /"agent": "Varro"/);
-    const file = path.join(dir, 'page.html'); fs.writeFileSync(file, '<p>from Varro</p>');
+    const done = await l.done; assert.equal(done.code, 0, done.out); assert.match(done.out, /Atlas \(agent token\)/);
+    assert.match((await herc('whoami').done).out, /"agent": "Atlas"/);
+    const file = path.join(dir, 'page.html'); fs.writeFileSync(file, '<p>from Atlas</p>');
     const pushed = await herc('push', file).done; assert.equal(pushed.code, 0, pushed.out);
     const id = JSON.parse(pushed.out).id;
     assert.equal(w.engine.doc(id).members[w.thomas.id].role, 'owner');
@@ -264,7 +264,7 @@ test('two requests at once keep their own channel: a slow body on one does not r
       }, 50);
     });
     const out = await slow;
-    assert.equal(out.comment.channel, 'Varro');
+    assert.equal(out.comment.channel, 'Atlas');
     const all = (await w.thomas.get(`/api/docs/${w.page}/comments`)).body;
     assert.equal(all.find((c) => c.body.startsWith('quick')).channel, 'browser');
   } finally { w.close(); }
@@ -292,19 +292,19 @@ test('an agent revises a thread\'s open proposal only when it opened it itself',
     const t1 = (await w.thomas.post(`/api/docs/${w.page}/comments`, { body: 'first thread' })).body.comment.id;
     const t2 = (await w.thomas.post(`/api/docs/${w.page}/comments`, { body: 'second thread' })).body.comment.id;
     const mine = (await w.thomas.post(`/api/docs/${w.page}/proposals`, { threadId: t1, intent: 'mine', ops: [{ op: 'rewrite', html: '<p>a</p>' }] })).body.proposal;
-    const ownRevision = await w.varro('POST', `/api/docs/${w.page}/proposals`, { threadId: t2, intent: 'Varro first', ops: [{ op: 'rewrite', html: '<p>b</p>' }] });
+    const ownRevision = await w.varro('POST', `/api/docs/${w.page}/proposals`, { threadId: t2, intent: 'Atlas first', ops: [{ op: 'rewrite', html: '<p>b</p>' }] });
     assert.equal(ownRevision.status, 201);
-    const again = await w.varro('POST', `/api/docs/${w.page}/proposals`, { threadId: t2, intent: 'Varro again', ops: [{ op: 'rewrite', html: '<p>c</p>' }] });
+    const again = await w.varro('POST', `/api/docs/${w.page}/proposals`, { threadId: t2, intent: 'Atlas again', ops: [{ op: 'rewrite', html: '<p>c</p>' }] });
     assert.equal(again.status, 201); assert.equal(w.engine.proposal(ownRevision.body.proposal.id).version, 2);
     const refused = await w.varro('POST', `/api/docs/${w.page}/proposals`, { threadId: t1, intent: 'amend', ops: [{ op: 'rewrite', html: '<p>z</p>' }] });
     assert.equal(refused.status, 403);
     assert.equal(w.engine.proposal(mine.id).version, 1); assert.equal(w.engine.proposal(mine.id).intent, 'mine');
     // Agent names are chosen by each person: another person's agent with the same name is still somebody else's.
     await w.thomas.post(`/api/docs/${w.page}/members`, { user: 'marie@example.com', role: 'commenter' });
-    const marieVarro = bearer(w.base, (await deviceSignIn(w.base, w.marie, 'agent:Varro')).token);
+    const marieAtlas = bearer(w.base, (await deviceSignIn(w.base, w.marie, 'agent:Atlas')).token);
     const t3 = (await w.thomas.post(`/api/docs/${w.page}/comments`, { body: 'third thread' })).body.comment.id;
-    assert.equal((await marieVarro('POST', `/api/docs/${w.page}/proposals`, { threadId: t3, intent: 'Marie\'s Varro', ops: [{ op: 'rewrite', html: '<p>m</p>' }] })).status, 201);
-    assert.equal((await w.varro('POST', `/api/docs/${w.page}/proposals`, { threadId: t3, intent: 'Thomas\'s Varro', ops: [{ op: 'rewrite', html: '<p>t</p>' }] })).status, 403);
+    assert.equal((await marieAtlas('POST', `/api/docs/${w.page}/proposals`, { threadId: t3, intent: 'Marie\'s Atlas', ops: [{ op: 'rewrite', html: '<p>m</p>' }] })).status, 201);
+    assert.equal((await w.varro('POST', `/api/docs/${w.page}/proposals`, { threadId: t3, intent: 'Thomas\'s Atlas', ops: [{ op: 'rewrite', html: '<p>t</p>' }] })).status, 403);
   } finally { w.close(); }
 });
 
@@ -339,7 +339,7 @@ test('an agent session and a terminal session cannot accept or decline a workspa
     const thomas = await app.signIn('thomas@example.com'); const marie = await app.signIn('marie@example.com');
     const team = (await marie.post('/api/workspaces', { name: 'Marie crew' })).body.id;
     await marie.post(`/api/workspaces/${team}/members`, { user: 'thomas@example.com', role: 'member' });
-    const varro = bearer(app.base, (await deviceSignIn(app.base, thomas, 'agent:Varro')).token);
+    const varro = bearer(app.base, (await deviceSignIn(app.base, thomas, 'agent:Atlas')).token);
     const terminal = bearer(app.base, (await deviceSignIn(app.base, thomas, null)).token);
     for (const who of [varro, terminal]) for (const verb of ['accept', 'decline']) {
       assert.equal((await who('POST', `/api/workspaces/invitations/${verb}`, { workspace: team })).status, 403, verb);

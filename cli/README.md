@@ -15,7 +15,7 @@ npx pherc login https://<the address you were given>
 ### Sign in an agent
 
 ```
-pherc login https://<the address you were given> --agent Varro
+pherc login https://<the address you were given> --agent Atlas
 ```
 
 The person the agent works for approves the code in the browser; the approval page names the agent and lists what it may do. The agent may read, comment, reply, propose (`push --propose` included) and create pages. `pherc push` to an existing page applies directly only while nobody else can see that page; otherwise it becomes a proposal and prints its number. An agent cannot accept or reject proposals, resolve comments, share, delete or approve other sign-ins. This terminal then acts as the agent, with an agent token, until it ends or `pherc logout` revokes it.

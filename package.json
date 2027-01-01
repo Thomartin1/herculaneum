@@ -23,20 +23,20 @@
     "node": ">=24.7"
   },
   "dependencies": {
+    "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
     "better-auth": "^1.7.31",
     "nodemailer": "^11.1.0",
     "parse5": "^8.1.1",
+    "quickjs-emscripten-core": "0.32.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
     "@number-flow/react": "0.6.2",
     "esbuild": "0.28.2",
     "jose": "^6.3.1",
     "linkedom": "0.18.15",
     "motion": "15.0.3",
     "playwright-core": "1.66.1",
-    "quickjs-emscripten-core": "0.32.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

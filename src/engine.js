@@ -20,6 +20,8 @@ import { SqliteStore, auditHash, AUDIT_GENESIS } from './store.js';
 import { inverseOps, withAlt, withoutAlt } from './revert.js';
 import { parseDoc, serializeDoc, assignIds, indexBlocks, walk, textOf, getAttr } from './blocks.js';
 import { touchesActive, activeChanges } from './active.js';
+import { PUBLIC_ERROR_REPLY } from './varro/provider.js';
+import { VARRO_ID, isVarroName, varroAllowed } from './varro/switch.js';
 
 export const ROLE_RANK = { viewer: 0, commenter: 1, editor: 2, owner: 3 };
 const DEFAULT_POLICY = { editorsCanStructure: true, smallMaxBlocks: 3, autoAcceptKinds: [], kindRules: {} };
@@ -200,6 +202,7 @@ export class Engine {
   }
 
   addMember(docId, user, role, { agent = false, by = 'system' } = {}) {
+    if (isVarroName(user)) throw new OpError('invalid', 'the name varro is reserved for the built-in agent');
     const doc = this._doc(docId);
     this._tx(() => {
       doc.members[user] = { role, agent };
@@ -218,6 +221,7 @@ export class Engine {
   setMember(docId, user, role, { agent = false, by }) {
     const doc = this._doc(docId);
     if (this._role(doc, by) !== 'owner') return { ok: false, reason: 'forbidden' };
+    if (isVarroName(user)) return { ok: false, reason: 'invalid', message: 'the name varro is reserved for the built-in agent' };
     if (!Object.hasOwn(ROLE_RANK, role) || !user) return { ok: false, reason: 'invalid', message: 'a person and a valid role are required' };
     if (role !== 'owner' && this._isLastOwner(doc, user)) return { ok: false, reason: 'last-owner', message: 'a document needs at least one owner' };
     const isNew = !doc.members[user];
@@ -413,6 +417,8 @@ export class Engine {
 
   /** The stronger of the person's own role and the role everyone in the document's workspace has. Agents only ever have their own. */
   _role(doc, user) {
+    // Varro is no member row: it holds the commenter role on every page where its workspace turned it on and the owner has not turned it off.
+    if (user === VARRO_ID) return varroAllowed(this.store, doc) ? 'commenter' : null;
     const own = doc.members[user] ?? null;
     const company = this.companyAccess && !own?.agent ? doc.props?.company : null;
     if (!company || (own && ROLE_RANK[own.role] >= ROLE_RANK[company])) return own?.role ?? null;
@@ -420,7 +426,15 @@ export class Engine {
     return u && u.kind === 'human' && !u.erased_at && !user.includes(':') && this.store.workspaceRole(doc.workspaceId, user) ? company : own?.role ?? null;
   }
   roleOf(doc, user) { return this._role(doc, user); }
-  _isAgent(doc, user) { return !!doc.members[user]?.agent; }
+  _isAgent(doc, user) { return user === VARRO_ID || !!doc.members[user]?.agent; }
+  /** I12: whether Varro may be called on this page (its workspace has it on and the owner did not keep the page out). */
+  varroAllowed(doc) { return varroAllowed(this.store, doc); }
+  /** Whether Varro may still work for `user` on this page: the switch and the page's setting, and the person's own right to comment. */
+  varroMay(docId, user) {
+    // Read from the store, not the cache: `admin varro page-off` and a member change are written by another process.
+    const doc = this.store.isHidden(docId) ? null : this.store.loadDoc(docId); // a deleted page is out too
+    return !!doc && this.varroAllowed(doc) && this._atLeast(doc, user, 'commenter');
+  }
   _atLeast(doc, user, role) { const r = this._role(doc, user); return r !== null && ROLE_RANK[r] >= ROLE_RANK[role]; }
 
   // ---------- soft locks (a person has this block open) ----------
@@ -646,8 +660,28 @@ export class Engine {
   }
 
   // ---------- proposals ----------
-  propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops, unit = null, items = null }) {
-    return this._propose({ docId, author, requester, threadId, kind, intent, ops, unit, items }, false);
+  /** `autoAccept: false` keeps a proposal open even where the page's policy would accept its kind at once (Varro never applies in phase 1). */
+  propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops, unit = null, items = null, autoAccept = true }) {
+    return this._propose({ docId, author, requester, threadId, kind, intent, ops, unit, items, autoAccept }, false);
+  }
+
+  /** What `propose` would refuse for these items, found without proposing, so that a refusal can be handed back to the model: the shape, the kind and every combination of items against the head. */
+  dryRunProposal({ docId, kind = null, unit = null, items }) {
+    const doc = this._doc(docId);
+    try {
+      if (typeof unit !== 'string' || !unit.trim() || unit.length > 120) throw new OpError('invalid', 'a revision with items needs a unit: the part of the page it covers, in a few words');
+      const shaped = this._shapeItems(doc, items);
+      const ops = shaped.flatMap((i) => i.ops);
+      validateShape(ops);
+      const bad = this._kindViolation(doc, kind, ops);
+      if (bad) return { ok: false, message: bad };
+      const p = { ops: withExpectations(ops, doc), items: shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length })) };
+      const broken = this._combinationsApply(doc, p, this._withOps(p));
+      return broken ? { ok: false, message: broken } : { ok: true, before: doc.html, after: this._apply(doc, p, p.ops, { checkExpect: false }).state.html };
+    } catch (e) {
+      if (e instanceof OpError) return { ok: false, message: e.message };
+      throw e;
+    }
   }
 
   // ---------- items: one comment, its words, its edits ----------
@@ -738,7 +772,7 @@ export class Engine {
     try { return sha256(JSON.stringify(this._apply(doc, p, p.ops, { checkExpect: false }).changes.map((c) => [c.block, c.before, c.after]))); } catch { return null; }
   }
 
-  _propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops, unit = null, items = null }, trusted) {
+  _propose({ docId, author, requester = author, threadId = null, kind = null, intent, ops, unit = null, items = null, autoAccept = true }, trusted) {
     const doc = this._doc(docId);
     if (!this._atLeast(doc, author, 'commenter')) return { ok: false, reason: 'forbidden' };
     let shaped = null;
@@ -791,7 +825,7 @@ export class Engine {
     this._linkThread(p);
     this._emit('proposal:opened', { docId, proposalId: p.id });
     const warn = this._overlapWarnings(p);
-    if (kind && doc.policy.autoAcceptKinds.includes(kind) && !warn.length && !this._touchesActive(doc, p, p.ops)) {
+    if (autoAccept && kind && doc.policy.autoAcceptKinds.includes(kind) && !warn.length && !this._touchesActive(doc, p, p.ops)) {
       const r = this.accept(p.id, 'system:auto', { _auto: true });
       if (r.ok) return { ok: true, proposal: this.proposal(p.id), autoAccepted: true, warnings: [] };
     }
@@ -833,7 +867,7 @@ export class Engine {
     this._tx(() => {
       p.history.push({ kind: 'revise', version: p.version, ops: p.ops, ...(p.items ? { items: p.items, unit: p.unit } : {}), intent: p.intent, by: author, at: this.now() });
       p.ops = next;
-      if (shaped) { p.items = nextItems; if (unit) p.unit = unit.trim(); }
+      if (shaped) { if (p.items) this.store.keepVarroItems?.(p.id, nextItems.map((n) => p.items.findIndex((o) => o.threadId === n.threadId))); p.items = nextItems; if (unit) p.unit = unit.trim(); }
       if (intent) p.intent = p.intent === intent ? p.intent : `${p.intent}\n→ ${intent}`;
       p.baseRev = doc.rev;
       p.version += 1;
@@ -1045,7 +1079,7 @@ export class Engine {
       if (!(e instanceof OpError)) throw e;
       const f = this.freshness(proposalId);
       this._emit('proposal:stale', { docId: p.docId, proposalId: p.id, ...f });
-      if (this.autoRefresh && this.regenerator && !p.trusted) this._track(() => this.refresh(proposalId));
+      if (this.autoRefresh && this._canRefresh(p)) this._track(() => this.refresh(proposalId));
       return { ok: false, reason: 'stale', ...f };
     }
     if (p.expansion) {
@@ -1086,13 +1120,16 @@ export class Engine {
   }
 
   /** After ANY new revision, open proposals it invalidated are refreshed right away, so a reviewer never meets a dead diff. */
+  /** A regenerator may say which proposals it serves (`handles`): Varro's are refreshed by Varro, and under its own cap. */
+  _canRefresh(p) { return !!this.regenerator && !p.trusted && this.regenerator.handles?.(p) !== false; }
+
   _refreshStale(doc, exceptId = null) {
     for (const q of this.listProposals(doc.id)) {
       if (q.id === exceptId) continue;
       const f = this.freshness(q.id);
       if (f.clean) continue;
       this._emit('proposal:stale', { docId: doc.id, proposalId: q.id, ...f });
-      if (this.autoRefresh && this.regenerator && !q.trusted) this._track(() => this.refresh(q.id));
+      if (this.autoRefresh && this._canRefresh(q)) this._track(() => this.refresh(q.id));
     }
   }
 
@@ -1121,7 +1158,7 @@ export class Engine {
     let doc = this._doc(p.docId);
     if (p.status !== 'open') return { ok: false, reason: 'closed' };
     if (p.trusted) return { ok: false, reason: 'not-refreshable' };
-    if (!this.regenerator) return { ok: false, reason: 'no-regenerator' };
+    if (!this.regenerator || this.regenerator.handles?.(p) === false) return { ok: false, reason: 'no-regenerator' };
     if (this.freshness(proposalId).clean) return { ok: true, unchanged: true };
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const seenRev = doc.rev;
@@ -1198,7 +1235,7 @@ export class Engine {
       }
       this._tx(() => {
         p.history.push({ kind: 'refresh', version: p.version, ops: p.ops, ...(p.items ? { items: p.items } : {}), fromRev: p.baseRev, toRev: seenRev, at: this.now() });
-        if (nextItems) p.items = nextItems;
+        if (nextItems) { this.store.keepVarroItems?.(p.id, nextItems.map((n) => p.items.findIndex((o) => o.threadId === n.threadId))); p.items = nextItems; }
         p.ops = ops; p.baseRev = seenRev; p.version += 1; delete p.refreshError;
         const ex = this._expansion(doc, p);
         if (ex) p.expansion = ex; else delete p.expansion;
@@ -1348,13 +1385,26 @@ export class Engine {
     return threads;
   }
 
+  /** Varro's waiting mark on a thread (3.4): set when it asks, cleared when a person's reply resumes it or 14 days pass. `asked` counts its questions. */
+  setAwaiting(threadId, awaiting, { asked = null } = {}) {
+    const root = this.store.getComment(threadId);
+    if (!root || root.id !== root.threadId) return false;
+    if (awaiting) root.awaiting = awaiting; else delete root.awaiting;
+    if (asked != null) root.varroAsked = asked;
+    this.store.saveComment(root);
+    return true;
+  }
+
   /** Comments on a block, including ones whose block was split or merged into it. */
   commentsFor(docId, blockId) {
     return this.listComments(docId).filter((t) => t.anchor?.blockId === blockId || t.anchorState.blockId === blockId);
   }
 
   _maybeRespond(doc, c) {
-    if (!this.commentResponder || this._isAgent(doc, c.author)) return;
+    if (this._isAgent(doc, c.author)) return;
+    // Varro, the built-in agent, answers first: a tag, a reply to its question, or a reply where it has a proposal open.
+    if (this.varro?.wants(doc, c)) { this._track(() => this.varro.request(doc.id, c.id)); return; }
+    if (!this.commentResponder) return;
     const root = c.threadId === c.id ? c : this.store.getComment(c.threadId);
     const members = Object.entries(doc.members).filter(([, m]) => m.agent).map(([id]) => id);
     let agent = c.mentions.map((m) => members.find((id) => id.toLowerCase() === m.toLowerCase())).find(Boolean);
@@ -1381,7 +1431,7 @@ export class Engine {
         doc: { id: doc.id, title: doc.title, rev: doc.rev, html: doc.html }, thread: thread.map((x) => ({ id: x.id, author: x.author, body: x.body })),
         comment: { id: c.id, author: c.author, body: c.body }, anchor: root.anchor, block, agent, openRevisions: revisions, openProposal: open && { id: open.id, unit: open.unit, intent: open.intent, items: open.items && this._withOps(open), ops: open.ops },
       });
-    } catch (e) { say(`I couldn't work on this: ${String(e.message ?? e).slice(0, 200)}`); return; }
+    } catch (e) { console.error(`varro: the comment responder failed: ${String(e?.message ?? e).slice(0, 200)}`); say(PUBLIC_ERROR_REPLY); return; } // a provider's own words never reach a thread
     if (out?.ops || out?.items) {
       let r;
       const items = out.items?.map((it) => ({ threadId: root.id, ...it }));

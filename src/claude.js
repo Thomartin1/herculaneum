@@ -1,4 +1,6 @@
-// Claude-backed hooks. The calls are NOT exercised by the test suite (they need an API key); the engine validates whatever
+import { anthropicProvider } from './varro/anthropic.js';
+
+// Claude-backed hooks. The tests drive them with a stand-in for the network, never a real key; the engine validates whatever
 // comes back, so a bad answer degrades to "refresh failed" or a plain comment, never to a bad edit.
 
 // Every op shown here starts its own line and is one whole op, as JSON: test/claude.test.js runs each through
@@ -45,21 +47,18 @@ At most 6 items in a revision; with more comments, write several revisions.
 Never claim an edit is applied: it is only a proposal. Do not touch blocks that are unrelated to the request.
 ${OPS}`;
 
-async function ask({ apiKey, model, fetchImpl, system, payload, maxTokens = 3000 }) {
-  const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: JSON.stringify(payload) }] }),
+// Both hooks call Anthropic through the provider interface of src/varro/, and only the first "{" to the last "}" of the answer is read.
+async function ask({ provider, model, system, payload, maxTokens = 3000 }) {
+  const out = await provider.complete({
+    model, system, messages: [{ role: 'user', content: JSON.stringify(payload) }], maxTokens, timeoutMs: 120_000,
+    schema: { name: 'answer', schema: { type: 'object' } },
   });
-  if (!res.ok) throw new Error(`Anthropic API ${res.status}`);
-  const body = await res.json();
-  const text = body.content?.map((c) => c.text ?? '').join('') ?? '';
-  return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  return out.json;
 }
 
 const cfg = ({ apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.HERC_MODEL ?? 'claude-sonnet-5-5', fetchImpl = fetch } = {}) => {
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set');
-  return { apiKey, model, fetchImpl };
+  return { provider: anthropicProvider({ apiKey, fetchImpl }), model };
 };
 
 export function claudeRegenerator(opts) {

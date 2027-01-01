@@ -13,7 +13,7 @@ const STACK_BYTES = 512 * 1024;
 const BROWSER_NAMES = [
   'document', 'navigator', 'location', 'history', 'screen', 'localStorage', 'sessionStorage', 'performance', 'crypto', 'console', 'visualViewport',
   'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback',
-  'queueMicrotask', 'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'BroadcastChannel', 'MessageChannel', 'postMessage',
+  'queueMicrotask', 'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'RTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate', 'Worker', 'SharedWorker', 'BroadcastChannel', 'MessageChannel', 'postMessage',
   'getComputedStyle', 'matchMedia', 'scrollTo', 'scrollBy', 'scroll', 'alert', 'confirm', 'prompt', 'print', 'open', 'close', 'focus', 'blur', 'stop',
   'atob', 'btoa', 'structuredClone', 'TextEncoder', 'TextDecoder', 'URL', 'URLSearchParams', 'Blob', 'File', 'FileReader', 'FormData', 'Headers', 'Request', 'Response',
   'AbortController', 'AbortSignal', 'Event', 'CustomEvent', 'EventTarget', 'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'TouchEvent', 'WheelEvent', 'InputEvent', 'FocusEvent',

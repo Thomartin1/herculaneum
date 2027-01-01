@@ -251,7 +251,7 @@ export class Pipeline {
           if (!f.ok) v = { ok: false, error: f.error };
           else { answer = f.answer; rendered = new Set(f.drawn.map((d) => d.html)); }
         }
-        v ??= await validateEditorAnswer({ engine: this.engine, docId: job.docId, answer, threads, requests, rendered });
+        v ??= await validateEditorAnswer({ engine: this.engine, docId: job.docId, answer, threads, requests, rendered, scriptThreads: items.filter((i) => i.triage.needsScript).map((i) => i.threadId) });
         h.ledger.settleTrace(res.traceId, { verdict: v.ok ? 'valid' : `refused: ${v.error}`.slice(0, 300) });
         if (v.ok) return { ok: true, answer: v.answer };
         lastError = v.error;

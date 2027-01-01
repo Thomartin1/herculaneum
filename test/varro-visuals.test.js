@@ -232,7 +232,7 @@ test('a chart that lacks numbers asks only its own request; another request in t
   ] }) });
   const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro draw a bar chart of revenue: Q1 = 10', blockId: v.block('Revenue') });
   const b = v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: '@varro shorten this', blockId: v.block('Revenue') });
-  await v.engine.settle();
+  await v.press('bob'); await v.service.idle();
   assert.match(v.said(a.comment.id).join('|'), /won't invent/);
   assert.doesNotMatch(v.said(b.comment.id).join('|'), /won't invent/);
   const [p] = v.engine.listProposals(v.doc.id);
@@ -252,7 +252,7 @@ test('two requests that each lack numbers are both asked, even when the second i
   const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro draw a bar chart of revenue: Q1 = 10', blockId: v.block('Revenue') });
   const b = v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: '@varro draw a bar chart of revenue: Q1 = 10, Q2 = 14, Q3 = 20', blockId: v.block('Revenue') });
   const c = v.engine.addComment({ docId: v.doc.id, user: 'ana', body: '@varro shorten this', blockId: v.block('Revenue') });
-  await v.engine.settle();
+  await v.press('bob'); await v.service.idle();
   assert.match(v.said(a.comment.id).join('|'), /won't invent/);
   assert.match(v.said(b.comment.id).join('|'), /won't invent/);
   assert.equal(v.engine.listProposals(v.doc.id).filter((p) => p.requester === 'ana').length, 1, JSON.stringify([refusals(v), v.said(c.comment.id), v.store.db.prepare('select step,outcome,verdict from varro_trace').all()]));

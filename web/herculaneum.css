@@ -26,7 +26,9 @@ main{padding:16px;max-width:900px;margin:auto}
 main.narrow{max-width:360px;margin-top:12vh}main.mid{max-width:420px}main.front{max-width:640px}
 a{color:var(--link)}
 small{color:var(--muted);font-size:smaller}
-.split{display:grid;grid-template-columns:minmax(0,1fr) var(--aside-w);gap:12px;padding:12px;box-sizing:border-box;height:calc(100vh - var(--head-h))}
+/* Focus mode's spring takes --aside-w a few pixels below 0px before it rests there. A negative track makes the whole column list invalid: until the
+   spring rests, the panel would drop into a second row and the document would be drawn full width and under half as tall. So the track stops at 0px. */
+.split{display:grid;grid-template-columns:minmax(0,1fr) max(0px,var(--aside-w));gap:12px;padding:12px;box-sizing:border-box;height:calc(100vh - var(--head-h))}
 .split .stage{border:1px solid var(--line);border-radius:var(--r-card);overflow:hidden}
 .stage{display:flex;flex-direction:column;min-width:0}.stage.full{height:calc(100vh - var(--head-h))}
 /* The read-only link page is a column exactly as tall as the screen, and its stage takes what the header and footer leave. Both wrap on a phone

@@ -8,13 +8,13 @@ import { Page } from './page.js';
 import { EDIT_SYSTEM, EDIT_VERSION, REPAIR, TOOL_BUDGET_SPENT, TRIAGE_SYSTEM, TRIAGE_VERSION } from './prompts.js';
 import { PUBLIC_ERROR_REPLY, ProviderError } from './provider.js';
 import { cleanReply, withOptions } from './reply.js';
-import { EDITOR, TRIAGE, issuesOf, jsonSchemaOf } from './schemas.js';
+import { WIRE_EDITOR, TRIAGE, issuesOf, jsonSchemaOf, fromWire } from './schemas.js';
 import { VARRO_ID } from './switch.js';
 import { createTools } from './tools.js';
 import { validateEditorAnswer } from './validator.js';
 
 export const STEPS = ['gate', 'context', 'triage', 'research', 'edit', 'validate', 'policy', 'output'];
-export const LIMITS = { questionsPerThread: 2, editAttempts: 3, toolCalls: 8, inputTokens: 32_000, callMs: 60_000, editCallMs: 120_000, requestMs: 180_000, editTokens: 8000, waitDays: 14 };
+export const LIMITS = { questionsPerThread: 2, editAttempts: 3, toolCalls: 8, inputTokens: 32_000, callMs: 60_000, editCallMs: 120_000, requestMs: 180_000, editTokens: 4000, waitDays: 14 };
 
 export const TEXT = {
   cannotEdit: "I couldn't turn that into a valid edit.",
@@ -183,7 +183,7 @@ export class Pipeline {
           res = await first.req.complete({
             step, promptVersion: EDIT_VERSION, model: attempts[n].model, reasoning: attempts[n].reasoning, system: EDIT_SYSTEM, messages, shares,
             tools: tools.list().map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema })),
-            schema: jsonSchemaOf('edit', EDITOR, { strict: false }), maxTokens: LIMITS.editTokens, timeoutMs: LIMITS.editCallMs, cacheKey: `varro:${job.docId}`,
+            schema: jsonSchemaOf('edit', WIRE_EDITOR), maxTokens: LIMITS.editTokens, timeoutMs: LIMITS.editCallMs, cacheKey: `varro:${job.docId}`,
           });
         } catch (e) {
           if (e instanceof ProviderError && e.kind === 'bad-output') { res = null; lastError = 'your answer was not valid JSON'; break; }
@@ -198,7 +198,7 @@ export class Pipeline {
         }
       }
       if (res) {
-        const v = await validateEditorAnswer({ engine: this.engine, docId: job.docId, answer: res.json, threads });
+        const v = await validateEditorAnswer({ engine: this.engine, docId: job.docId, answer: fromWire(res.json), threads });
         h.ledger.settleTrace(res.traceId, { verdict: v.ok ? 'valid' : `refused: ${v.error}`.slice(0, 300) });
         if (v.ok) return { ok: true, answer: v.answer };
         lastError = v.error;

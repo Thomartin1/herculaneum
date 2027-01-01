@@ -147,3 +147,11 @@ test('Mistral: an edit answer wrapped in fences and repeated is read from its fi
   const none = recorder(reply({ choices: [{ message: { content: 'I cannot do that.' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
   await assert.rejects(mistralProvider({ apiKey: KEY, fetchImpl: none.fetchImpl }).complete({ ...REQ, tools: undefined }), { kind: 'bad-output' });
 });
+
+// Intent: an answer cut at the token cap is billed and refused as bad-output; the first-object reading must not invent an object from half of one.
+test('Mistral: an edit answer cut off inside its object at the token cap is refused with its usage kept', async () => {
+  const text = fs.readFileSync(new URL('./fixtures/varro-mistral-edit-fenced-twice.txt', import.meta.url), 'utf8');
+  const cut = text.slice(0, text.indexOf('"revisions"') + 40);
+  const { fetchImpl } = recorder(reply({ choices: [{ message: { content: cut }, finish_reason: 'length' }], usage: { prompt_tokens: 7440, completion_tokens: 4000 } }));
+  await assert.rejects(mistralProvider({ apiKey: KEY, fetchImpl }).complete({ ...REQ, tools: undefined, maxTokens: 4000 }), (e) => e.kind === 'bad-output' && e.usage?.out === 4000);
+});

@@ -38,7 +38,7 @@ export function stylesheet(ref, spec, theme, width) {
   rule(`${S} svg`, `display:block;width:100%;max-width:${Math.ceil(width)}px;height:auto;margin:0 auto`);
   rule(`${S} figcaption`, `margin-top:.5em;color:${theme.ink};${mono}`);
   rule(`${S} .hv-pausebox`, 'opacity:0;width:1px;height:1px;margin:0');
-  rule(`${S} .hv-pause`, `display:inline-block;margin:.5em 0;padding:.25em .7em;border:1px solid ${theme.muted};border-radius:4px;color:${theme.ink};cursor:pointer;${mono}`);
+  rule(`${S} .hv-pause`, `display:inline-block;margin:.5em 4px;padding:.25em .7em;border:1px solid ${theme.muted};border-radius:4px;color:${theme.ink};cursor:pointer;${mono}`);
   rule(`${S} .hv-pausebox:focus-visible ~ .hv-pause`, `outline:2px solid ${theme.edge};outline-offset:2px`);
   rule(`${S} .hv-pausebox:not(:checked) ~ .hv-pause .hv-on`, 'display:none');
   rule(`${S} .hv-pausebox:checked ~ .hv-pause .hv-off`, 'display:none');
@@ -109,6 +109,6 @@ export async function drawFigure({ ref, spec, page, renderer = render }) {
   const pause = spec.steps ? `<input type="checkbox" class="hv-pausebox" id="${prefix}pause"><label class="hv-pause" for="${prefix}pause"><span class="hv-off">Pause</span><span class="hv-on">Paused: press to play</span></label>` : '';
   const text = spec.family === 'chart' ? tableHtml(tableOf(spec)) : `<ul>${outlineOf(spec).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
   const json = JSON.stringify(spec);
-  const html = `<figure class="hv" data-herc-visual="${ref}" data-herc-kind="${spec.kind}" data-herc-spec="${esc(json)}"><style>${stylesheet(ref, spec, theme, Math.min(vw, 720))}</style>${pause}${serializeOuter(svg)}<figcaption>${esc(cap)}</figcaption>${steps}<details><summary>${spec.family === 'chart' ? 'Data table' : 'As text'}</summary>${text}</details></figure>`;
+  const html = `<figure class="hv" style="contain:paint" data-herc-visual="${ref}" data-herc-kind="${spec.kind}" data-herc-spec="${esc(json)}"><style>${stylesheet(ref, spec, theme, Math.min(vw, 720))}</style>${pause}${serializeOuter(svg)}<figcaption>${esc(cap)}</figcaption>${steps}<details><summary>${spec.family === 'chart' ? 'Data table' : 'As text'}</summary>${text}</details></figure>`;
   return { ok: true, html, theme: { panel: theme.panel, dark: theme.dark } };
 }

@@ -14,7 +14,7 @@ const ANIM = /^(animation|transition)/;
 
 // What a scoped stylesheet may set: layout and text of a figure, and the animation of a visual.
 const PROPS = new Set(`margin margin-top margin-bottom margin-left margin-right padding padding-top padding-bottom padding-left padding-right background border border-radius color font
-  display width max-width height opacity overflow cursor outline outline-offset text-align font-weight border-collapse list-style font-size line-height
+  display width max-width height opacity cursor outline outline-offset text-align font-weight border-collapse list-style font-size line-height
   animation animation-play-state`.split(/\s+/));
 
 export const words = (s) => String(s).replace(/\s+/g, ' ').trim();
@@ -22,6 +22,9 @@ const kids = (n) => n.childNodes ?? [];
 const attrOf = (n, k) => n.attrs?.find((a) => a.name === k)?.value;
 const isEl = (n) => typeof n.tagName === 'string';
 function* walk(n) { yield n; for (const c of kids(n)) yield* walk(c); if (n.content) yield* walk(n.content); }
+
+// The server's one style on the figure: paint containment clips whatever a figure's rules draw (outline, overflowing child) to its own box; `contain` is not an allowed property, so no rule can undo it.
+const CONTAIN = /^\s*contain\s*:\s*paint\s*;?\s*$/i;
 
 /** A figure's name is put in selectors and ids: it is a short lowercase word or nothing is built from it. */
 export const REF = /^[a-z][a-z0-9-]{0,23}$/;
@@ -77,6 +80,11 @@ export function cssProblem(css, ref) {
       if (!PROPS.has(name)) return `the property ${name.slice(0, 30)} is not allowed`;
       if (ANIM.test(name) && !motion) return 'motion outside the no-preference query';
       if (/@|url\(|image-set|var\(/i.test(value)) return `a value that reaches outside (${name})`;
+      if (name === 'display' && !/^\s*(block|inline-block|none)\s*$/i.test(value)) return 'a display value a figure may not use';
+      // Up to 4px: the pause label's 2px focus ring with its 2px offset, inside the figure's paint containment.
+      if (name === 'outline' && !/^\s*(?:(\d*\.?\d+)px)?(?:\s+(?:solid|dashed|dotted|none))?(?:\s+(?:#[0-9a-f]{3,8}|[a-z]+))?\s*$/i.test(value)) return 'an outline a figure may not draw';
+      if (name === 'outline' && Number(/(\d*\.?\d+)px/.exec(value)?.[1] ?? 0) > 4) return 'an outline wider than the focus ring';
+      if (name === 'outline-offset' && !(/^\s*(\d*\.?\d+)px\s*$/.test(value) && parseFloat(value) <= 4)) return 'an outline offset wider than the focus ring';
       if (name.startsWith('margin') && !value.trim().split(/\s+/).every((v) => v === 'auto' || /^\d*\.?\d+(px|em|rem|%)?$/.test(v))) return 'a margin that is not a plain non-negative length';
     }
     return null;
@@ -91,7 +99,8 @@ export function figureProblem(root, ref) {
   if (!REF.test(String(ref)) || root.tagName !== 'figure' || attrOf(root, 'data-herc-visual') !== ref) return 'not a visual figure';
   const idPrefix = `hv-${ref}-`;
   // The figure's own attributes are the four the server writes (and the engine's block id): a style, id or handler here would sit outside every other check.
-  for (const a of root.attrs) if (!['class', 'data-herc-visual', 'data-herc-kind', 'data-herc-spec', 'data-b'].includes(a.name)) return `the figure carries ${a.name.slice(0, 20)}`;
+  for (const a of root.attrs) if (!['class', 'data-herc-visual', 'data-herc-kind', 'data-herc-spec', 'data-b'].includes(a.name) && !(a.name === 'style' && CONTAIN.test(a.value))) return `the figure carries ${a.name.slice(0, 20)}`;
+  if (!CONTAIN.test(attrOf(root, 'style') ?? '')) return 'a figure without the server\'s paint containment';
   const seen = new Set(), links = [];
   let nodes = 0, styles = 0;
   for (const n of walk(root)) {

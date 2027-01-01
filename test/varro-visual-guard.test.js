@@ -5,8 +5,13 @@ import assert from 'node:assert/strict';
 import { guardFigureHtml, cssProblem, strayProblem } from '../src/varro/visuals/guard.js';
 import { figureOf, REVENUE, CHANGE_FLOW, diagramWire, node, chartWire, pts } from './helpers-visuals.js';
 
-const fig = (inner, { style = '', svg = true } = {}) => `<figure data-herc-visual="t">${style ? `<style>${style}</style>` : ''}${svg ? `<svg viewBox="0 0 10 10">${inner}</svg>` : inner}</figure>`;
+const fig = (inner, { style = '', svg = true } = {}) => `<figure data-herc-visual="t" style="contain:paint">${style ? `<style>${style}</style>` : ''}${svg ? `<svg viewBox="0 0 10 10">${inner}</svg>` : inner}</figure>`;
 const S = 'figure[data-herc-visual="t"]';
+
+test('a tall child in a short figure is contained by the server\'s paint containment, so the guard lets it be', () => {
+  assert.equal(guardFigureHtml(fig('<rect/>', { style: `${S}{height:0}\n${S} figcaption{height:3000px;background:#fff}` }), 't'), null);
+  assert.ok(guardFigureHtml(fig('<rect/>').replace(' style="contain:paint"', ''), 't'), 'without the containment the same figure is refused');
+});
 
 test('a plain figure passes, so each refusal below is the payload and not the wrapper', () => {
   assert.equal(guardFigureHtml(fig('<rect id="hv-t-a" width="5" height="5" fill="#0072b2"/>'), 't'), null);
@@ -52,9 +57,15 @@ const REFUSED = {
   'a margin made by subtracting a parenthesised length': fig('<rect/>', { style: `${S}{margin-top:calc(0px - (900px))}` }),
   'a margin made with min()': fig('<rect/>', { style: `${S}{margin:min(-500px,0px)}` }),
   'a span with an inline fixed box that covers the page': fig('<span style="position:fixed;top:0;left:0;width:100%;height:100%;background:#fff"></span>', { svg: false }),
-  'an inline style on the svg root': `<figure data-herc-visual="t"><svg viewBox="0 0 10 10" style="position:fixed;width:100%;height:100%"><rect/></svg></figure>`,
+  'an inline style on the svg root': `<figure data-herc-visual="t" style="contain:paint"><svg viewBox="0 0 10 10" style="position:fixed;width:100%;height:100%"><rect/></svg></figure>`,
   'a figure with its own inline style': `<figure data-herc-visual="t" style="position:fixed;top:0;left:0;width:100%;height:100%;background:#fff"><svg viewBox="0 0 10 10"><rect/></svg></figure>`,
-  'a figure with an event handler': `<figure data-herc-visual="t" onclick="alert(1)"><svg viewBox="0 0 10 10"><rect/></svg></figure>`,
+  'a figure without the paint containment': `<figure data-herc-visual="t"><svg viewBox="0 0 10 10"><rect/></svg></figure>`,
+  'a figure with a containment that says more': `<figure data-herc-visual="t" style="contain:paint;overflow:visible"><svg viewBox="0 0 10 10"><rect/></svg></figure>`,
+  'an outline of unbounded size': fig('<rect/>', { style: `${S} svg{outline:20000px solid #fff;opacity:.99}` }),
+  'an outline offset of unbounded size': fig('<rect/>', { style: `${S} svg{outline:2px solid #fff;outline-offset:9000px}` }),
+  'overflow in the stylesheet': fig('<rect/>', { style: `${S}{overflow:visible}` }),
+  'a display that leaves the flow': fig('<rect/>', { style: `${S}{display:contents}` }),
+  'a figure with an event handler': `<figure data-herc-visual="t" style="contain:paint" onclick="alert(1)"><svg viewBox="0 0 10 10"><rect/></svg></figure>`,
   'an svg with an inline style inside a span': fig('<span><svg viewBox="0 0 10 10" style="position:fixed;width:100%;height:100%"><rect/></svg></span>', { svg: false }),
   'a pause box rule that is lifted out of the flow': fig('<rect/>', { style: `${S} .hv-pausebox{position:absolute}` }),
   'a position that covers the page': fig('<rect/>', { style: `${S}{position:absolute;width:100%;height:100%;background:#fff}` }),
@@ -77,7 +88,7 @@ const REFUSED = {
   'keyframes outside the query': fig('<rect/>', { style: '@keyframes hv-t-k{0%{opacity:0}100%{opacity:1}}' }),
   'a keyframes name that is not the figure\'s': fig('<rect/>', { style: '@media (prefers-reduced-motion: no-preference){@keyframes other{0%{opacity:0}100%{opacity:1}}}' }),
   'another media query': fig('<rect/>', { style: `@media screen{${S}{margin:0}}` }),
-  'a second stylesheet': `<figure data-herc-visual="t"><style>${S}{margin:0}</style><style>${S}{padding:0}</style></figure>`,
+  'a second stylesheet': `<figure data-herc-visual="t" style="contain:paint"><style>${S}{margin:0}</style><style>${S}{padding:0}</style></figure>`,
   'a stylesheet inside the svg': fig(`<style>${S}{margin:0}</style>`),
   // row 6: markup that changes meaning when parsed again, and any carrier the guard does not know
   'a comment': fig('<!-- --><rect/>'),
@@ -94,7 +105,7 @@ const REFUSED = {
   'seven thousand elements': fig('<rect width="1" height="1"/>'.repeat(7000)),
   'a figure of a quarter of a megabyte': fig(`<text x="1" y="1">${'x'.repeat(250_000)}</text>`),
   'a very long attribute': fig(`<rect width="1" height="1" class="${'a'.repeat(5000)}"/>`),
-  'two roots': `<figure data-herc-visual="t"></figure><figure data-herc-visual="t"></figure>`,
+  'two roots': `<figure data-herc-visual="t" style="contain:paint"></figure><figure data-herc-visual="t" style="contain:paint"></figure>`,
 };
 for (const [name, html] of Object.entries(REFUSED)) {
   test(`the visual guard refuses ${name} (plan HERC-299, security rows 1 to 7)`, () => {

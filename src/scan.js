@@ -2,6 +2,7 @@
 // `refusals` are what the validator turns away; `reviewWarnings` are what the review shows beside the Changes line. Both compare the two versions:
 // a thing the page already had is not news, only a kind of thing the edit adds more of.
 // Every pattern is linear in the text it reads: a page is untrusted text of up to 5 MB and the server has one thread.
+import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import { NAMED } from './colour-names.js';
 import { docBackground } from './docbg.js';
@@ -16,7 +17,7 @@ const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\u202a-\u202e\u2066-\u2069\ufeff\
 // Variation selectors draw as nothing and each carries a byte: a run of two or more hides text; one is ordinary after an emoji (FE0E, FE0F) or a CJK ideograph.
 const SELECTORS = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]{2,}|(?<![\u3400-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FFFF}])[\uFE00-\uFE0D\u{E0100}-\u{E01EF}]/gu;
 /** The characters in a text that readers cannot see. */
-const hiddenIn = (t) => { const text = String(t).replace(FLAG, ''); return [...text.matchAll(ZERO_WIDTH), ...text.matchAll(SELECTORS)].map((m) => m[0]); };
+const hiddenIn = (t) => { const text = String(t).replace(FLAG, ''); return [...text.matchAll(ZERO_WIDTH), ...text.matchAll(SELECTORS)].flatMap((m) => [...m[0]]); };
 // What decides whether an element is new: the attributes that say where it points or what it does, not its class or style.
 const KEY_ATTRS = ['src', 'href', 'action', 'method', 'data', 'srcdoc', 'sandbox', 'rel', 'http-equiv', 'content', 'type', 'formaction'];
 const SCRIPT_VALUED = { animate: ['values', 'from', 'to', 'by'], set: ['to', 'from', 'values'] };
@@ -100,9 +101,37 @@ const SCRIPT_RULES = [
   ['moves', /\blocation\s*\.\s*(assign|replace)\s*\(/g], ['moves', /(?:\bwindow\s*\.\s*|(?<![.\w$]))open\s*\(/g],
 ];
 
+/** Matchers for the simple selectors (a tag, classes and an id, in one compound) of the page's own rules that hide what they match. */
+function hidingSelectors(tree) {
+  const out = [];
+  const visit = (n) => {
+    if (n.tagName === 'style') {
+      const css = cssPlain(textOf(n));
+      for (const chunk of css.split('}')) {
+        const open = chunk.lastIndexOf('{');
+        if (open < 0 || !declarationsOf(chunk.slice(open + 1)).some(hides)) continue;
+        const selectors = chunk.slice(Math.max(chunk.lastIndexOf('{', open - 1), chunk.lastIndexOf(';', open - 1)) + 1, open);
+        for (const sel of selectors.split(',')) {
+          const m = /^\s*([a-z][a-z0-9-]*|\*)?((?:[.#][\w-]+)*)\s*$/i.exec(sel);
+          if (!m || (!m[1] && !m[2])) continue;
+          const tag = m[1] && m[1] !== '*' ? m[1].toLowerCase() : null;
+          const classes = [...m[2].matchAll(/\.([\w-]+)/g)].map((c) => c[1]);
+          const ids = [...m[2].matchAll(/#([\w-]+)/g)].map((c) => c[1]);
+          out.push((name, attrs) => (!tag || tag === name) && classes.every((c) => (attrs.class ?? '').split(/\s+/).includes(c)) && ids.every((i) => attrs.id === i));
+        }
+      }
+    }
+    for (const c of n.childNodes ?? []) visit(c);
+    if (n.content) visit(n.content);
+  };
+  visit(tree);
+  return out;
+}
+
 /** Every finding of one page as `kind:detail` keys, with repeats, in document order. */
 function findings(html) {
   const out = [];
+  const tree = parse(html);
   const add = (kind, detail) => out.push(`${kind}:${detail}`);
   const background = docBackground(html);
   const scanScript = (code) => {
@@ -122,8 +151,12 @@ function findings(html) {
     // Text in the colour of what is behind it: an element's own background, else the page's.
     const colour = decls.find((d) => d[0] === 'color');
     const own = decls.find((d) => d[0] === 'background-color' || d[0] === 'background');
-    if (el && colour && textOf(el).trim() && sameColour(colour[1], own ? own[1] : (background ?? '')) ) add('hidden', `same colour ${colour[1].slice(0, 20)}`);
+    if (el && colour && textOf(el).trim() && sameColour(colour[1], own ? own[1] : (background ?? '')) ) { add('hidden', `same colour ${colour[1].slice(0, 20)}`); hiddenText(el); }
+    if (el && decls.some(hides)) hiddenText(el);
   };
+  // What an element the page hides says is keyed by the text itself, so words added inside something already hidden are news.
+  const hiddenText = (el) => { const t = textOf(el).trim(); if (t) add('hidden', `hidden text ${createHash('sha1').update(t).digest('hex')}`); };
+  const hiding = hidingSelectors(tree);
   const visit = (n) => {
     if (typeof n.tagName === 'string') {
       const attrs = Object.fromEntries(n.attrs.map((a) => [a.name, a.value]));
@@ -137,9 +170,10 @@ function findings(html) {
         else if (URL_ATTRS.has(a.name) && isOutside(a.value)) add('outside', `${a.name} ${plainUrl(a.value).slice(0, 80)}`);
         else if (a.name === 'srcset' || a.name === 'imagesrcset') for (const part of a.value.split(',')) if (isOutside(part.trim().split(/\s+/)[0] ?? '')) add('outside', `srcset ${plainUrl(part.trim().split(/\s+/)[0]).slice(0, 80)}`);
         if (a.name === 'style') scanStyle(a.value, n);
-        if (a.name === 'hidden' && textOf(n).trim()) add('hidden', `hidden attribute`);
-        if (hiddenIn(a.value).length) add('hidden', `zero-width character in ${a.name}`);
+        if (a.name === 'hidden' && textOf(n).trim()) { add('hidden', `hidden attribute`); hiddenText(n); }
+        for (const c of hiddenIn(a.value)) add('hidden', `zero-width ${c.codePointAt(0).toString(16)} in ${a.name}`);
       }
+      if (hiding.some((h) => h(n.tagName, attrs))) hiddenText(n);
       if (n.tagName === 'a' && attrs.href) {
         const shown = textOf(n).trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
         const host = (() => { try { return new URL(attrs.href, 'https://page.invalid/').hostname.toLowerCase(); } catch { return null; } })();
@@ -151,7 +185,7 @@ function findings(html) {
     for (const c of n.childNodes ?? []) visit(c);
     if (n.content) visit(n.content);
   };
-  visit(parse(html));
+  visit(tree);
   return out;
 }
 

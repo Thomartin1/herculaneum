@@ -142,6 +142,9 @@ test('what a change touches: colours, other styles, script and links', () => {
   assert.deepEqual(activeChanges(page('a { color: red; }'), page('a { color: green; display: none; }')), { colours: true, styles: true, script: false, links: false });
   assert.equal(activeChanges('<a href="/a">x</a>', '<a href="https://example.com">x</a>').links, true);
   assert.equal(activeChanges('<p>x</p>', '<p>y</p>').links, false);
+  // A handler on a custom element runs like any other (a hyphen in the element's name used to make it read as links).
+  assert.deepEqual(activeChanges('<p>x</p>', '<p>x<my-widget onclick="go()">y</my-widget></p>'), { colours: false, styles: false, script: true, links: false });
+  assert.deepEqual(activeChanges('<map-widget onclick="a()">m</map-widget>', '<map-widget onclick="b()">m</map-widget>'), { colours: false, styles: false, script: true, links: false });
 });
 
 test('over HTTP: the list leaves the code out, one item\'s code is asked for alone, and a second author\'s item for a comment already in an open revision is refused with 409', async () => {

@@ -194,14 +194,14 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   assert.ok(Date.now() - started < 5000, `rules sharing a class took ${Date.now() - started} ms`);
   const links = (x) => '<svg>' + `<a href="/x">${'lorem ipsum '.repeat(9)}`.repeat(1000) + x + '</a>'.repeat(1000) + '</svg>';
   started = Date.now();
-  reviewWarnings(links('a'), links('b'));
-  assert.ok(Date.now() - started < 3000, `nested links took ${Date.now() - started} ms`);
+  assert.deepEqual(reviewWarnings(links('a'), links('b')), [], 'read, not failed closed');
+  assert.ok(Date.now() - started < 1000, `nested links took ${Date.now() - started} ms`);
   const many = Array.from({ length: 40_000 }, (_, i) => `.k${i}{display:none}`).join('');
   const klass = Array.from({ length: 40_000 }, (_, i) => `k${i}`).join(' ');
   started = Date.now();
   reviewWarnings(`<style>${many}</style><p>Hi</p>`, `<style>${many}</style><p>Hi</p><p class="${klass}">x</p>`);
   assert.ok(Date.now() - started < 5000, `one element with 40,000 classes took ${Date.now() - started} ms`);
-  const deep = `${'<div>'.repeat(5000)}x${'</div>'.repeat(5000)}`;
+  const deep = `${'<div>'.repeat(50_000)}x${'</div>'.repeat(50_000)}`;
   assert.deepEqual(reviewWarnings('<p>a</p>', deep), Object.values(W), 'a page nested past the stack cannot be read, so it says every warning');
   const padded = '<g style="fill:red;' + 'x-pad:1;'.repeat(25_000) + '">' + '<text>shown</text>'.repeat(2000) + '</g>';
   started = Date.now();

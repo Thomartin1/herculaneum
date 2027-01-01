@@ -12,10 +12,10 @@ import { runNode } from './test.js';
 import { buildApp } from './build.js';
 
 const CHROME_SHARDS = {
-  'chrome-a': ['browser/themes.test.js', 'browser/signup.test.js', 'browser/launch.test.js', 'browser/look.test.js', 'browser/framedomain.test.js'],
+  'chrome-a': ['browser/themes.test.js', 'browser/signup.test.js', 'browser/launch.test.js', 'browser/look.test.js', 'browser/framedomain.test.js', 'browser/varro-security.test.js'],
   'chrome-b': ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/varro.test.js', 'browser/visuals.test.js'],
 };
-const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/look.test.js', 'browser/framedomain.test.js', 'browser/visuals.test.js'];
+const JOURNEYS = ['browser/journeys.test.js', 'browser/motions.test.js', 'browser/extra.test.js', 'browser/look.test.js', 'browser/framedomain.test.js', 'browser/visuals.test.js', 'browser/varro-security.test.js'];
 // The files whose journeys read moves frame by frame; browser/warm-up.js says why WebKit draws each move once before them. On Linux
 // WebKit runs each of them alone, after its other files: beside two other WebKits on GitHub's 4-processor runner, a frame came every 60
 // to 225 ms during focus mode and the page drew nothing for up to 0.9 s as a revision swapped in, so a move could end with too few frames

@@ -70,7 +70,7 @@ test('reviewWarnings: what the page already had is no news, the same finding is 
 
 test('reviewWarnings: a meta refresh and an outside srcset and an outside form action are flagged as leaving the page', () => {
   const base = '<p>Hi</p>';
-  assert.deepEqual(reviewWarnings(base, `${base}<meta http-equiv="refresh" content="0;url=https://evil.example/">`), [W.moves, ]);
+  assert.deepEqual(reviewWarnings(base, `${base}<meta http-equiv="refresh" content="0;url=https://evil.example/">`), [W.moves]);
   assert.deepEqual(reviewWarnings(base, `${base}<img srcset="https://evil.example/a.png 1x, /b.png 2x">`), [W.outside]);
   assert.deepEqual(reviewWarnings(base, `${base}<p>x</p>`), []);
 });

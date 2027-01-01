@@ -27,7 +27,7 @@ export async function signIn(base, email, name) {
   return { email, cookie, get: (p) => go('GET', p), post: (p, b = {}) => go('POST', p, b) };
 }
 
-/** Starts the scratch server. `frameDomain` (a name that is another site than 127.0.0.1, such as `localhost`) serves the documents' frames from it, on the same port. `varroProvider` replaces the model's provider (tests). Resolves { base, port, dir, people, docs, signIn(email), stop() }; `stop` closes it and removes the data. */
+/** Starts the scratch server. `frameDomain` (a name that is another site than 127.0.0.1, such as `localhost`) serves the documents' frames from it, on the same port. `varroProvider` replaces the model's provider (tests). Resolves { base, port, dir, people, docs, engine, signIn(email), stop() }; `stop` closes it and removes the data. */
 export async function startScratch({ seed = true, frameDomain = '', geckoFrom = undefined, varroEnv = {}, varroOn = false, varroProvider = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-try-'));
   let app;
@@ -64,7 +64,7 @@ export async function startScratch({ seed = true, frameDomain = '', geckoFrom = 
       await new Promise((r) => { app.server.close(r); app.server.closeAllConnections(); });
       fs.rmSync(dir, { recursive: true, force: true });
     };
-    return { base, port: app.port, dir, frameDomain, workspace, varroOn: !!(varroOn && app.varro && workspace), people: PEOPLE, docs, signIn: (email, name) => signIn(base, email, name), stop };
+    return { base, port: app.port, dir, engine: app.engine, frameDomain, workspace, varroOn: !!(varroOn && app.varro && workspace), people: PEOPLE, docs, signIn: (email, name) => signIn(base, email, name), stop };
   } catch (e) {
     app?.server.close();
     fs.rmSync(dir, { recursive: true, force: true });

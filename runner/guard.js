@@ -9,7 +9,7 @@ const HTML_OK = set(`a abbr address article aside b bdi bdo blockquote br button
   details dfn dialog div dl dt em fieldset figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label legend li main
   mark menu meter nav ol optgroup option output p pre progress q rp rt ruby s samp search section select slot small span strong style sub summary sup
   table tbody td template textarea tfoot th thead time title tr u ul var wbr big tt strike nobr marquee`);
-const SVG_OK = set(`svg g defs desc title symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient
+export const SVG_OK = set(`svg g defs desc title symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient
   stop pattern clipPath mask marker filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap
   feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset fePointLight
   feSpecularLighting feSpotLight feTile feTurbulence style switch`);

@@ -5,7 +5,20 @@ import { cleanData } from './data.js';
 
 const DATA_URI = /data:([a-z0-9.+/-]*)(?:;[a-z0-9=.+-]*)*,[^"'()\s>]{100,}/gi;
 /** `[image 34 KB]` for a long embedded file: it is never text a model can use, and it would fill the context. */
-export const placeholders = (html) => String(html).replace(DATA_URI, (m, type) => `[${type.startsWith('image/') ? 'image' : 'file'} ${Math.max(1, Math.round(m.length * 0.75 / 1024))} KB]`);
+const FIGURE = /<figure\b[^>]*\bdata-herc-visual="([a-z][a-z0-9-]*)"[^>]*>[\s\S]*?<\/figure>/g;
+const unescapeAttr = (v) => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+/** A figure the server drew reaches the model as its spec and a placeholder: the drawing itself (SVG, style, table) is never read, and never written back. */
+const figurePlaceholder = (m, ref) => {
+  const spec = /data-herc-spec="([^"]*)"/.exec(m)?.[1], kind = /data-herc-kind="([a-z-]+)"/.exec(m)?.[1] ?? 'figure', b = /data-b="([^"]+)"/.exec(m)?.[1];
+  return `<figure${b ? ` data-b="${b}"` : ''}>[visual ${kind} ${Math.max(1, Math.round(m.length / 1024))} KB, ref ${ref}]${spec ? ` spec: ${unescapeAttr(spec)}` : ''}</figure>`;
+};
+export const placeholders = (html) => String(html).replace(FIGURE, figurePlaceholder).replace(DATA_URI, (m, type) => `[${type.startsWith('image/') ? 'image' : 'file'} ${Math.max(1, Math.round(m.length * 0.75 / 1024))} KB]`);
+
+/** Inside a figure the server drew: its drawing is never read, so the outline, the parts and the hidden-content notes leave it out. */
+const inDrawing = (n) => { for (let p = n.parentNode; p; p = p.parentNode) if (isDrawing(p)) return true; return false; };
+
+const isDrawing = (n) => n.tagName === 'figure' && getAttr(n, 'data-herc-visual') !== undefined;
+const drawingName = (n) => { let title = ''; try { title = JSON.parse(getAttr(n, 'data-herc-spec') ?? '{}').title ?? ''; } catch { /* a spec that does not parse is named by its kind only */ } return `visual ${getAttr(n, 'data-herc-kind') ?? ''} ${title}`.trim(); };
 
 const HIDING_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])|opacity\s*:\s*0(?![.\d])|height\s*:\s*0(?![.\d])[^;]*overflow\s*:\s*hidden/i;
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -25,15 +38,15 @@ export class Page {
   outline({ depth = 1, max = 300 } = {}) {
     const rows = [];
     for (const [id, n] of this.index) {
-      if (PART_TAGS.has(n.tagName)) continue;
+      if (PART_TAGS.has(n.tagName) || inDrawing(n)) continue;
       const d = this._depth(n);
       if (d > depth && !/^h[1-6]$/.test(n.tagName)) continue;
-      rows.push({ id, tag: n.tagName, depth: d, text: clip(cleanData(textOf(n)).text, 80) });
+      rows.push({ id, tag: n.tagName, depth: d, text: clip(cleanData(isDrawing(n) ? drawingName(n) : textOf(n)).text, 80) });
     }
     return { rows: rows.slice(0, max), more: Math.max(0, rows.length - max) };
   }
 
-  parts() { return [...this.index].filter(([, n]) => PART_TAGS.has(n.tagName)).map(([id, n]) => ({ id, kind: n.tagName, bytes: Buffer.byteLength(innerHtml(n)) })); }
+  parts() { return [...this.index].filter(([, n]) => PART_TAGS.has(n.tagName) && !inDrawing(n)).map(([id, n]) => ({ id, kind: n.tagName, bytes: Buffer.byteLength(innerHtml(n)) })); }
 
   /** The block's own HTML with embedded files replaced; clipped, since a container can hold the whole page. */
   block(id, { max = 6000 } = {}) {
@@ -85,7 +98,7 @@ export class Page {
     for (const n of walk(this.doc.root)) {
       if (n.nodeName === '#comment') add('an HTML comment', owner(n.parentNode));
       else if (n.nodeName === '#text') { const c = cleanData(n.value).counts; if (c.zeroWidth + c.bidi + c.tags) add('invisible characters', owner(n.parentNode)); }
-      else if (typeof n.tagName === 'string') {
+      else if (typeof n.tagName === 'string' && !inDrawing(n)) {
         if (getAttr(n, 'hidden') !== undefined) add('the hidden attribute', owner(n));
         if (getAttr(n, 'aria-hidden') === 'true') add('aria-hidden', owner(n));
         if (HIDING_STYLE.test(getAttr(n, 'style') ?? '')) add('a style that hides it', owner(n));

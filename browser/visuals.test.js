@@ -27,8 +27,8 @@ after(async () => { await browser?.close(); await scratch?.stop(); });
 
 const STEPS = [{ caption: 'Someone drafts it.', targets: ['draft'] }, { caption: 'A reviewer reads it.', targets: ['review'] }, { caption: 'It merges.', targets: ['merge'] }];
 
-async function proposed(html, after = 'Costs') {
-  const made = await owner.post('/api/docs', { title: 'visuals', html: NOTE });
+async function proposed(html, after = 'Costs', note = NOTE) {
+  const made = await owner.post('/api/docs', { title: 'visuals', html: note });
   const doc = made.body.id;
   const block = new RegExp(`data-b="(b\\d+)"[^>]*>${after}`).exec((await owner.get(`/api/docs/${doc}`)).body.html)[1];
   const p = await owner.post(`/api/docs/${doc}/proposals`, { unit: 'The report', intent: 'Draw it', ops: [{ op: 'insert', after: block, html }] });
@@ -121,4 +121,24 @@ test('a figure whose own rules try to paint over the next paragraph is held in i
   await frame.locator('figure[data-herc-visual="v1"]').evaluate((el) => el.removeAttribute('style'));
   assert.equal(await topmost(), false);
   await context.close();
+});
+
+// Pictures for the look approval (only with HERC_SHOTS): a light and a dark page, the data toggle and the pause control with their keyboard focus rings.
+const DARK = `<style>body{background:#161616;color:#eeeeee}</style>${NOTE}`;
+test('pictures of a chart and an animation on a light and a dark page with keyboard focus on the data toggle and the pause control', { ...needsClicks, skip: !SHOTS }, async () => {
+  for (const [scheme, note] of [['light', NOTE], ['dark', DARK]]) {
+    for (const [name, wire] of [['chart', REVENUE], ['flow', { ...CHANGE_FLOW, steps: STEPS }]]) {
+      const doc = await proposed(await figureOf(wire, { page: note }), 'Costs', note);
+      const { page, card, frame, context } = await open(doc, { reducedMotion: 'no-preference' });
+      await card.getByRole('button', { name: /^Accept/ }).click();
+      await page.getByText('not applied').waitFor({ state: 'detached', ...WAIT });
+      await frame.locator('figure[data-herc-visual="v1"] svg').waitFor(WAIT);
+      await frame.locator('figure[data-herc-visual="v1"]:not(.herc-fresh)').waitFor(WAIT);
+      await still(page);
+      await page.keyboard.press('Shift');
+      await frame.locator(name === 'chart' ? 'figure[data-herc-visual="v1"] summary' : 'figure[data-herc-visual="v1"] .hv-pausebox').first().focus();
+      await shot(page, `${name}-${scheme}-focus`);
+      await context.close();
+    }
+  }
 });

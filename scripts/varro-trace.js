@@ -3,20 +3,15 @@
 // Without a path it reads the newest scratch folder of `npm run try`. --full adds the prompt sent and the answer (kept only when
 // the server ran with HERC_VARRO_FULL_TEXT=1, which `npm run try` sets). The file is opened read-only.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { newestTryFolder } from './varro-try-folder.js';
 
 const args = process.argv.slice(2);
 const full = args.includes('--full');
 const jobArg = args.includes('--job') ? args[args.indexOf('--job') + 1] : null;
 const given = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--job');
 
-function newestTryFolder() {
-  const tmp = fs.realpathSync(os.tmpdir());
-  const dirs = fs.readdirSync(tmp).filter((n) => n.startsWith('herc-try-')).map((n) => path.join(tmp, n)).filter((d) => fs.existsSync(path.join(d, 'herculaneum.db')));
-  return dirs.sort((a, b) => fs.statSync(path.join(b, 'herculaneum.db')).mtimeMs - fs.statSync(path.join(a, 'herculaneum.db')).mtimeMs)[0];
-}
 const target = given ?? newestTryFolder();
 if (!target) { console.error('No try folder found: pass the data folder or herculaneum.db.'); process.exit(1); }
 const file = fs.statSync(target).isDirectory() ? path.join(target, 'herculaneum.db') : target;

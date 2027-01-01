@@ -2,6 +2,7 @@
 // passes the visual guard (scoped to the figure, allowed properties only) is left out of the page-styles reading, so a chart is not reported as a restyle of the page;
 // a figure that fails the guard keeps its style in that reading.
 import { figuresIn, guardFigureHtml } from './guard.js';
+import { pauseControl, pauseRules } from './figure.js';
 import { KIND_NAMES } from './names.js';
 
 // Inside a page the engine has numbered every element with data-b, which the guard does not allow in a figure: it is judged without them.
@@ -15,10 +16,22 @@ function figures(html) {
 }
 const bare = (html, list) => { let out = html; for (const f of [...list].filter((x) => x.genuine).sort((a, b) => b.start - a.start)) out = out.slice(0, f.start) + f.text.replace(/<style[^>]*>[\s\S]*?<\/style>/, '') + out.slice(f.end); return out; };
 
-// The three rules figure.js writes that hide the pause control's own parts (the checkbox, and the label that is not showing). Only these exact rules are left out
-// of the warnings' reading, so a person's figure that hides its own text with any other rule still warns hidden text.
-const PAUSE_RULES = /[^{}]*\.hv-pausebox\{opacity:0;width:1px;height:1px;margin:0\}|[^{}]*\.hv-pausebox:not\(:checked\) ~ \.hv-pause \.hv-on\{display:none\}|[^{}]*\.hv-pausebox:checked ~ \.hv-pause \.hv-off\{display:none\}/g;
-const unpaused = (html, list) => { let out = html; for (const f of [...list].filter((x) => x.genuine).sort((a, b) => b.start - a.start)) out = out.slice(0, f.start) + f.text.replace(PAUSE_RULES, '') + out.slice(f.end); return out; };
+// The warnings' reading keeps a figure's style, so a figure that hides its own text still warns hidden text. It leaves out only the three rules figure.js writes
+// for the pause control (pauseRules), as whole rules at the start of the figure's own style element, and only where the figure holds the server's exact pause
+// control and no other element with a pause class; anything else in the figure keeps its rules in the reading.
+const PAUSE_CLASS = /class="[^"]*\bhv-(?:pausebox|pause|on|off)\b/g;
+function unpaused(numbered, ref) {
+  const text = numbered.replace(/ data-b="[^"]*"/g, '');
+  const m = /^(<figure[^>]*>)<style>([\s\S]*?)<\/style>([\s\S]*)$/.exec(text);
+  if (!m) return numbered;
+  const body = m[3];
+  const control = pauseControl(`hv-${ref}-`);
+  if (body.split(control).length !== 2 || (body.match(PAUSE_CLASS) ?? []).length !== 4) return numbered;
+  let css = m[2];
+  for (const rule of pauseRules(ref)) css = css.startsWith(rule) ? css.slice(rule.length) : css.replace(`\n${rule}`, '').replace(`}${rule}`, '}');
+  return `${m[1]}<style>${css}</style>${m[3]}`;
+}
+const scanned = (html, list) => { let out = html; for (const f of [...list].filter((x) => x.genuine).sort((a, b) => b.start - a.start)) out = out.slice(0, f.start) + unpaused(f.text, f.ref) + out.slice(f.end); return out; };
 
 /** { added: ['a bar chart', 'an animated flow diagram'], before, after, scanBefore, scanAfter } where before and after are the pages without their genuine figures' style, and scanBefore and scanAfter keep the style but for the server's three pause-control rules. */
 export function visualChanges(before, after) {
@@ -31,5 +44,5 @@ export function visualChanges(before, after) {
     const name = (Object.hasOwn(KIND_NAMES, f.kind) ? KIND_NAMES[f.kind] : 'visual').toLowerCase();
     added.push(`${f.animated ? 'an animated' : /^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`.replace('an animated an ', 'an animated '));
   }
-  return { added, before: bare(before, was), after: bare(after, now), scanBefore: unpaused(before, was), scanAfter: unpaused(after, now) };
+  return { added, before: bare(before, was), after: bare(after, now), scanBefore: scanned(before, was), scanAfter: scanned(after, now) };
 }

@@ -7,7 +7,9 @@ import { asData } from './data.js';
 import { REFRESH_SYSTEM, REFRESH_VERSION, REPAIR } from './prompts.js';
 import { ProviderError } from './provider.js';
 import { issuesOf, jsonSchemaOf } from './schemas.js';
-import { opProblem, scriptProblem } from './validator.js';
+import { opProblem, scriptProblem, stringBytes, visualOpProblem } from './validator.js';
+import { figureChangeProblem } from './visuals/index.js';
+import { figuresIn } from './visuals/guard.js';
 
 const REFRESH = z.object({ obsolete: z.string().max(200).nullable(), items: z.array(z.object({ item: z.number().int().min(0), ops: z.array(z.record(z.string(), z.unknown())).min(1).max(50).nullable() }).strict()).max(6) }).strict();
 
@@ -38,8 +40,13 @@ export async function regenerateVarro({ engine, harness }, { proposal, staleItem
     if (res) {
       const p = REFRESH.safeParse(res.json);
       if (p.success) {
-        let bad = p.data.items.flatMap((i) => i.ops ?? []).map((op, k) => opProblem(op, k + 1)).find(Boolean);
-        if (!bad && !p.data.obsolete) bad = await scriptsBreak(engine, proposal, p.data.items);
+        // The figures the revision already holds were drawn by the server; a refreshed op may carry them as they are and nothing else.
+        const held = heldFigures(proposal);
+        let bad = p.data.items.flatMap((i) => i.ops ?? []).map((op, k) => {
+          const v = visualOpProblem(op, { rendered: held, request: '' });
+          return typeof v === 'string' ? `op ${k + 1}: ${v}` : opProblem(op, k + 1, { own: stringBytes(op) - v });
+        }).find(Boolean);
+        if (!bad && !p.data.obsolete) bad = await scriptsBreak(engine, proposal, p.data.items, held);
         if (!bad) {
           if (p.data.obsolete) return { obsolete: p.data.obsolete };
           return { itemOps: Object.fromEntries(p.data.items.map((i) => [String(i.item), i.ops])) };
@@ -55,8 +62,10 @@ export async function regenerateVarro({ engine, harness }, { proposal, staleItem
 }
 
 /** The same load check as a fresh edit gets, on the refreshed ops (and the items left as they were) against the page as it is now. Where the items do not apply to the head at all, the engine's own refresh refuses them. */
-async function scriptsBreak(engine, proposal, items) {
+const heldFigures = (proposal) => new Set([...(proposal.items ?? []).flatMap((it) => it.ops ?? []), ...(proposal.ops ?? [])].flatMap((op) => [op.html, op.replace].flat()).filter((h) => typeof h === 'string').flatMap((h) => figuresIn(h).map((f) => h.slice(f.start, f.end))));
+
+async function scriptsBreak(engine, proposal, items, held) {
   const ops = new Map(items.map((i) => [String(i.item), i.ops]));
   const r = engine.dryRunProposal({ docId: proposal.docId, kind: proposal.kind ?? null, unit: proposal.unit, items: proposal.items.map((it, k) => ({ threadId: it.threadId, title: it.title, summary: it.summary, ops: ops.has(String(k)) ? ops.get(String(k)) ?? [] : it.ops ?? [] })).filter((it) => it.ops.length) });
-  return r.ok ? scriptProblem(r.before, r.after) : null;
+  return r.ok ? figureChangeProblem(r.before, r.after, held) ?? scriptProblem(r.before, r.after) : null;
 }

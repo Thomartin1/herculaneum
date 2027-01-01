@@ -18,11 +18,11 @@ export function htmlTexts(html) {
   return out.join('\n');
 }
 
-/** Library syntax as page text is never what a reader should see (HERC-309: four of four review proposals wrote it that way). */
+/** Library syntax as page text (Mermaid's keywords are lowercase or camelCase: a heading that reads Timeline or Pie is a heading)  is never what a reader should see (HERC-309: four of four review proposals wrote it that way). */
 const RAW = [
-  /^\s*(?:graph|flowchart)\s+(?:TB|TD|BT|RL|LR)\b/im,
-  /^\s*(?:sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|journey|pie(?:\s+showData)?|mindmap|quadrantChart|xychart(?:-beta)?|gitGraph|sankey-beta|block-beta|C4Context)\s*$/im,
-  /^\s*timeline\s*$/im,
+  /^\s*(?:graph|flowchart)\s+(?:TB|TD|BT|RL|LR)\b/m,
+  /^\s*(?:sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|journey|pie(?:\s+showData)?|mindmap|quadrantChart|xychart(?:-beta)?|gitGraph|sankey-beta|block-beta|C4Context)\s*$/m,
+  /^\s*timeline\s*$/m,
   /```\s*mermaid/i, /<pre[^>]*class="[^"]*\bmermaid\b/i, /<(?:div|pre|code)[^>]*class="[^"]*\b(?:vega|vega-lite)\b/i,
   /"\$schema"\s*:\s*"https?:\/\/vega\.github\.io/i, /"mark"\s*:\s*[{"][\s\S]{0,200}"encoding"\s*:/,
 ];
@@ -30,10 +30,10 @@ export const rawSyntaxProblem = (text) => (RAW.some((r) => r.test(text)) ? 'this
 
 /**
  * answer: the editor's answer (EDITOR shape, wire ops already turned back). page: the page's html. requests: Map(thread → request text).
- * Returns { ok: true, answer, drawn: [{ ref, kind, animated, html }] } | { ok: false, error } | { ok: false, ask }.
+ * Returns { ok: true, answer, drawn: [{ ref, kind, animated, html }] } | { ok: false, error } | { ok: false, asks: Map(thread → question) }.
  * The answer is never changed when nothing in it is a visual.
  */
-export async function fillVisuals({ answer, page, requests = new Map(), renderer }) {
+export async function fillVisuals({ answer, page, requests = new Map(), renderer, takenRefs = [] }) {
   const visuals = answer.visuals ?? [];
   const items = answer.type === 'propose' ? answer.revisions.flatMap((r) => r.items) : [];
   const shells = [];
@@ -55,11 +55,11 @@ export async function fillVisuals({ answer, page, requests = new Map(), renderer
     const n = shells.filter((s) => s.ref === ref).length;
     if (n !== 1) return { ok: false, error: n ? `the ref ${ref} has ${n} shells: one each` : `the visual ${ref} has no shell in any op` };
   }
-  // The refs already on the page keep their figures: a new one of the same name is drawn under the next free name.
-  const taken = new Set(figuresIn(page).map((f) => f.ref));
+  // The refs already on the page, and in proposals still open, keep their figures: a new one of the same name is drawn under the next free name.
+  const taken = new Set([...figuresIn(page).map((f) => f.ref), ...takenRefs]);
   const finalRef = (ref) => { let r = ref, k = 2; while (taken.has(r)) r = `${ref.slice(0, 20)}-${k++}`; taken.add(r); return r; };
   const drawn = [], edits = new Map();
-  const missing = [];
+  const missing = new Map(); // thread → the plotted values it lacks
   const parsed = new Map();
   for (const [ref, v] of byRef) {
     const p = parseSpec(v.spec);
@@ -67,10 +67,12 @@ export async function fillVisuals({ answer, page, requests = new Map(), renderer
     parsed.set(ref, p.spec);
     if (p.spec.family === 'chart') {
       const sh = shells.find((s) => s.ref === ref);
-      missing.push(...missingValues(p.spec, { page, request: requests.get(sh.it.thread) }));
+      const lacks = missingValues(p.spec, { page, request: requests.get(sh.it.thread) });
+      if (lacks.length) missing.set(sh.it.thread, [...(missing.get(sh.it.thread) ?? []), ...lacks]);
     }
   }
-  if (missing.length) return { ok: false, ask: askForNumbers(missing) };
+  // Each request is asked only about its own chart: another person's request in the same job goes on.
+  if (missing.size) return { ok: false, asks: new Map([...missing].map(([thread, m]) => [thread, askForNumbers(m)])) };
   for (const [ref, spec] of parsed) {
     const fin = finalRef(ref);
     const r = await drawFigure({ ref: fin, spec, page, renderer });
@@ -93,4 +95,17 @@ export async function fillVisuals({ answer, page, requests = new Map(), renderer
   }));
   out.visuals = [];
   return { ok: true, answer: out, drawn };
+}
+
+const plain = (h) => h.replace(/ data-b="[^"]*"/g, '');
+/**
+ * After an edit is applied: every figure on the page must be one drawn in this answer or one the page already held, byte for byte (the engine's data-b
+ * numbers aside). A transform, an op on a figure's inner blocks or a refreshed op can otherwise change a drawn value that no data check read.
+ */
+export function figureChangeProblem(before, after, rendered = new Set()) {
+  if (!String(after).includes('data-herc-visual')) return null;
+  const ok = new Set([...rendered].map(plain));
+  for (const f of figuresIn(before)) ok.add(plain(before.slice(f.start, f.end)));
+  for (const f of figuresIn(after)) if (!ok.has(plain(after.slice(f.start, f.end)))) return 'a drawn figure would change without being drawn again: only the server draws a figure, so change a visual by writing a new one (an empty shell and a spec in "visuals") and deleting the old figure';
+  return null;
 }

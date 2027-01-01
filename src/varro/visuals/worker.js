@@ -8,7 +8,7 @@ async function loadMermaid() {
   const { JSDOM, VirtualConsole } = await import('jsdom');
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   const w = dom.window;
-  // jsdom draws nothing, so it cannot measure text: a fixed advance of 0.56 em per character stands in, the same rule the layout check uses.
+  // jsdom draws nothing, so it cannot measure text: a fixed advance of 0.56 em per character stands in: wider than the 0.5 em the layout check assumes in svg.js, so a box is never tighter than that check expects.
   const size = (el) => { const fs = parseFloat(w.getComputedStyle(el).fontSize) || 16; return { fs, width: (el.textContent || '').length * fs * 0.56 }; };
   w.SVGElement.prototype.getBBox = function getBBox() { const { fs, width } = size(this); return { x: 0, y: 0, width, height: fs * 1.2 }; };
   w.SVGElement.prototype.getComputedTextLength = function getComputedTextLength() { return size(this).width; };

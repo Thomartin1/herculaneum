@@ -2,7 +2,7 @@
 // animation, and the text version (a data table, a steps list) every visual carries. Nothing the model wrote reaches this markup except words
 // specs.js already limited to plain text, which are escaped here all the same.
 import { serializeOuter } from 'parse5';
-import { chartSpec, tableOf, rowsOf, valueText } from './chart.js';
+import { chartSpec, tableOf, rowsOf, valueText, meanOf, signed } from './chart.js';
 import { mermaidSource, mermaidTheme, outlineOf, nid } from './diagram.js';
 import { themeOf } from './palette.js';
 import { render } from './pool.js';
@@ -23,8 +23,10 @@ export function describe(spec) {
   const { rows, whole } = rowsOf(spec);
   const hi = rows.reduce((a, b) => (b.y > a.y ? b : a)), lo = rows.reduce((a, b) => (b.y < a.y ? b : a));
   const ext = rows.length > 1 ? ` Highest: ${hi.label}${spec.series.length > 1 ? ` (${hi.series})` : ''}, ${hi.value}. Lowest: ${lo.label}${spec.series.length > 1 ? ` (${lo.series})` : ''}, ${lo.value}.` : '';
+  const ys = spec.series[0].points.map((p) => p.y);
+  const derived = spec.show === 'mean' ? ` Mean: ${valueText(meanOf(ys), spec.unit)}.` : spec.show === 'difference' && ys.length > 1 ? ` Change from ${spec.series[0].points[0].label} to ${spec.series[0].points.at(-1).label}: ${signed(ys.at(-1) - ys[0], spec.unit)}.` : '';
   const total = spec.kind === 'donut' ? ` The slices add up to ${valueText(whole, spec.unit)}.` : '';
-  return `${name} titled ${spec.title}. ${rows.length} value${rows.length === 1 ? '' : 's'} in ${spec.series.length} series.${ext}${total}${steps}`;
+  return `${name} titled ${spec.title}. ${rows.length} value${rows.length === 1 ? '' : 's'} in ${spec.series.length} series.${ext}${total}${derived}${steps}`;
 }
 
 /** The stylesheet, every rule scoped to the figure. Motion exists only inside the no-preference query, so the resting figure shows its final state. */

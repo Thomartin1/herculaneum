@@ -4,7 +4,9 @@ export const FONT = 'Arial, Helvetica, sans-serif';
 
 const fmt = (v) => new Intl.NumberFormat('en-US', { maximumSignificantDigits: 10 }).format(v);
 export const valueText = (v, unit) => `${fmt(v)}${unit ? (/^[%°]$/.test(unit) ? unit : ` ${unit}`) : ''}`;
+export const meanOf = (xs) => Number((xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(2));
 export const sumOf = (xs) => xs.reduce((a, b) => a + b, 0);
+export const signed = (d, unit) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${valueText(Math.abs(d), unit)}`;
 /** A share as a whole percent, or one decimal below 10 percent. */
 export const shareText = (part, whole) => { const p = (part / whole) * 100; return `${p < 10 ? p.toFixed(1) : Math.round(p)}%`; };
 
@@ -123,5 +125,8 @@ export function tableOf(spec) {
   else body = labels.map((l) => [l, ...spec.series.map((s) => rows.find((r) => r.series === s.name && r.label === l)?.value ?? '–')]);
   const foot = spec.kind === 'donut' ? ['Total', valueText(whole, spec.unit), '100%'] : null;
   if (spec.show === 'total' && spec.kind !== 'donut' && spec.kind !== 'scatter') { head.push('Total'); body.forEach((r) => r.push(valueText(totals.get(r[0]), spec.unit))); }
-  return { head, body, foot, totals };
+  // Derived values of one series, computed here and only shown in the table: the change from the point before, and the mean.
+  if (spec.show === 'difference') { head.push('Change'); const ys = spec.series[0].points.map((p) => p.y); body.forEach((r, i) => r.push(i ? signed(ys[i] - ys[i - 1], spec.unit) : '–')); }
+  const mean = spec.show === 'mean' ? ['Mean', valueText(meanOf(spec.series[0].points.map((p) => p.y)), spec.unit)] : null;
+  return { head, body, foot: foot ?? mean, totals };
 }

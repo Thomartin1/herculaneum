@@ -6,7 +6,7 @@ import { getAttr } from '../blocks.js';
 import { EDITOR, issuesOf } from './schemas.js';
 import { loadProblem } from './loadcheck.js';
 import { figuresIn, strayProblem } from './visuals/guard.js';
-import { htmlTexts, rawSyntaxProblem } from './visuals/index.js';
+import { figureChangeProblem, htmlTexts, rawSyntaxProblem } from './visuals/index.js';
 
 const PLACEHOLDER = /\[(image|file|visual [a-z-]+) \d+ KB\]/;
 export const LIMITS = { opsPerAnswer: 50, htmlPerOp: 20_000, bytesInAll: 60_000 };
@@ -18,7 +18,7 @@ const FIELDS = {
   move: ['block', ...POSITION], split: ['block', 'html'], merge: ['block', 'absorb', 'html'], transform: ['find', 'replace', 'scope'],
 };
 
-const stringBytes = (v) => (typeof v === 'string' ? Buffer.byteLength(v) : Array.isArray(v) ? v.reduce((n, x) => n + stringBytes(x), 0) : v && typeof v === 'object' ? Object.values(v).reduce((n, x) => n + stringBytes(x), 0) : 0);
+export const stringBytes = (v) => (typeof v === 'string' ? Buffer.byteLength(v) : Array.isArray(v) ? v.reduce((n, x) => n + stringBytes(x), 0) : v && typeof v === 'object' ? Object.values(v).reduce((n, x) => n + stringBytes(x), 0) : 0);
 
 /** The reason an op may not be proposed, or null. */
 export function opProblem(op, at, { own = stringBytes(op) } = {}) {
@@ -115,6 +115,8 @@ export async function validateEditorAnswer({ engine, docId, answer, threads, req
   for (const rev of a.revisions) {
     const r = engine.dryRunProposal({ docId, kind: rev.kind, unit: rev.unit, items: rev.items.map((it) => ({ threadId: it.thread, title: it.title, summary: it.summary, ops: it.ops })) });
     if (!r.ok) return no(r.message);
+    const f = figureChangeProblem(r.before, r.after, rendered);
+    if (f) return no(f);
     const s = await scriptProblem(r.before, r.after);
     if (s) return no(s);
   }

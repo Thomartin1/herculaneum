@@ -5,7 +5,7 @@ import { contrast } from './palette.js';
 
 export const MIN_TEXT = 11;      // px at the page column width
 export const COLUMN = 640;       // the width a figure is read at; a wider drawing is scaled down to it
-const EM = 0.5;                  // the advance of one character in em, the same rule the diagram worker measures with
+const EM = 0.5;                  // the advance of one character in em the layout check assumes; the diagram worker sizes boxes with a wider 0.56 so they are never tighter than this estimate
 
 const attr = (n, k) => n.attrs?.find((a) => a.name === k)?.value;
 const setAttr = (n, k, v) => { const a = n.attrs.find((x) => x.name === k); if (a) a.value = v; else n.attrs.push({ name: k, value: v }); };
@@ -104,7 +104,9 @@ export function prepare(svgText, { prefix, tagger = null }) {
   for (const n of walk(root)) if (isEl(n)) { const i = attr(n, 'id'); if (i) ids.add(i); }
   for (const n of walk(root)) {
     if (!isEl(n)) continue;
-    for (const i of tagger ? tagger(n, attr(n, 'data-id')) : []) addClass(n, `hv-s${i}`);
+    // A mark stays lit once a step lights it, so its earliest step is the only class it needs: several classes would leave only the last animation applying.
+    const hit = tagger ? tagger(n, attr(n, 'data-id')) : [];
+    if (hit.length) addClass(n, `hv-s${Math.min(...hit)}`);
     n.attrs = n.attrs.filter((a) => !/^xmlns/.test(a.name) && a.prefix !== 'xmlns' && !a.name.startsWith('data-') && a.name !== 'aria-roledescription' && a.name !== 'version');
     for (const a of n.attrs) {
       if (a.name === 'style' && n === root) continue;

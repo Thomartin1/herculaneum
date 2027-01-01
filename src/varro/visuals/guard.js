@@ -24,7 +24,11 @@ const isEl = (n) => typeof n.tagName === 'string';
 function* walk(n) { yield n; for (const c of kids(n)) yield* walk(c); if (n.content) yield* walk(n.content); }
 
 /** The problem with a figure's stylesheet, or null. */
+/** A figure's name is put in selectors and ids: it is a short lowercase word or nothing is built from it. */
+export const REF = /^[a-z][a-z0-9-]{0,23}$/;
+
 export function cssProblem(css, ref) {
+  if (!REF.test(String(ref))) return 'a figure name that is not ours';
   if (css.length > MAX.style) return 'the stylesheet is too large';
   if (/[\\<>]|\/\*|@import|@font-face|@charset|@namespace|expression\s*\(|-moz-binding|behavior\s*:/i.test(css)) return 'the stylesheet uses a construct a figure may not';
   if (cssAddressRefused(css)) return 'the stylesheet reaches an outside address';
@@ -54,14 +58,16 @@ export function cssProblem(css, ref) {
         } else return `the at-rule ${head.split(/\s/)[0]} is not allowed`;
       } else {
         if (!/^[\w\s.#>+~*:\-[\]="'(),|^$]+$/.test(head)) return 'a selector with a character not allowed';
-        for (const sel of head.split(',')) if (!sel.trim().startsWith(scope)) return `a selector outside the figure: ${sel.trim().slice(0, 40)}`;
-        const pr = decls(body, inMotion === 'yes'); if (pr) return pr;
+        const sels = head.split(',').map((x) => x.trim());
+        // A sibling combinator right after the scope would reach the page's own blocks that follow the figure.
+        for (const sel of sels) if (!sel.startsWith(scope) || /^\s*[~+]/.test(sel.slice(scope.length))) return `a selector outside the figure: ${sel.slice(0, 40)}`;
+        const pr = decls(body, inMotion === 'yes', sels.every((x) => /\.hv-pausebox$/.test(x))); if (pr) return pr;
       }
       k = close + 1;
     }
     return null;
   }
-  function decls(body, motion) {
+  function decls(body, motion, pausebox = false) {
     for (const d of body.split(';')) {
       const t = d.trim();
       if (!t) continue;
@@ -71,7 +77,9 @@ export function cssProblem(css, ref) {
       if (!PROPS.has(name)) return `the property ${name.slice(0, 30)} is not allowed`;
       if (ANIM.test(name) && !motion) return 'motion outside the no-preference query';
       if (/@|url\(|image-set|var\(/i.test(value)) return `a value that reaches outside (${name})`;
-      if (name === 'position' && !/^\s*(absolute|relative)\s*$/.test(value)) return 'a position that lifts the figure out of the page flow';
+      // Only the visually hidden checkbox is taken out of the flow; a positioned box of any size could cover the page.
+      if (name === 'position' && !(pausebox && /^\s*absolute\s*$/.test(value))) return 'a position that lifts the figure out of the page flow';
+      if (name.startsWith('margin') && /-\s*[\d.]/.test(value)) return 'a negative margin';
     }
     return null;
   }
@@ -82,7 +90,7 @@ export function cssProblem(css, ref) {
  * root: a parse5 element (a `figure` the server made). Returns a problem, or null. `ref` is the figure's own name.
  */
 export function figureProblem(root, ref) {
-  if (root.tagName !== 'figure' || attrOf(root, 'data-herc-visual') !== ref) return 'not a visual figure';
+  if (!REF.test(String(ref)) || root.tagName !== 'figure' || attrOf(root, 'data-herc-visual') !== ref) return 'not a visual figure';
   const idPrefix = `hv-${ref}-`;
   const seen = new Set(), links = [];
   let nodes = 0, styles = 0;

@@ -40,6 +40,13 @@ const REFUSED = {
   'an html link': fig('<a href="#hv-t-a">x</a>', { svg: false }),
   'an html image': fig('<img src="data:image/png;base64,AAAA">', { svg: false }),
   'an iframe': fig('<iframe src="about:blank"></iframe>', { svg: false }),
+  // HERC-311: a rule may not reach the page after the figure, or cover it
+  'a sibling combinator after the scope': fig('<rect/>', { style: `${S} ~ *{display:none}` }),
+  'an adjacent combinator after the scope': fig('<rect/>', { style: `${S} + p{color:#fff}` }),
+  'a sibling combinator right after the scope with no space': fig('<rect/>', { style: `${S}~p{display:none}` }),
+  'a position that covers the page': fig('<rect/>', { style: `${S}{position:absolute;width:100%;height:100%;background:#fff}` }),
+  'a position on a rule that is not the hidden checkbox': fig('<rect/>', { style: `${S} svg{position:absolute}` }),
+  'a negative margin': fig('<rect/>', { style: `${S}{margin:-500px 0 0 0}` }),
   '@import in the stylesheet': fig('<rect/>', { style: '@import url(https://evil.example/x.css);' }),
   '@font-face in the stylesheet': fig('<rect/>', { style: '@font-face{font-family:x;src:url(https://evil.example/f.woff)}' }),
   'a background url() in the stylesheet': fig('<rect/>', { style: `${S}{background:url(https://evil.example/x.png)}` }),
@@ -105,4 +112,19 @@ test('every figure the renderers draw passes the guard and survives being parsed
     diagramWire('timeline', { title: 'Plan', events: [{ when: '2026', label: 'Draft' }, { when: '2027', label: 'Review' }] }),
     diagramWire('cycle', { title: 'Loop', nodes: [node('a', 'Plan'), node('b', 'Build'), node('c', 'Learn')] })];
   for (const page of ['<p>page</p>', dark]) for (const w of wires) assert.equal(guardFigureHtml(await figureOf(w, { page }), 'v1'), null, w.kind);
+});
+
+// HERC-311: a figure's attributes are written by whoever posts a proposal, and the guard and the Changes line read them for every open proposal.
+test('a figure name that is not a short lowercase word is refused before any pattern is built from it', () => {
+  for (const ref of ['(', '(a|a)+b', 'A', 'a b', 'a"]', '1a', 'x'.repeat(25), '']) {
+    const html = `<figure data-herc-visual="${ref.replace(/"/g, '&quot;')}"><style>figure[data-herc-visual="${ref}"]{margin:0}</style></figure>`;
+    assert.ok(guardFigureHtml(html, ref), `refused: ${ref}`);
+    assert.ok(cssProblem('figure{margin:0}', ref));
+  }
+});
+
+test('a name with a backtracking pattern in it is refused at once', () => {
+  const ref = '(a|a)+b', t = Date.now();
+  assert.ok(cssProblem(`@media (prefers-reduced-motion: no-preference){@keyframes hv-${ref}-${'a'.repeat(5000)}{0%{opacity:1}}}`, ref));
+  assert.ok(Date.now() - t < 500);
 });

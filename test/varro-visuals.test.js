@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { varroEnv, byStep, triage, item } from './helpers-varro.js';
 import { visualOpProblem } from '../src/varro/validator.js';
+import { rawSyntaxProblem } from '../src/varro/visuals/index.js';
 import { decideFromTriage } from '../src/varro/pipeline.js';
 import { render } from '../src/varro/visuals/pool.js';
 import { chartSpec } from '../src/varro/visuals/chart.js';
@@ -19,6 +20,7 @@ const answer = (v, id, visuals, ops, extra = {}) => ({
   revisions: [{ unit: 'the summary', intent: 'add a visual', kind: null, items: [item(id, ops, { title: 'Add a visual', summary: 'Adds a figure after the summary.', ...extra })] }],
 });
 const REQ = '@varro draw a bar chart of revenue: Q1 = 10, Q2 = 14, Q3 = 20';
+const figBlock = (v, ref) => { const m = new RegExp(`<figure[^>]*data-herc-visual="${ref}"[^>]*>`).exec(v.engine.doc(v.doc.id).html)[0]; return /data-b="(b\d+)"/.exec(m)[1]; };
 const refusals = (v) => v.store.db.prepare("SELECT verdict FROM varro_trace WHERE verdict LIKE 'refused:%'").all().map((r) => r.verdict);
 const idOf = (v) => v.engine.listComments(v.doc.id)[0].id;
 const run = async (v, body = REQ) => v.ask('bob', body, { blockId: v.block('Revenue') });
@@ -78,7 +80,7 @@ const hostile = {
   'a label with a quote': chartWire('bar', [{ name: 'R', points: pts([['a"b', 10]]) }]),
   'a label with a hash': chartWire('bar', [{ name: 'R', points: pts([['#a', 10]]) }]),
   'two hundred points': chartWire('line', [{ name: 'R', points: pts(Array.from({ length: 200 }, (_, i) => [`p${i}`, i])) }]),
-  'thirty nodes': diagramWire('flow', { nodes: Array.from({ length: 30 }, (_, i) => node(`n${i}`, `N${i}`)), edges: [] }),
+  'thirty nodes': diagramWire('flow', { nodes: Array.from({ length: 30 }, (_, i) => node(`n${i}`, `N${i}`)), edges: Array.from({ length: 29 }, (_, i) => ({ from: `n${i}`, to: `n${i + 1}`, label: null })) }),
   'a huge number': chartWire('bar', [{ name: 'R', points: pts([['a', 1e300]]) }]),
 };
 for (const [name, wire] of Object.entries(hostile)) {
@@ -162,4 +164,116 @@ test('the validator takes a figure in an op only when its exact markup was drawn
   assert.equal(visualOpProblem({ op: 'insert', html: drawn }, { rendered: new Set([drawn]), request: REQ }), Buffer.byteLength(drawn), 'accepted: the figure’s own bytes are reported');
   assert.match(visualOpProblem({ op: 'insert', html: drawn }, { rendered: new Set(), request: REQ }), /did not draw/);
   assert.match(visualOpProblem({ op: 'insert', html: drawn.replace('10 M€', '99 M€') }, { rendered: new Set([drawn]), request: REQ }), /did not draw/);
+});
+
+// HERC-311. A proposal anyone who can comment may post reaches itemViews, which reads each figure's attributes.
+const posted = (v, html) => v.engine.propose({ docId: v.doc.id, author: 'bob', requester: 'bob', intent: 'Draw', unit: 'the page', ops: [{ op: 'insert', after: v.block('Costs stayed'), html }] });
+test('proposals with a hostile figure name or kind are shown without a throw or a hang', () => {
+  const v = varroEnv({});
+  const t = Date.now();
+  for (const [ref, kind] of [['(', 'bar'], ['(a|a)+b', 'bar'], ['v1', 'constructor'], ['v1', '__proto__'], ['v1', 'toString']]) {
+    const r = posted(v, `<figure data-herc-visual="${ref}" data-herc-kind="${kind}"><style>figure[data-herc-visual="${ref}"]{margin:0}@keyframes hv-${ref}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{}</style><p>x</p></figure>`);
+    assert.ok(r.ok, r.message);
+    const [view] = v.engine.itemViews(r.proposal.id);
+    assert.equal(view.clean, true);
+  }
+  assert.ok(Date.now() - t < 2000);
+});
+
+test('a sibling rule in a figure is shown as a restyle of the page, not as a bar chart', async () => {
+  const v = varroEnv({});
+  const drawn = (await figureOf(REVENUE)).replace(/(<style>)/, '$1figure[data-herc-visual="v1"] ~ *{display:none}\n');
+  const r = posted(v, drawn);
+  assert.ok(r.ok, r.message);
+  assert.match(v.engine.itemViews(r.proposal.id)[0].changes, /page styles/);
+});
+
+test('an existing drawn figure cannot be changed by a page-wide transform or an edit of its inner blocks', async () => {
+  const fig = await figureOf(REVENUE, { ref: 'old' });
+  const v = varroEnv({ html: `${PAGE}\n${fig}`, script: byStep({ triage: [triage()], edit: Array.from({ length: 4 }, () => () => ({ json: answer(v, idOf(v), [], [{ op: 'transform', find: '20 M€', replace: '99 M€', scope: { within: figBlock(v, 'old'), blocks: null } }]) })) }) });
+  await run(v, '@varro change 20 M€ to 99 M€ everywhere');
+  assert.equal(v.engine.listProposals(v.doc.id).length, 0);
+  assert.ok(refusals(v).some((x) => /drawn figure would change/.test(x)), JSON.stringify([refusals(v), v.said(v.engine.listComments(v.doc.id)[0].id), v.store.db.prepare('select step,outcome,verdict from varro_trace').all()]));
+});
+
+test('a changed existing chart is an insert of a new shell and a delete of the old figure, and the old ref is not reused', async () => {
+  const fig = await figureOf(REVENUE, { ref: 'v1' });
+  const v = varroEnv({ html: `${PAGE}\n${fig}`, script: byStep({ triage: [triage({ visual: 'chart' })], edit: [() => {
+    const old = figBlock(v, 'v1');
+    return { json: answer(v, idOf(v), [{ ref: 'v1', spec: { ...REVENUE, title: 'Revenue, renamed' } }], [drawOp(v), { op: 'delete', block: old }]) };
+  }] }) });
+  await run(v, REQ);
+  const p = v.engine.listProposals(v.doc.id)[0];
+  assert.ok(p, JSON.stringify(refusals(v)));
+  assert.match(p.ops[0].html, /data-herc-visual="v1-2"/);
+  assert.match(p.ops[0].html, /Revenue, renamed/);
+});
+
+test('two open proposals never draw with the same figure name', async () => {
+  const v = varroEnv({ script: byStep({ triage: [triage({ visual: 'chart' }), triage({ visual: 'chart' })], edit: [() => ({ json: answer(v, idOf(v), [{ ref: 'v1', spec: REVENUE }], [drawOp(v)]) }), () => ({ json: answer(v, v.engine.listComments(v.doc.id)[1].id, [{ ref: 'v1', spec: REVENUE }], [drawOp(v)]) })] }) });
+  await run(v);
+  await run(v, '@varro draw a second bar chart of revenue: Q1 = 10, Q2 = 14, Q3 = 20');
+  const refs = v.engine.listProposals(v.doc.id).flatMap((p) => p.ops.map((o) => /data-herc-visual="([^"]+)"/.exec(o.html)[1]));
+  assert.equal(refs.length, 2);
+  assert.notEqual(refs[0], refs[1]);
+});
+
+test('a chart that lacks numbers asks only its own request; another request in the same job is edited', async () => {
+  const v = varroEnv({ script: byStep({ triage: [triage({ visual: 'chart' }), triage()], edit: [
+    () => ({ json: answer(v, idOf(v), [{ ref: 'v1', spec: chartWire('bar', [{ name: 'R', points: pts([['Q1', 10], ['Q2', 999]]) }]) }], [drawOp(v)]) }),
+    () => ({ json: answer(v, v.engine.listComments(v.doc.id)[1].id, [], [{ op: 'patch', block: v.block('Revenue'), find: 'twelve percent', replace: '12%' }]) }),
+  ] }) });
+  const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro draw a bar chart of revenue: Q1 = 10', blockId: v.block('Revenue') });
+  const b = v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: '@varro shorten this', blockId: v.block('Revenue') });
+  await v.engine.settle();
+  assert.match(v.said(a.comment.id).join('|'), /won't invent/);
+  assert.doesNotMatch(v.said(b.comment.id).join('|'), /won't invent/);
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.equal(p?.requester, 'cleo', 'the other request got its edit');
+});
+
+test('words that only look like drawing requests are not drawing requests', () => {
+  for (const q of ['What are the drawbacks of this plan?', 'Move the drawer text to the end', 'Rename the workflow section', 'Explain the drawdown clause']) {
+    assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: q }).act, 'decline', q);
+  }
+  assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: 'Draw a diagram of the workflow' }).visual, 'diagram');
+  assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: 'Sketch the flow' }).visual, 'diagram');
+});
+
+test('a heading that reads Timeline, Journey or Pie is a heading, not Mermaid syntax', () => {
+  for (const h of ['Timeline', 'Journey', 'Pie', 'Gantt', 'Mindmap']) assert.equal(rawSyntaxProblem(`<h2>${h}</h2>`), null, h);
+  assert.ok(rawSyntaxProblem('graph TD\n A --> B'));
+  assert.ok(rawSyntaxProblem('sequenceDiagram\n A->>B: hi'));
+  assert.ok(rawSyntaxProblem('timeline\n 2020 : a'));
+});
+
+test('a render that times out ends its own worker and its neighbours on it, and leaves the next worker alone', async () => {
+  const job = { job: 'chart', spec: chartSpec(parseSpec(REVENUE).spec, themeOf('<p>x</p>')) };
+  await render(job); // a worker is up
+  const neighbour = render(job, { ms: 200 }), slow = render(job, { ms: 1 });
+  await assert.rejects(slow, /too long/);
+  await assert.rejects(neighbour, /too long/);
+  // started after the first worker was ended, and still running when the neighbour's own 200 ms would have passed
+  const next = render(job);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.match((await next).svg, /<svg/);
+});
+
+test('a mark that two steps light is lit from the first of them', async () => {
+  const wire = { ...CHANGE_FLOW, steps: [{ caption: 'Draft.', targets: ['draft'] }, { caption: 'Review.', targets: ['review'] }, { caption: 'Back to draft.', targets: ['draft', 'merge'] }] };
+  const html = await figureOf(wire);
+  const draft = /<g[^>]*class="[^"]*hv-s(\d)[^"]*"[^>]*data-id="draft"|data-id="draft"[^>]*class="[^"]*hv-s(\d)/.exec(html);
+  assert.ok(!/hv-s0[^"]*hv-s2|hv-s2[^"]*hv-s0/.test(html), 'no mark carries two step classes');
+  assert.ok(draft === null || (draft[1] ?? draft[2]) === '0');
+});
+
+test('difference and mean are computed by the renderer and shown in the table and the description', async () => {
+  const html = await figureOf({ ...REVENUE, show: 'difference' });
+  assert.match(html, /<th>Change<\/th>/);
+  assert.match(html, /<th>Q2<\/th><td>14 M€<\/td><td>\+4 M€<\/td>/);
+  assert.match(html, /<th>Q3<\/th><td>20 M€<\/td><td>\+6 M€<\/td>/);
+  assert.match(html, /Change from Q1 to Q3: \+10 M€/);
+  const mean = await figureOf({ ...REVENUE, show: 'mean' });
+  assert.match(mean, /<th>Mean<\/th><th>14.67 M€<\/th>/);
+  assert.equal(parseSpec({ ...chartWire('donut', [{ name: 'a', points: pts([['a', 1], ['b', 2]]) }]), show: 'mean' }).ok, false);
 });

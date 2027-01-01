@@ -12,6 +12,7 @@ import { WIRE_EDITOR, EDITOR, TRIAGE, issuesOf, jsonSchemaOf, fromWire } from '.
 import { VARRO_ID } from './switch.js';
 import { createTools } from './tools.js';
 import { validateEditorAnswer } from './validator.js';
+import { figuresIn } from './visuals/guard.js';
 import { fillVisuals } from './visuals/index.js';
 
 export const STEPS = ['gate', 'context', 'triage', 'research', 'edit', 'validate', 'policy', 'output'];
@@ -27,7 +28,7 @@ export const TEXT = {
 };
 
 /** Words that ask for a drawing. Code reads them too, so one label of the triage model is never all that separates a drawing from a decline (HERC-309). */
-export const DRAWING = /\b(?:charts?|graphs?|graphiques?|plots?|diagrams?|diagrammes?|flow ?charts?|organigrammes?|infographics?|visuali[sz]\w*|illustrat\w*|animat\w*|timelines?|chronologies?|draw\w*|dessin\w*|sketch\w*|histogrammes?|camemberts?|courbes?)\b/i;
+export const DRAWING = /\b(?:charts?|graphs?|graphiques?|plots?|diagrams?|diagrammes?|flow ?charts?|organigrammes?|infographics?|visuali[sz]\w*|illustrat\w*|animat\w*|timelines?|chronologies?|draw(?:s|n|ing|ings)?|dessin\w*|sketch(?:es|ed|ing)?|histogrammes?|camemberts?|courbes?)\b/i;
 export const wantsDrawing = (t, request) => (t.visual ?? 'none') !== 'none' || DRAWING.test(request ?? '');
 
 /**
@@ -44,7 +45,7 @@ export function decideFromTriage(t, { asked = 0, request = '' } = {}) {
   if (t.clarity === 'unclear') return canAsk ? { act: 'ask', text: t.reply || TEXT.unclear, options: t.options } : { act: 'decline', text: TEXT.noMore };
   if (t.next === 'answer' && t.reply && !draws) return { act: 'answer', text: t.reply };
   const dropped = t.next === 'ask' ? 'question dropped: the triage asked but judged the request clear' : null;
-  return { act: 'edit', dropped, visual: draws ? (t.visual && t.visual !== 'none' ? t.visual : /animat|anim/i.test(request) ? 'animation' : /diagram|flow|timeline|organigramme|chronolog/i.test(request) ? 'diagram' : 'chart') : 'none' };
+  return { act: 'edit', dropped, visual: draws ? (t.visual && t.visual !== 'none' ? t.visual : /\banimat\w*/i.test(request) ? 'animation' : /\b(?:diagrams?|diagrammes?|flows?|timelines?|organigrammes?|chronolog\w*)\b/i.test(request) ? 'diagram' : 'chart') : 'none' };
 }
 
 /** The editor's class, which picks its first model. Code can raise it from what the targets are; the model's labels never lower it. */
@@ -126,9 +127,15 @@ export class Pipeline {
     try { out = await this.edit({ docId, jobId, started }, { items: editable, passages: [], pack, page }); } catch (e) { for (const it of editable) fail(it, e); return { jobId, results }; }
 
     // 5 and 6. Policy and output: propose only
-    if (out.type === 'too-large') for (const it of editable) finish(it, 'declined', TEXT.tooLarge);
-    else if (!out.ok) for (const it of editable) finish(it, 'failed', `${TEXT.cannotEdit} ${out.error ? `(${out.error.slice(0, 160)})` : ''}`.trim());
-    else this.output({ docId, jobId, answer: out.answer, items: editable, finish });
+    // A request whose chart lacks numbers is asked for them alone; the other requests of the job were edited without it.
+    const asked = out.asks ?? new Map();
+    for (const [thread, text] of asked) this.askAbout(docId, editable.find((i) => i.threadId === thread), { text, options: [] }, finish);
+    const rest = editable.filter((i) => !asked.has(i.threadId));
+    if (rest.length) {
+      if (out.type === 'too-large') for (const it of rest) finish(it, 'declined', TEXT.tooLarge);
+      else if (!out.ok) for (const it of rest) finish(it, 'failed', `${TEXT.cannotEdit} ${out.error ? `(${out.error.slice(0, 160)})` : ''}`.trim());
+      else this.output({ docId, jobId, answer: out.answer, items: rest, finish });
+    }
     return { jobId, results };
   }
 
@@ -154,6 +161,19 @@ export class Pipeline {
       ({ model, reasoning } = route.onFailure[0]);
     }
     throw new ProviderError('bad-output', { message: 'triage unreadable twice' });
+  }
+
+  /** Asks within the two-question limit of the thread; past it the request is declined. */
+  askAbout(docId, it, d, finish) {
+    const asked = this.engine.store.getComment(it.threadId)?.varroAsked ?? 0;
+    if (asked >= LIMITS.questionsPerThread) finish(it, 'declined', TEXT.noMore);
+    else this.ask(docId, it, d, finish);
+  }
+
+  /** The names of the figures in proposals still open: a new figure never takes one of them, or two accepted figures would share styles and ids. */
+  openRefs(docId) {
+    const htmls = this.engine.listProposals(docId).flatMap((p) => [...(p.ops ?? []), ...(p.items ?? []).flatMap((i) => i.ops ?? [])]).flatMap((op) => [op.html, op.replace].flat()).filter((h) => typeof h === 'string');
+    return htmls.flatMap((h) => figuresIn(h).map((f) => f.ref));
   }
 
   /** The waiting mark, the question and its numbered options. A person's reply, tagged or not, resumes Varro. */
@@ -216,8 +236,13 @@ export class Pipeline {
         let answer = fromWire(res.json), rendered = new Set(), v = null;
         const shape = EDITOR.safeParse(answer);
         if (shape.success) {
-          const f = await fillVisuals({ answer: shape.data, page: page.html, requests, renderer: this.renderer });
-          if (f.ask) { h.ledger.settleTrace(res.traceId, { verdict: 'asked for the numbers' }); return { ok: true, answer: { type: 'ask', reply: f.ask, options: [], revisions: [], visuals: [] } }; }
+          const f = await fillVisuals({ answer: shape.data, page: page.html, requests, renderer: this.renderer, takenRefs: this.openRefs(job.docId) });
+          if (f.asks) {
+            h.ledger.settleTrace(res.traceId, { verdict: 'asked for the numbers' });
+            const rest = items.filter((i) => !f.asks.has(i.threadId));
+            const sub = rest.length ? await this.edit(job, { items: rest, passages, pack, page }) : { ok: true, answer: null };
+            return { ...sub, asks: f.asks };
+          }
           if (!f.ok) v = { ok: false, error: f.error };
           else { answer = f.answer; rendered = new Set(f.drawn.map((d) => d.html)); }
         }
@@ -235,14 +260,7 @@ export class Pipeline {
   output({ docId, jobId, answer, items, finish }) {
     if (answer.type === 'answer') { for (const it of items) finish(it, 'answered', answer.reply); return; }
     if (answer.type === 'decline') { for (const it of items) finish(it, 'declined', answer.reply); return; }
-    if (answer.type === 'ask') {
-      for (const it of items) {
-        const asked = this.engine.store.getComment(it.threadId)?.varroAsked ?? 0;
-        if (asked >= LIMITS.questionsPerThread) finish(it, 'declined', TEXT.noMore);
-        else this.ask(docId, it, { text: answer.reply, options: answer.options }, finish);
-      }
-      return;
-    }
+    if (answer.type === 'ask') { for (const it of items) this.askAbout(docId, it, { text: answer.reply, options: answer.options }, finish); return; }
     // Policy gate: Varro only proposes. `autoAccept: false` keeps even a page's own auto-accept setting from applying it.
     const byThread = new Map(items.map((i) => [i.threadId, i]));
     const done = new Set();

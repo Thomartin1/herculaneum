@@ -22,7 +22,7 @@ const unitOf = z.string().min(1).max(12).regex(/^[\p{L}\p{Sc}%°/ ]+$/u).optiona
 const Chart = z.object({
   family: z.literal('chart'), kind: z.enum(CHART_KINDS), title: words(LIMITS.title),
   xTitle: words(LIMITS.label).optional(), yTitle: words(LIMITS.label).optional(), unit: unitOf,
-  panelMark: z.enum(['bar', 'line']).optional(), show: z.enum(['total', 'share']).optional(),
+  panelMark: z.enum(['bar', 'line']).optional(), show: z.enum(['total', 'share', 'difference', 'mean']).optional(),
   series: z.array(Series).min(1).max(LIMITS.series), steps,
 }).strict();
 
@@ -41,7 +41,7 @@ export const WIRE_SPEC = z.object({
   kind: z.enum([...CHART_KINDS, ...DIAGRAM_KINDS]),
   title: z.string().max(LIMITS.title * 2),
   xTitle: nullable(z.string().max(80)), yTitle: nullable(z.string().max(80)), unit: nullable(z.string().max(12)),
-  panelMark: nullable(z.enum(['bar', 'line'])), show: nullable(z.enum(['total', 'share'])), direction: nullable(z.enum(['LR', 'TB'])),
+  panelMark: nullable(z.enum(['bar', 'line'])), show: nullable(z.enum(['total', 'share', 'difference', 'mean'])), direction: nullable(z.enum(['LR', 'TB'])),
   series: z.array(z.object({ name: z.string().max(80), points: z.array(z.object({ label: z.string().max(80), x: nullable(z.number()), y: z.number() }).strict()).max(LIMITS.points * 2) }).strict()).max(LIMITS.series * 2),
   nodes: z.array(z.object({ id: z.string().max(40), label: z.string().max(80), shape: nullable(z.enum(['box', 'round', 'diamond'])) }).strict()).max(LIMITS.nodes * 2),
   edges: z.array(z.object({ from: z.string().max(40), to: z.string().max(40), label: nullable(z.string().max(80)) }).strict()).max(LIMITS.edges * 2),
@@ -94,6 +94,7 @@ function relations(s) {
       if (s.series.some((x) => x.points.map((p) => p.label).join('\u0000') !== first)) return 'every series of a grouped or stacked chart lists the same labels in the same order';
     }
     if (s.show === 'share' && !['donut', 'stacked', 'bar'].includes(s.kind)) return 'show share is for donut, stacked and bar charts';
+    if ((s.show === 'difference' || s.show === 'mean') && (!['bar', 'line', 'area'].includes(s.kind) || s.series.length !== 1)) return 'show difference and show mean are for a bar, line or area chart of one series';
     if (s.show === 'total' && !['stacked', 'grouped', 'bar'].includes(s.kind)) return 'show total is for bar, grouped and stacked charts';
     return stepProblem(s, new Set([...s.series.map((x) => x.name), ...s.series.flatMap((x) => x.points.map((p) => p.label))]));
   }

@@ -4,19 +4,23 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { firefox, webkit } from 'playwright-core';
 import { launchChrome } from './launch.js';
+import { needsClicks } from './webkit-clicks.js';
 import { startScratch } from '../scripts/try.js';
 import { figureOf, REVENUE, CHANGE_FLOW } from '../test/helpers-visuals.js';
 
 const WAIT = { timeout: 10000 };
 const SHOTS = process.env.HERC_SHOTS;
 const NOTE = '<h1>Quarterly report</h1><p>Revenue grew by twelve percent in the third quarter.</p><p>Costs stayed flat across all teams.</p>';
+const ENGINE = process.env.HERC_BROWSER || 'chrome';
+const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
 let scratch, browser, owner;
 
 before(async () => {
   scratch = await startScratch();
   owner = await scratch.signIn('owner@bench.test', 'Owner');
-  browser = await launchChrome();
+  browser = await LAUNCH[ENGINE]();
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 });
 after(async () => { await browser?.close(); await scratch?.stop(); });
@@ -44,9 +48,9 @@ async function open(doc, options = {}) {
 }
 const until = async (read, want) => { const end = Date.now() + 5000; let v; while (Date.now() < end) { v = await read(); if (want.test(v)) return v; await new Promise((r) => setTimeout(r, 100)); } assert.match(v, want); };
 // The viewer fades a preview in; a picture waits for it to end.
-const shot = async (page, name) => SHOTS && (await page.waitForTimeout(1500), page.screenshot({ path: path.join(SHOTS, `${name}.png`) }));
+const shot = async (page, name) => SHOTS && (await page.waitForTimeout(1500), page.screenshot({ path: path.join(SHOTS, `${ENGINE}-${name}.png`) }));
 
-test('a drawn bar chart is named on the Changes line, previews in the frame with its data table closed, and stays after accepting', async () => {
+test('a drawn bar chart is named on the Changes line, previews in the frame with its data table closed, and stays after accepting', needsClicks, async () => {
   const doc = await proposed(await figureOf(REVENUE));
   const { page, card, frame, context } = await open(doc);
   await card.getByText('a bar chart', { exact: false }).waitFor(WAIT);
@@ -68,7 +72,7 @@ test('a drawn bar chart is named on the Changes line, previews in the frame with
   await context.close();
 });
 
-test('an animated diagram loops with a pause control that stops it, and shows its final state at rest under reduced motion', async () => {
+test('an animated diagram loops with a pause control that stops it, and shows its final state at rest under reduced motion', needsClicks, async () => {
   const html = await figureOf({ ...CHANGE_FLOW, steps: STEPS });
   const doc = await proposed(html);
   const running = (frame) => frame.locator('figure[data-herc-visual="v1"] .hv-s1').first().evaluate((el) => getComputedStyle(el).animationPlayState + '|' + getComputedStyle(el).animationName);
@@ -90,7 +94,7 @@ test('an animated diagram loops with a pause control that stops it, and shows it
     await until(() => running(frame), /^running\|/);
     await context.close();
   }
-  // Chrome's reduced-motion emulation does not reach the sealed frame (another origin), so the reduced case is read on a page of its own with the same figure.
+  // The browser's reduced-motion emulation does not reach the sealed frame (another origin), so the reduced case is read on a page of its own with the same figure.
   const context = await browser.newContext({ viewport: { width: 760, height: 640 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   await page.setContent(`<!doctype html><body style="margin:16px;font:16px Arial">${html}</body>`);

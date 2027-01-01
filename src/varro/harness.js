@@ -177,6 +177,7 @@ class Request {
     const h = this.h;
     this.calls++;
     let res;
+    const t0 = Date.now();
     try {
       res = await this.provider.complete(req);
     } catch (e) {
@@ -185,7 +186,10 @@ class Request {
       // counting the usage the provider reported, or the call's worst case when it reported none.
       const billed = kind === 'timeout' || (kind === 'bad-output' && !e.usage) ? worst : e.usage ? costMicro(req.model, e.usage, { endpointFactor: this.provider.endpointFactor }) : 0;
       this.budget.spent += billed;
-      this._record(base, { model: req.model, costMicro: billed, outcome: `error:${kind}`, usage: e.usage ?? {}, requestId: e.requestId ?? null }, shares);
+      const usageId = this._record(base, { model: req.model, costMicro: billed, outcome: `error:${kind}`, usage: e.usage ?? {}, requestId: e.requestId ?? null, latencyMs: Date.now() - t0 }, shares);
+      // A call that failed leaves its prompt and the reason too, so a run that ends in 'could not answer' can be read back.
+      h.ledger.trace({ usageId, at: base.at, docId: this.docId, jobId: this.jobId, item: this.threadId, step, promptVersion: base.promptVersion, usage: e.usage ?? {}, latencyMs: Date.now() - t0, outcome: `error:${kind}`, verdict: e.status ? `status ${e.status}` : null, payer: this.payer,
+        sent: { system: req.system, messages: req.messages, tools: req.tools?.map((x) => x.name) } });
       h.log(`varro: ${step} call failed (${kind}${e.status ? ` ${e.status}` : ''})`);
       if (kind === 'quota') { h.pause(); throw new CapError('paused', REPLIES.paused); }
       if (kind === 'rate' && !retried && this.calls < h.caps.requestCalls) { await h.sleep(h.backoffMs); return this._call(req, base, step, worst, shares, true); }

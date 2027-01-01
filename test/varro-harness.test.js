@@ -302,3 +302,16 @@ test('purging a document erases its traces and keeps the traces of other documen
   e.purgeDoc(d.id);
   assert.deepEqual(store.db.prepare('SELECT doc_id FROM varro_trace').all().map((r) => r.doc_id), ['other']);
 });
+
+// The captain's try: a three-request edit ended in "could not answer just now" and the record held no row for the edit call that failed.
+test('a call that times out leaves a trace row with its reason, and the prompt only on a local server', async () => {
+  const local = make({ script: [{ error: 'timeout' }], fullText: true });
+  await assert.rejects(begin(local.h).complete(call({ system: 'SYSTEM-TEXT' })), { kind: 'timeout' });
+  const t = local.store.db.prepare('SELECT * FROM varro_trace').get();
+  assert.deepEqual({ step: t.step, outcome: t.outcome, job: t.job_id }, { step: 'edit', outcome: 'error:timeout', job: ctx.jobId });
+  assert.match(t.messages, /SYSTEM-TEXT/);
+  const hosted = make({ script: [{ error: 'timeout' }], fullText: false });
+  await assert.rejects(begin(hosted.h).complete(call({ system: 'SYSTEM-TEXT' })), { kind: 'timeout' });
+  const h = hosted.store.db.prepare('SELECT * FROM varro_trace').get();
+  assert.deepEqual({ outcome: h.outcome, messages: h.messages }, { outcome: 'error:timeout', messages: null });
+});

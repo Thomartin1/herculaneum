@@ -14,7 +14,7 @@ import { createTools } from './tools.js';
 import { validateEditorAnswer } from './validator.js';
 
 export const STEPS = ['gate', 'context', 'triage', 'research', 'edit', 'validate', 'policy', 'output'];
-export const LIMITS = { questionsPerThread: 2, editAttempts: 3, toolCalls: 8, inputTokens: 32_000, callMs: 60_000, requestMs: 180_000, editTokens: 8000, waitDays: 14 };
+export const LIMITS = { questionsPerThread: 2, editAttempts: 3, toolCalls: 8, inputTokens: 32_000, callMs: 60_000, editCallMs: 120_000, requestMs: 180_000, editTokens: 8000, waitDays: 14 };
 
 export const TEXT = {
   cannotEdit: "I couldn't turn that into a valid edit.",
@@ -183,7 +183,7 @@ export class Pipeline {
           res = await first.req.complete({
             step, promptVersion: EDIT_VERSION, model: attempts[n].model, reasoning: attempts[n].reasoning, system: EDIT_SYSTEM, messages, shares,
             tools: tools.list().map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema })),
-            schema: jsonSchemaOf('edit', EDITOR, { strict: false }), maxTokens: LIMITS.editTokens, timeoutMs: LIMITS.callMs, cacheKey: `varro:${job.docId}`,
+            schema: jsonSchemaOf('edit', EDITOR, { strict: false }), maxTokens: LIMITS.editTokens, timeoutMs: LIMITS.editCallMs, cacheKey: `varro:${job.docId}`,
           });
         } catch (e) {
           if (e instanceof ProviderError && e.kind === 'bad-output') { res = null; lastError = 'your answer was not valid JSON'; break; }

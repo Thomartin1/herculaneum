@@ -18,7 +18,7 @@ const bare = (html, list) => { let out = html; for (const f of [...list].filter(
 
 // The warnings' reading keeps a figure's style, so a figure that hides its own text still warns hidden text. It leaves out only the three rules figure.js writes
 // for the pause control (pauseRules), as whole rules at the start of the figure's own style element, and only where the figure holds the server's exact pause
-// control and no other element with a pause class; anything else in the figure keeps its rules in the reading.
+// control and no other element with a pause class (a static figure holds the rules and no control, and is left out too when nothing carries a pause class); anything else in the figure keeps its rules in the reading.
 const PAUSE_CLASS = /class="[^"]*\bhv-(?:pausebox|pause|on|off)\b/g;
 function unpaused(numbered, ref) {
   const text = numbered.replace(/ data-b="[^"]*"/g, '');
@@ -26,7 +26,8 @@ function unpaused(numbered, ref) {
   if (!m) return numbered;
   const body = m[3];
   const control = pauseControl(`hv-${ref}-`);
-  if (body.split(control).length !== 2 || (body.match(PAUSE_CLASS) ?? []).length !== 4) return numbered;
+  const held = (body.match(PAUSE_CLASS) ?? []).length;
+  if (!(held === 0 || (held === 4 && body.split(control).length === 2))) return numbered;
   let css = m[2];
   for (const rule of pauseRules(ref)) css = css.startsWith(rule) ? css.slice(rule.length) : css.replace(`\n${rule}`, '').replace(`}${rule}`, '}');
   return `${m[1]}<style>${css}</style>${m[3]}`;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mistralProvider, MISTRAL_EU_URL } from '../src/varro/mistral.js';
 import { anthropicProvider } from '../src/varro/anthropic.js';
 import { standInProvider } from '../src/varro/standin.js';
+import fs from 'node:fs';
 import { ProviderError } from '../src/varro/provider.js';
 import { claudeCommentResponder, claudeRegenerator } from '../src/claude.js';
 
@@ -133,4 +134,15 @@ test('the stand-in provider replays its script, records each request, and fails 
   await assert.rejects(p.complete(REQ), /no scripted answer for call 3/);
   assert.equal(p.calls.length, 3);
   assert.equal(p.calls[0].system, 'You edit pages.');
+});
+
+// A local try: Mistral answered an edit covering three comments with the object inside ``` fences, twice, and every attempt was thrown away as not JSON. The text is that real answer.
+test('Mistral: an edit answer wrapped in fences and repeated is read from its first object, and a text with no object is still refused', async () => {
+  const text = fs.readFileSync(new URL('./fixtures/varro-mistral-edit-fenced-twice.txt', import.meta.url), 'utf8');
+  const { fetchImpl } = recorder(reply({ choices: [{ message: { content: text } }], usage: { prompt_tokens: 7440, completion_tokens: 1527 } }));
+  const out = await mistralProvider({ apiKey: KEY, fetchImpl }).complete({ ...REQ, tools: undefined, schema: { name: 'edit', schema: { type: 'object' }, strict: false } });
+  assert.equal(out.json.type, 'propose');
+  assert.deepEqual(out.json.revisions.map((r) => r.items[0].thread), ['c1', 'c2', 'c3']);
+  const none = recorder(reply({ choices: [{ message: { content: 'I cannot do that.' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+  await assert.rejects(mistralProvider({ apiKey: KEY, fetchImpl: none.fetchImpl }).complete({ ...REQ, tools: undefined }), { kind: 'bad-output' });
 });

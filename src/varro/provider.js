@@ -39,8 +39,23 @@ export const parseToolArgs = (s) => {
   try { return JSON.parse(s || '{}'); } catch { throw new ProviderError('bad-output', { message: 'a tool call whose arguments are not JSON' }); }
 };
 
+// Mistral, asked for JSON with a loose schema, sometimes wraps the object in ``` fences and repeats it, so a plain parse fails on a good answer. The first complete object is taken; the validators still judge its content.
+function firstObject(text) {
+  const start = text.indexOf('{');
+  for (let i = start, depth = 0, inString = false; i >= 0 && i < text.length; i++) {
+    const c = text[i];
+    if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; continue; }
+    if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
+}
+
 export const parseJsonAnswer = (text) => {
-  try { return JSON.parse(text); } catch { throw new ProviderError('bad-output', { message: 'an answer that is not JSON' }); }
+  try { return JSON.parse(text); } catch { /* fenced or repeated: try the first object */ }
+  try { const o = firstObject(text); if (o) return JSON.parse(o); } catch { /* fall through */ }
+  throw new ProviderError('bad-output', { message: 'an answer that is not JSON' });
 };
 
 export function errorFromStatus(status, requestId) {

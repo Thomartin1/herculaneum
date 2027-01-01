@@ -17,9 +17,19 @@ function figures(html) {
 const bare = (html, list) => { let out = html; for (const f of [...list].filter((x) => x.genuine).sort((a, b) => b.start - a.start)) out = out.slice(0, f.start) + f.text.replace(/<style[^>]*>[\s\S]*?<\/style>/, '') + out.slice(f.end); return out; };
 
 // The warnings' reading keeps a figure's style, so a figure that hides its own text still warns hidden text. It leaves out only the three rules figure.js writes
-// for the pause control (pauseRules), as whole rules at the start of the figure's own style element, and only where the figure holds the server's exact pause
-// control and no other element with a pause class (a static figure holds the rules and no control, and is left out too when nothing carries a pause class); anything else in the figure keeps its rules in the reading.
-const PAUSE_CLASS = /class="[^"]*\bhv-(?:pausebox|pause|on|off)\b/g;
+// for the pause control (pauseRules), as whole top-level rules of the figure's own first style element (a selector list that merely ends in one is another rule),
+// and only where the figure holds the server's exact pause control and no other element with a pause class (a static figure holds the rules and no control, and is
+// left out too when nothing carries a pause class). The class test ignores case because a page without a doctype renders in quirks mode, where class selectors do.
+const PAUSE_CLASS = /class="[^"]*\bhv-(?:pausebox|pause|on|off)\b/gi;
+function topRules(css) {
+  const out = []; let depth = 0, from = 0;
+  for (let i = 0; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}' && depth > 0 && --depth === 0) { out.push(css.slice(from, i + 1)); from = i + 1; }
+  }
+  out.push(css.slice(from));
+  return out;
+}
 function unpaused(numbered, ref) {
   const text = numbered.replace(/ data-b="[^"]*"/g, '');
   const m = /^(<figure[^>]*>)<style>([\s\S]*?)<\/style>([\s\S]*)$/.exec(text);
@@ -28,8 +38,8 @@ function unpaused(numbered, ref) {
   const control = pauseControl(`hv-${ref}-`);
   const held = (body.match(PAUSE_CLASS) ?? []).length;
   if (!(held === 0 || (held === 4 && body.split(control).length === 2))) return numbered;
-  let css = m[2];
-  for (const rule of pauseRules(ref)) css = css.startsWith(rule) ? css.slice(rule.length) : css.replace(`\n${rule}`, '').replace(`}${rule}`, '}');
+  const own = new Set(pauseRules(ref));
+  const css = topRules(m[2]).filter((r) => !own.has(r.replace(/^\n/, ''))).join('');
   return `${m[1]}<style>${css}</style>${m[3]}`;
 }
 const scanned = (html, list) => { let out = html; for (const f of [...list].filter((x) => x.genuine).sort((a, b) => b.start - a.start)) out = out.slice(0, f.start) + unpaused(f.text, f.ref) + out.slice(f.end); return out; };

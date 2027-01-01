@@ -70,15 +70,23 @@ const hasText = (n) => {
 // Elements whose text is drawn in reading order; a link's start is read only through these, and any other element holding text makes the link's words unclear.
 const DRAWN = new Set(['a', 'abbr', 'acronym', 'b', 'big', 'cite', 'code', 'dfn', 'em', 'font', 'i', 'kbd', 'label', 'mark', 'p', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var', 'div', 'center', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol', 'section', 'article', 'figure', 'figcaption', 'header', 'footer', 'nav', 'main', 'aside', 'blockquote', 'pre', 'ins', 'del', 'bdi', 'button', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'svg', 'g', 'text', 'tspan']);
 // Tooltips of SVG, which no one reads as the link's words.
-const TOOLTIP = new Set(['title', 'desc']);
+const TOOLTIP = new Set(['title', 'desc']); // only in SVG: an HTML desc is an unknown element, which is drawn inline
 /** Elements whose text a browser never draws in the page: fallback content, data lists, inert templates and SVG definitions. */
 const UNDRAWN_HIDDEN = new Set(['canvas', 'video', 'audio', 'datalist', 'noscript', 'template', 'noembed', 'noframes', 'rp', 'object', 'iframe', 'defs', 'metadata', 'symbol', 'clippath', 'mask', 'annotation', 'annotation-xml']);
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const SVG_HIDING = new Set(['display', 'visibility', 'opacity', 'fill-opacity', 'font-size', 'fill', 'transform', 'filter']);
+const SVG_HIDING = new Set(['display', 'visibility', 'opacity', 'fill-opacity', 'font-size', 'transform', 'filter']);
 // What can draw characters away from their order in the markup. Rules in the page's own style parts are not read, which only a check in a real browser would close.
-const REORDERING = /unicode-bidi|direction|writing-mode|\b(float|position|order|transform|translate|rotate|left|right|top|margin-left|margin-right)\s*:/i;
 const SVG_PLACED = new Set(['x', 'y', 'dx', 'dy', 'rotate', 'transform']);
-const reorders = (el) => !!el.attrs?.some((a) => a.name === 'dir' || (a.name === 'style' && REORDERING.test(a.value)) || (el.namespaceURI === SVG_NS && (el.tagName === 'text' || el.tagName === 'tspan') && SVG_PLACED.has(a.name)));
+/** Whether a style moves the characters of an element's text: a bidi override always; the rest only when `full`, since a moved ancestor leaves the words of a link inside it in order. */
+const movesText = (style, full) => declarationsOf(cssPlain(style)).some(([n, v]) => {
+  v = v.toLowerCase();
+  if (n === 'unicode-bidi') return /override/.test(v);
+  if (!full) return false;
+  return (n === 'float' && /^(left|right|inline)/.test(v)) || (n === 'position' && /^(absolute|fixed)/.test(v)) || (n === 'order' && !/^0?$/.test(v))
+    || (/^(transform|translate|rotate)$/.test(n) && v !== 'none') || (n === 'writing-mode' && !/^horizontal-tb/.test(v));
+});
+const reorders = (el, full) => (el.tagName === 'bdo' && el.attrs?.some((a) => a.name === 'dir'))
+  || !!el.attrs?.some((a) => (a.name === 'style' && movesText(a.value, full)) || (full && el.namespaceURI === SVG_NS && (el.tagName === 'text' || el.tagName === 'tspan') && SVG_PLACED.has(a.name)));
 const starts = new WeakMap();
 /** A link's first 300 characters as a browser shows them, and whether an element that may change what is drawn sits in them: whitespace collapsed, blank text and elements skipped, so padding cannot push a shown address out of view. Remembered per node, so nested links read each node once. */
 function textStart(n, max = 300) {
@@ -87,8 +95,8 @@ function textStart(n, max = 300) {
   for (const c of n.childNodes ?? []) {
     if (text.length >= max) break;
     if (c.nodeName === '#text') { if (c.value.trim() !== '') text += c.value.replace(/\s+/g, ' '); continue; }
-    if (TOOLTIP.has(c.tagName) || !hasText(c)) continue;
-    if (!DRAWN.has(c.tagName) || reorders(c)) { unclear = true; continue; }
+    if ((c.namespaceURI === SVG_NS && TOOLTIP.has(c.tagName)) || !hasText(c)) continue;
+    if (!DRAWN.has(c.tagName) || reorders(c, true)) { unclear = true; continue; }
     const inner = textStart(c, max);
     text += inner.text;
     unclear ||= inner.unclear;
@@ -112,13 +120,24 @@ const sameColour = (a, b) => { const x = toRgb(a), y = toRgb(b); return !!x && !
 
 const declarationsOf = (css) => css.split(/[;{}]/).map((d) => { const i = d.indexOf(':'); return i < 0 ? null : [d.slice(0, i).trim().toLowerCase(), d.slice(i + 1).trim()]; }).filter((d) => d && d[0]);
 // A colour no one sees: transparent, or an alpha of zero.
-const CLEAR = /^(transparent\b|none\b|(?:rgb|hsl)a?\([^)]*[,/]\s*0(?:\.0+)?%?\s*\)|#[0-9a-f]{3}0$|#[0-9a-f]{6}00$)/;
+const CLEAR = /^(transparent\b|none\b|(?:rgb|hsl)a?\(\s*[^,/)\s]+(?:\s*,\s*|\s+)[^,/)\s]+(?:\s*,\s*|\s+)[^,/)\s]+(?:\s*,\s*|\s*\/\s*)0(?:\.0+)?%?\s*\)|#[0-9a-f]{3}0$|#[0-9a-f]{6}00$)/;
 const HIDING = [
   [/^display$/, /^none\b/], [/^visibility$/, /^(hidden|collapse)\b/], [/^(fill-)?opacity$/, /^(0|0?\.0+)%?$/], [/^font-size$/, /^0(px|em|rem|pt|%)?$/],
   [/^(color|-webkit-text-fill-color)$/, CLEAR], [/^transform$/, /scale(?:3d|x|y)?\(\s*0(\.0+)?\s*[,)]|scale\(\s*[^,)]+,\s*0(\.0+)?\s*\)/], [/^scale$/, /^0(\.0+)?(\s|$)/], [/^filter$/, /opacity\(\s*0(\.0+)?%?\s*\)/], [/^content-visibility$/, /^hidden\b/], [/^text-indent$/, /^-\d{3,}/], [/^(height|width|max-height|max-width)$/, /^0(px|em|rem)?$/], [/^(clip|clip-path)$/, /^(rect\(\s*0|inset\(\s*50%|circle\(\s*0)/],
 ];
 const ADDRESSY = /(https?:\/\/|www\.)\S|\b[a-z0-9-]+\.(com|org|net|app|io|example)\b/i;
 const hides = ([name, value]) => HIDING.some(([n, v]) => n.test(name) && v.test(value.toLowerCase()));
+/** The paint an SVG text is drawn with: its own value, else the nearest ancestor's (style wins over the attribute). */
+function paintOf(el, name) {
+  for (let x = el, depth = 0; x?.tagName && depth < 50; x = x.parentNode, depth++) {
+    const style = x.attrs.find((a) => a.name === 'style');
+    const d = style && declarationsOf(cssPlain(style.value)).find(([n]) => n === name);
+    if (d) return d[1].trim().toLowerCase();
+    const a = x.attrs.find((q) => q.name === name);
+    if (a) return a.value.trim().toLowerCase();
+  }
+  return null;
+}
 /** Whether declarations hide their element: one hiding declaration, or an absolute or fixed position far off the page. */
 const hidesAll = (decls) => decls.some(hides) || (decls.some(([n, v]) => n === 'position' && /^(absolute|fixed)\b/i.test(v)) && decls.some(([n, v]) => /^(left|top|right|bottom)$/.test(n) && /^-\d{4,}/.test(v)));
 
@@ -225,7 +244,6 @@ function findings(html) {
     const own = decls.find((d) => d[0] === 'background-color' || d[0] === 'background');
     if (el && colour && hasText(el) && sameColour(colour[1], own ? own[1] : (background ?? '')) ) { add('hidden', `same colour ${colour[1].slice(0, 20)}`); hiddenNow = true; }
     if (el && hidesAll(decls)) hiddenNow = true;
-    if (el && hasText(el) && decls.some(([n, v]) => n === 'fill' && CLEAR.test(v.toLowerCase()))) { add('hidden', 'fill clear'); hiddenNow = true; }
   };
   // What an element the page hides says is keyed by the text itself, so words added inside something already hidden are news.
   // Only the outermost hidden element is keyed: its text already holds the text of the hidden elements inside it.
@@ -234,7 +252,7 @@ function findings(html) {
   const hiding = hidingSelectors(tree);
   const visit = (n, inHidden = false, moved = false) => {
     let hid = inHidden;
-    if (typeof n.tagName === 'string' && reorders(n)) moved = true;
+    if (typeof n.tagName === 'string' && reorders(n, false)) moved = true;
     if (typeof n.tagName === 'string') {
       hiddenNow = false;
       const attrs = Object.fromEntries(n.attrs.map((a) => [a.name, a.value]));
@@ -252,17 +270,21 @@ function findings(html) {
         for (const c of hiddenIn(a.value)) add('hidden', `zero-width ${c.codePointAt(0).toString(16)} in ${a.name}`);
       }
       if (hiding.matches(n.tagName, attrs) && hasText(n)) hiddenNow = true;
+      if (n.namespaceURI === SVG_NS && (n.tagName === 'text' || n.tagName === 'tspan') && hasText(n)) {
+        const fill = paintOf(n, 'fill'), stroke = paintOf(n, 'stroke');
+        if (fill !== null && CLEAR.test(fill) && (stroke === null || CLEAR.test(stroke))) { add('hidden', 'svg fill clear'); hiddenNow = true; }
+      }
       if (n.tagName === 'dialog' && !('open' in attrs) && hasText(n)) hiddenNow = true;
       if (UNDRAWN_HIDDEN.has(n.tagName.toLowerCase()) && hasText(n.content ?? n)) hiddenNow = true;
-      if (n.namespaceURI === SVG_NS && hasText(n)) for (const a of n.attrs) if (SVG_HIDING.has(a.name) && (hides([a.name, a.value]) || (a.name === 'fill' && CLEAR.test(a.value.trim().toLowerCase())))) { add('hidden', `svg ${a.name}:${a.value.slice(0, 20)}`); hiddenNow = true; }
+      if (n.namespaceURI === SVG_NS && hasText(n)) for (const a of n.attrs) if (SVG_HIDING.has(a.name) && hides([a.name, a.value])) { add('hidden', `svg ${a.name}:${a.value.slice(0, 20)}`); hiddenNow = true; }
       if (hiddenNow && !inHidden) hiddenText(n);
       hid = inHidden || hiddenNow;
       if (n.tagName === 'a' && attrs.href) {
         const start = textStart(n);
-        const shown = start.text.trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
+        const shown = start.text.trim().replace(/^[^\p{L}\p{N}]+/u, '').match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
         const host = (() => { try { return new URL(attrs.href, 'https://page.invalid/').hostname.toLowerCase(); } catch { return null; } })();
         if (shown && host && host !== 'page.invalid' && shown[1].toLowerCase().replace(/^www\./, '') !== host.replace(/^www\./, '')) add('hidden', `link shows ${shown[1].toLowerCase()} but goes to ${host}`);
-        else if ((start.unclear || moved) && host && host !== 'page.invalid') add('hidden', `link words unclear, goes to ${host}`);
+        else if ((start.unclear || moved || reorders(n, true)) && host && host !== 'page.invalid') add('hidden', `link words unclear, goes to ${host}`);
       }
     } else if (n.nodeName === '#text') {
       for (const m of hiddenIn(n.value)) add('hidden', `zero-width ${m.codePointAt(0).toString(16)}`);

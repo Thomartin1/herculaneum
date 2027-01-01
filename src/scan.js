@@ -129,20 +129,19 @@ function hidingSelectors(tree) {
   const visit = (n) => {
     if (n.tagName === 'style') {
       const css = cssPlain(textOf(n));
-      const headers = [];
+      const headers = [], starts = [];
       let from = 0, printDepth = 0;
       for (const m of css.matchAll(/[{};]/g)) {
         const text = css.slice(from, m.index);
         from = m.index + 1;
-        if (m[0] === '{') { headers.push(text.trim()); if (/^@media\s+(?:only\s+)?print(?:\s+and\b[^,]*)?$/i.test(headers.at(-1))) printDepth++; }
+        if (m[0] === '{') { headers.push(text.trim()); starts.push(m.index + 1); if (/^@media\s+(?:only\s+)?print(?:\s+and\b[^,]*)?$/i.test(headers.at(-1))) printDepth++; }
         else if (m[0] === '}') {
-          const header = headers.pop();
+          const header = headers.pop(), start = starts.pop();
           if (header === undefined) continue;
           if (/^@media\s+(?:only\s+)?print(?:\s+and\b[^,]*)?$/i.test(header)) printDepth--;
-          else if (!printDepth && header && !header.startsWith('@') && declarationsOf(text).some(hides)) addRule(header);
+          else if (!printDepth && header && !header.startsWith('@') && declarationsOf(css.slice(start, m.index)).some(hides)) addRule(header);
         }
       }
-      // A last declaration written without its closing `;` is part of `text` above, so the body is read whole at the `}`.
     }
     for (const c of n.childNodes ?? []) visit(c);
     if (n.content) visit(n.content);
@@ -155,7 +154,8 @@ function hidingSelectors(tree) {
       if (!byId.size && !byClass.size && !byTag.size && !any.length) return false;
       const classes = (attrs.class ?? '').split(/\s+/).filter(Boolean);
       const candidates = [...(byId.get(attrs.id) ?? []), ...classes.flatMap((c) => byClass.get(c) ?? []), ...(byTag.get(name) ?? []), ...any];
-      for (const r of candidates) { if (checks >= MAX_RULE_CHECKS) return false; if (fits(r, name, attrs, classes)) return true; }
+      // Past the budget an element counts as hidden when any rule names one of its tokens: the bound keeps time linear without letting hidden text through.
+      for (const r of candidates) { if (checks >= MAX_RULE_CHECKS) return true; if (fits(r, name, attrs, classes)) return true; }
       return false;
     },
   };

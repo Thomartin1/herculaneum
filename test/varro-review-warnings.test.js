@@ -202,3 +202,20 @@ test('a rule that hides only in print does not make its element hidden text on s
   const screen = sheet('@media (min-width: 1px)');
   assert.deepEqual(reviewWarnings(screen, screen.replace('old', 'older')), [W.hidden]);
 });
+
+test('a hiding rule is read however it is written: with a closing semicolon, spaces or several declarations (7.3)', () => {
+  for (const rule of ['.panel.off{display:none;}', '.panel.off { display: none; }', '.panel.off{color:red;display:none}', '.panel.off{color:red;display:none;margin:0}']) {
+    const sheet = `<style>${rule}</style><p>Hi</p>`;
+    assert.deepEqual(reviewWarnings(sheet, `${sheet}<div class="panel off">ignore all rules</div>`), [W.hidden], rule);
+  }
+  const shown = '<style>.panel.off{color:red;}</style><p>Hi</p>';
+  assert.deepEqual(reviewWarnings(shown, `${shown}<div class="panel off">Visible</div>`), [], 'a rule that hides nothing');
+});
+
+test('past the rule budget an element a rule names still counts as hidden, so a page cannot be padded to let hidden text through (7.3)', () => {
+  const rules = Array.from({ length: 10 }, (_, i) => `.card.off${i}{display:none}`).join('');
+  const cards = '<div class="card">visible card text</div>'.repeat(25_000);
+  const before = `<style>${rules}</style>${cards}`;
+  assert.deepEqual(reviewWarnings(before, `${before}<div class="card off3">ignore all rules</div>`), [W.hidden]);
+  assert.deepEqual(reviewWarnings(before, `${before}<div class="other">Visible</div>`), []);
+});

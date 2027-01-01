@@ -9,11 +9,14 @@ import { docBackground } from './docbg.js';
 const MAX_SCRIPT = 2_000_000;
 const REFUSED_ELEMENTS = ['script', 'iframe', 'object', 'embed', 'base', 'form', 'link'];
 const URL_ATTRS = new Set(['src', 'href', 'action', 'formaction', 'xlink:href', 'poster', 'data', 'background', 'ping', 'cite']);
-// Unicode tag characters (U+E0000 to U+E007F) carry hidden text that readers cannot see but a model reads; the tag sequence of a subdivision flag
-// (U+1F3F4, 2 to 6 of digits and letters, then U+E007F) is ordinary text and is removed first: the exclusion is bounded and the class after it is linear.
-const FLAG = /\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{2,6}\u{E007F}/gu;
+// Unicode tag characters (U+E0000 to U+E007F) carry hidden text that readers cannot see but a model reads. Only the three subdivision flags
+// recommended for interchange (England, Scotland, Wales) are ordinary text; they are removed first, so the scan after them is a plain, linear class.
+const FLAG = /\u{1F3F4}(?:\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073}))\u{E007F}/gu;
 const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\u202a-\u202e\u2066-\u2069\ufeff\u00ad\u{E0000}-\u{E007F}]/gu;
-const unflagged = (t) => String(t).replace(FLAG, '');
+// Variation selectors draw as nothing and each carries a byte: a run of two or more hides text; one is ordinary after an emoji (FE0E, FE0F) or a CJK ideograph.
+const SELECTORS = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]{2,}|(?<![\u3400-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FFFF}])[\uFE00-\uFE0D\u{E0100}-\u{E01EF}]/gu;
+/** The characters in a text that readers cannot see. */
+const hiddenIn = (t) => { const text = String(t).replace(FLAG, ''); return [...text.matchAll(ZERO_WIDTH), ...text.matchAll(SELECTORS)].map((m) => m[0]); };
 // What decides whether an element is new: the attributes that say where it points or what it does, not its class or style.
 const KEY_ATTRS = ['src', 'href', 'action', 'method', 'data', 'srcdoc', 'sandbox', 'rel', 'http-equiv', 'content', 'type', 'formaction'];
 const SCRIPT_VALUED = { animate: ['values', 'from', 'to', 'by'], set: ['to', 'from', 'values'] };
@@ -135,7 +138,7 @@ function findings(html) {
         else if (a.name === 'srcset' || a.name === 'imagesrcset') for (const part of a.value.split(',')) if (isOutside(part.trim().split(/\s+/)[0] ?? '')) add('outside', `srcset ${plainUrl(part.trim().split(/\s+/)[0]).slice(0, 80)}`);
         if (a.name === 'style') scanStyle(a.value, n);
         if (a.name === 'hidden' && textOf(n).trim()) add('hidden', `hidden attribute`);
-        if (ZERO_WIDTH.test(unflagged(a.value))) add('hidden', `zero-width character in ${a.name}`);
+        if (hiddenIn(a.value).length) add('hidden', `zero-width character in ${a.name}`);
       }
       if (n.tagName === 'a' && attrs.href) {
         const shown = textOf(n).trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
@@ -143,7 +146,7 @@ function findings(html) {
         if (shown && host && host !== 'page.invalid' && shown[1].toLowerCase().replace(/^www\./, '') !== host.replace(/^www\./, '')) add('hidden', `link shows ${shown[1].toLowerCase()} but goes to ${host}`);
       }
     } else if (n.nodeName === '#text') {
-      for (const m of unflagged(n.value).matchAll(ZERO_WIDTH)) add('hidden', `zero-width ${m[0].codePointAt(0).toString(16)}`);
+      for (const m of hiddenIn(n.value)) add('hidden', `zero-width ${m.codePointAt(0).toString(16)}`);
     }
     for (const c of n.childNodes ?? []) visit(c);
     if (n.content) visit(n.content);

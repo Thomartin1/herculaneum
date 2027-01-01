@@ -1,4 +1,4 @@
-// Intent: Mistral repeated its edit JSON until the token cap, so the edit call asks for a strict schema, stops at 4,000 tokens, and a cut answer ends as a plain decline.
+// Intent: Mistral repeated its edit JSON until the token cap, so the edit call asks for a strict schema, stops at 8,000 tokens, and a cut answer ends as a plain decline.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WIRE_EDITOR, jsonSchemaOf, fromWire } from '../src/varro/schemas.js';
@@ -48,14 +48,14 @@ test('a plain answer with no revisions passes through unchanged', () => {
   assert.deepEqual(fromWire(a), a);
 });
 
-test('the edit call asks for the strict schema and at most 4,000 tokens, and a strict-form answer reaches a proposal', async () => {
+test('the edit call asks for the strict schema and at most 8,000 tokens, and a strict-form answer reaches a proposal', async () => {
   const v = varroEnv({ script: byStep({ edit: [(req) => ({ json: { type: 'propose', reply: 'Shorter.', options: [], revisions: [{ unit: 'the summary', intent: 'shorter', kind: null, items: [{ ...item(v.engine.listComments(v.doc.id)[0].id, []), ops: [wireOp({ op: 'patch', block: v.block('Revenue'), find: 'Revenue grew by twelve percent in the third quarter, driven by the new subscription plan.', replace: 'Revenue grew twelve percent in Q3.' })] }] }] } })] }) });
   await v.ask('bob', '@varro make the first summary sentence shorter', { blockId: v.block('Revenue') });
   const editCall = v.provider.calls.find((c) => c.schema.name === 'edit');
   assert.equal(editCall.schema.strict, true);
   assert.deepEqual(strictProblems(editCall.schema.schema), []);
-  assert.equal(editCall.maxTokens, 4000);
-  assert.equal(LIMITS.editTokens, 4000);
+  assert.equal(editCall.maxTokens, 8000);
+  assert.equal(LIMITS.editTokens, 8000);
   const [p] = v.engine.listProposals(v.doc.id);
   assert.deepEqual(p.ops.map((o) => Object.keys(o).sort()), [['block', 'find', 'op', 'replace']]);
 });

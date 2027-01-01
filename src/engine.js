@@ -21,7 +21,7 @@ import { inverseOps, withAlt, withoutAlt } from './revert.js';
 import { parseDoc, serializeDoc, assignIds, indexBlocks, walk, textOf, getAttr } from './blocks.js';
 import { touchesActive, activeChanges } from './active.js';
 import { visualChanges } from './varro/visuals/changes.js';
-import { reviewWarnings } from './scan.js';
+import { reviewWarnings, refusal, REFUSAL_START } from './scan.js';
 import { PUBLIC_ERROR_REPLY } from './varro/provider.js';
 import { VARRO_ID, isVarroName, varroAllowed } from './varro/switch.js';
 
@@ -680,8 +680,8 @@ export class Engine {
       const bad = this._kindViolation(doc, kind, ops);
       if (bad) return { ok: false, message: bad };
       const p = { ops: withExpectations(ops, doc), items: shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length })) };
-      const broken = this._combinationsApply(doc, p, this._withOps(p));
-      return broken ? { ok: false, message: broken } : { ok: true, before: doc.html, after: this._apply(doc, p, p.ops, { checkExpect: false }).state.html };
+      const broken = this._combinationsApply(doc, p, this._withOps(p), { guard: true });
+      return broken ? { ok: false, refused: broken.startsWith(REFUSAL_START), message: broken } : { ok: true, before: doc.html, after: this._apply(doc, p, p.ops, { checkExpect: false }).state.html };
     } catch (e) {
       if (e instanceof OpError) return { ok: false, message: e.message };
       throw e;
@@ -710,10 +710,15 @@ export class Engine {
   }
 
   /** Every non-empty combination of items must apply to the page, so that a reviewer can tick any of them alone. */
-  _combinationsApply(doc, p, items) {
+  _combinationsApply(doc, p, items, { guard = false } = {}) {
     for (let mask = 1; mask < 1 << items.length; mask++) {
       const ops = items.flatMap((it, i) => (mask & (1 << i) ? it.ops : []));
-      try { this._apply(doc, p, ops); } catch (e) {
+      try {
+        const r = this._apply(doc, p, ops);
+        // Items that are each clean can compose into code (two halves of one address): only a script element is left to the validator, which knows which request asked for one.
+        const refused = guard && refusal(doc.html, r.state.html, { allowScript: true });
+        if (refused) return refused;
+      } catch (e) {
         if (!(e instanceof OpError)) throw e;
         const names = items.map((it, i) => (mask & (1 << i) ? it.title : null)).filter(Boolean);
         return `${names.length === 1 ? `the item "${names[0]}" does not apply on its own` : `the items ${names.map((x) => `"${x}"`).join(' and ')} do not apply together`} (${e.message}): edits that need each other belong in one item`;
@@ -810,7 +815,7 @@ export class Engine {
     if (shaped) {
       p.unit = unit.trim();
       p.items = shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length }));
-      const broken = this._combinationsApply(doc, p, this._withOps(p));
+      const broken = this._combinationsApply(doc, p, this._withOps(p), { guard: author === VARRO_ID });
       if (broken) return { ok: false, reason: 'invalid', message: broken };
     } else if (threadId) {
       const clash = this._threadClash(docId, [threadId]);
@@ -865,7 +870,7 @@ export class Engine {
     const next = withExpectations(ops, doc);
     const nextItems = shaped && shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length }));
     if (shaped) {
-      const broken = this._combinationsApply(doc, { ...p, ops: next, items: nextItems }, this._withOps({ ...p, ops: next, items: nextItems }));
+      const broken = this._combinationsApply(doc, { ...p, ops: next, items: nextItems }, this._withOps({ ...p, ops: next, items: nextItems }), { guard: p.author === VARRO_ID });
       if (broken) return { ok: false, reason: 'invalid', message: broken };
     }
     this._tx(() => {
@@ -1235,7 +1240,7 @@ export class Engine {
       if (!clean) continue; // head moved while we were thinking: go again on the new head
       if (nextItems) {
         const trial = { ...p, ops, items: nextItems };
-        const broken = this._combinationsApply(doc, trial, this._withOps(trial));
+        const broken = this._combinationsApply(doc, trial, this._withOps(trial), { guard: p.author === VARRO_ID });
         if (broken) { p.refreshError = broken; this._saveProposal(p); return { ok: false, reason: 'regenerator-invalid', message: broken }; }
       }
       this._tx(() => {

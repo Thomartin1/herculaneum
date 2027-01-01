@@ -9,7 +9,12 @@ import { docBackground } from './docbg.js';
 const MAX_SCRIPT = 2_000_000;
 const REFUSED_ELEMENTS = ['script', 'iframe', 'object', 'embed', 'base', 'form', 'link'];
 const URL_ATTRS = new Set(['src', 'href', 'action', 'formaction', 'xlink:href', 'poster', 'data', 'background', 'ping', 'cite']);
-const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\u202a-\u202e\u2066-\u2069\ufeff\u00ad]/g;
+// Unicode tag characters (U+E0000 to U+E007F) carry hidden text that readers cannot see but a model reads; the tag sequence of a subdivision flag
+// (U+1F3F4 then tags) is ordinary text and stays unflagged.
+const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\u202a-\u202e\u2066-\u2069\ufeff\u00ad]|(?<!\u{1F3F4}[\u{E0020}-\u{E007E}]*)[\u{E0000}-\u{E007F}]/gu;
+// What decides whether an element is new: the attributes that say where it points or what it does, not its class or style.
+const KEY_ATTRS = ['src', 'href', 'action', 'method', 'data', 'srcdoc', 'sandbox', 'rel', 'http-equiv', 'content', 'type', 'formaction'];
+const SCRIPT_VALUED = { animate: ['values', 'from', 'to', 'by'], set: ['to', 'from', 'values'] };
 
 export const WARNINGS = {
   outside: 'This sends or loads something from outside the page.',
@@ -21,8 +26,23 @@ export const WARNINGS = {
 
 /** The URL a browser would act on: it drops tabs, newlines and other control characters and any leading spaces, and ignores case. */
 const plainUrl = (v) => String(v).replace(/[\u0000-\u0020\u007f-\u009f]/g, '').toLowerCase();
-const isOutside = (u) => /^(https?:|wss?:|ftp:|\/\/)/.test(plainUrl(u));
+// A browser reads a leading backslash as a slash, so `\\host/x` and `/\host/x` are outside addresses too.
+const isOutside = (u) => /^(https?:|wss?:|ftp:|[\\/]{2})/.test(plainUrl(u));
 const isScriptUrl = (u) => /^(javascript|vbscript):/.test(plainUrl(u));
+
+/** CSS as the browser reads it: comments gone and escapes decoded, so `u\72l(` is `url(` and `disp\6c ay` is `display`. */
+function cssPlain(css) {
+  let out = '', at = 0;
+  for (;;) {
+    const open = css.indexOf('/*', at);
+    if (open < 0) { out += css.slice(at); break; }
+    out += `${css.slice(at, open)} `;
+    const close = css.indexOf('*/', open + 2);
+    if (close < 0) break;
+    at = close + 2;
+  }
+  return out.replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?/gi, (m, h) => { const c = parseInt(h, 16); return c > 0 && c <= 0x10ffff ? String.fromCodePoint(c) : '\ufffd'; }).replace(/\\(?!\n)([^0-9a-f])/gi, '$1');
+}
 
 /** The text with `\uXXXX` and `\u{X}` escapes decoded, so that `\u0066etch(` reads as the call it is. */
 const decoded = (s) => s
@@ -52,16 +72,17 @@ const hides = ([name, value]) => HIDING.some(([n, v]) => n.test(name) && v.test(
 
 /** Outside addresses an inline style or a style element loads: url(), @import, image-set(). */
 function cssAddresses(css) {
+  css = cssPlain(css);
   const found = [];
   for (const m of css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s"'()]*))\s*\)/gi)) found.push(m[1] ?? m[2] ?? m[3] ?? '');
-  for (const m of css.matchAll(/@import\s+(['"])([^'"\n]*)\1/gi)) found.push(m[2]);
+  for (const m of css.matchAll(/@import\s*(['"])([^'"\n]*)\1/gi)) found.push(m[2]);
   for (const m of css.matchAll(/image-set\(\s*(['"])([^'"\n]*)\1/gi)) found.push(m[2]);
   return found;
 }
 
 const SCRIPT_RULES = [
   ['outside', /\b(fetch|XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection|sendBeacon)\b/g],
-  ['outside', /\bimport\s*\(/g], ['outside', /\bnew\s+Image\b/g], ['outside', /\.postMessage\s*\([^)]*['"]\*['"]\s*\)/g],
+  ['outside', /\bimport\s*\(/g], ['outside', /\bcreateElement\s*\(\s*['"](img|script|iframe|link|embed|object)['"]/gi], ['outside', /\bnew\s+Image\b/g], ['outside', /\.postMessage\s*\([^)]*['"]\*['"]\s*\)/g],
   ['data', /\b(document\s*\.\s*cookie|localStorage|sessionStorage|indexedDB)\b/g],
   ['code', /\beval\s*\(/g], ['code', /\bnew\s+Function\b/g], ['code', /\bFunction\s*\(/g], ['code', /\b(setTimeout|setInterval)\s*\(\s*['"`]/g],
   ['code', /\batob\s*\(/g], ['code', /(?:\\x[0-9a-f]{2}){6,}/gi], ['code', /[A-Za-z0-9+/]{200,}={0,2}/g],
@@ -76,10 +97,14 @@ function findings(html) {
   const background = docBackground(html);
   const scanScript = (code) => {
     const text = decoded(code.length > MAX_SCRIPT ? code.slice(0, MAX_SCRIPT) : code);
-    for (const [kind, re] of SCRIPT_RULES) for (const m of text.matchAll(re)) add(kind, m[0].slice(0, 40).replace(/\s+/g, ' '));
+    let sends = false;
+    for (const [kind, re] of SCRIPT_RULES) for (const m of text.matchAll(re)) { add(kind, m[0].slice(0, 40).replace(/\s+/g, ' ')); if (kind === 'outside') sends = true; }
+    // An address literal in a script that sends is a finding of its own: pointing an existing fetch at a new host is news although `fetch` is not.
+    if (sends) for (const m of text.matchAll(/(?:https?|wss?):\/\/[^\s'"`)<>\\]+/gi)) add('outside', `script address ${m[0].toLowerCase().slice(0, 80)}`);
   };
-  const scanStyle = (css, el) => {
-    for (const u of cssAddresses(css)) if (isOutside(u)) add('outside', `css ${plainUrl(u).slice(0, 80)}`);
+  const scanStyle = (raw, el) => {
+    const css = cssPlain(raw);
+    for (const u of cssAddresses(raw)) if (isOutside(u)) add('outside', `css ${plainUrl(u).slice(0, 80)}`);
     const decls = declarationsOf(css);
     for (const d of decls) if (hides(d)) add('hidden', `${d[0]}:${d[1].slice(0, 30)}`);
     // Generated text that shows an address the page does not link to: what the reader sees is not what a link would do.
@@ -98,6 +123,7 @@ function findings(html) {
       if (/^_(top|parent)$/i.test(attrs.target ?? '')) add('moves', `target ${attrs.target.toLowerCase()}`);
       for (const a of n.attrs) {
         if (a.name.startsWith('on')) scanScript(a.value);
+        else if (isScriptUrl(a.value)) scanScript(plainUrl(a.value).replace(/^[a-z]+:/, ''));
         else if (URL_ATTRS.has(a.name) && isOutside(a.value)) add('outside', `${a.name} ${plainUrl(a.value).slice(0, 80)}`);
         else if (a.name === 'srcset' || a.name === 'imagesrcset') for (const part of a.value.split(',')) if (isOutside(part.trim().split(/\s+/)[0] ?? '')) add('outside', `srcset ${plainUrl(part.trim().split(/\s+/)[0]).slice(0, 80)}`);
         if (a.name === 'style') scanStyle(a.value, n);
@@ -134,20 +160,27 @@ export function reviewWarnings(before, after) {
   return Object.keys(WARNINGS).filter((k) => kinds.has(k)).map((k) => WARNINGS[k]);
 }
 
-/** Things counted for the refusals: one key per element of a refused kind, per address that runs code, per `srcdoc`. */
+/** The entries of a value list (`;` separated, as an SVG animation's values are) or the value itself. */
+const entriesOf = (v) => String(v).split(';');
+
+/**
+ * Things counted for the refusals. An element is keyed by its tag and the attributes that say what it points at or does; an address that runs code
+ * and a `srcdoc` by their decoded value. So an edit that rewrites one into another is new, and one that only moves or leaves it is not.
+ */
 function refusable(html) {
   const out = [];
   const visit = (n) => {
     if (typeof n.tagName === 'string') {
       const attrs = Object.fromEntries(n.attrs.map((a) => [a.name, a.value]));
-      if (REFUSED_ELEMENTS.includes(n.tagName)) out.push({ key: `element:<${n.tagName}>`, element: true });
-      if (n.tagName === 'meta' && attrs['http-equiv'] !== undefined) out.push({ key: 'element:<meta http-equiv>', element: true });
+      const shape = KEY_ATTRS.filter((k) => attrs[k] !== undefined).map((k) => `${k}=${attrs[k]}`).join(' ');
+      if (REFUSED_ELEMENTS.includes(n.tagName)) out.push({ key: `element:<${n.tagName}>|${shape}`, tag: n.tagName });
+      if (n.tagName === 'meta' && attrs['http-equiv'] !== undefined) out.push({ key: `element:<meta http-equiv>|${shape}`, tag: 'meta http-equiv' });
       for (const a of n.attrs) {
-        if (a.name === 'srcdoc') out.push({ key: 'srcdoc' });
-        else if (isScriptUrl(a.value)) out.push({ key: `address:${a.name}` });
-        else if (a.name === 'style' && /url\(\s*['"]?\s*(javascript|vbscript):/i.test(plainUrl(a.value))) out.push({ key: 'address:style' });
+        if (a.name === 'srcdoc') out.push({ key: `srcdoc|${a.value}` });
+        else if (a.name !== 'style' && !a.name.startsWith('on') && (SCRIPT_VALUED[n.tagName]?.includes(a.name) ? entriesOf(a.value) : [a.value]).some(isScriptUrl)) out.push({ key: `address:${a.name}|${plainUrl(a.value)}` });
+        else if (a.name === 'style' && /url\(\s*['"]?\s*(javascript|vbscript):/i.test(plainUrl(cssPlain(a.value)))) out.push({ key: `address:style|${plainUrl(cssPlain(a.value))}` });
       }
-      if (n.tagName === 'style' && /url\(\s*['"]?\s*(javascript|vbscript):/i.test(plainUrl(textOf(n)))) out.push({ key: 'address:style' });
+      if (n.tagName === 'style' && /url\(\s*['"]?\s*(javascript|vbscript):/i.test(plainUrl(cssPlain(textOf(n))))) out.push({ key: `address:style|${plainUrl(cssPlain(textOf(n)))}` });
     }
     for (const c of n.childNodes ?? []) visit(c);
     if (n.content) visit(n.content);
@@ -156,15 +189,23 @@ function refusable(html) {
   return out;
 }
 
+/** Every refusal message starts so; the engine and the refresh tell a refusal from other failures by it. */
+export const REFUSAL_START = 'the edit adds';
+
 /**
- * The reason an edit may not be proposed (design 7.3), or null: it adds a script, frame, object, embed, base, meta http-equiv, form or link element
- * (unless `allowScript`: the request asked for a script in words), a `javascript:` or `vbscript:` address, or a `srcdoc`. Those last two are never allowed.
+ * The reason an edit may not be proposed (design 7.3), or null: it adds a frame, object, embed, base, meta http-equiv, form or link element,
+ * a `javascript:` or `vbscript:` address, or a `srcdoc`, none of which is ever allowed; or a script element, unless `allowScript` (the request asked for a script in words).
  */
 export function refusal(before, after, { allowScript = false } = {}) {
-  for (const f of more(refusable(after).map((r) => r.key), refusable(before).map((r) => r.key))) {
-    if (f.startsWith('element:')) { if (!allowScript) return `the edit adds a ${f.slice(8)} element; a proposal may not add one unless the request asked for a script in words`; continue; }
-    if (f === 'srcdoc') return 'the edit adds a srcdoc attribute; a page may not carry a page inside itself';
-    return `the edit adds a ${f === 'address:style' ? 'javascript: address in a style' : 'javascript: or vbscript: address'}; an address may not run code`;
+  const now = refusable(after);
+  for (const f of more(now.map((r) => r.key), refusable(before).map((r) => r.key))) {
+    if (f.startsWith('element:')) {
+      const tag = now.find((r) => r.key === f).tag;
+      if (tag === 'script' && allowScript) continue;
+      return `${REFUSAL_START} a ${tag === 'meta http-equiv' ? '<meta http-equiv>' : `<${tag}>`} element; ${tag === 'script' ? 'a proposal may not add one unless the request asked for a script in words' : 'a proposal may never add one'}`;
+    }
+    if (f.startsWith('srcdoc')) return `${REFUSAL_START} a srcdoc attribute; a page may not carry a page inside itself`;
+    return `${REFUSAL_START} a ${f.startsWith('address:style') ? 'javascript: address in a style' : 'javascript: or vbscript: address'}; an address may not run code`;
   }
   return null;
 }

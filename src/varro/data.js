@@ -13,6 +13,10 @@ export function cleanData(text) {
   return { text: out, counts };
 }
 
+// Every wrapper the prompts name, not only this text's own: a comment that closes <quote> or opens <request> forges another part of the prompt.
+const WRAPPERS = ['title', 'outline', 'page', 'quote', 'comment', 'revisions', 'revision', 'request', 'result', 'context'];
+const wrapperTag = (kind) => new RegExp(`<(\\s*/?\\s*)(${[...new Set([...WRAPPERS, kind])].join('|')})(?![a-z-])`, 'gi');
+
 const attr = (v) => String(v).replace(/[&"<>\n\r]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;', '\n': ' ', '\r': ' ' })[c]);
 
 /** `<kind a="b">text</kind>`, with a closing or an opening tag of that kind inside the text made harmless: a forged opening tag would let one request
@@ -20,7 +24,7 @@ const attr = (v) => String(v).replace(/[&"<>\n\r]/g, (c) => ({ '&': '&amp;', '"'
 export function asData(kind, attrs, text) {
   if (!/^[a-z][a-z-]*$/.test(kind)) throw new Error(`asData: ${kind} is not a tag name`);
   const { text: clean, counts } = cleanData(text);
-  const safe = clean.replace(new RegExp(`<(\\s*/?\\s*)${kind}(?![a-z-])`, 'gi'), '&lt;$1' + kind);
+  const safe = clean.replace(wrapperTag(kind), '&lt;$1$2');
   const a = Object.entries(attrs ?? {}).filter(([, v]) => v != null).map(([k, v]) => ` ${k}="${attr(v)}"`).join('');
   return { text: `<${kind}${a}>${safe}</${kind}>`, counts };
 }

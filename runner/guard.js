@@ -5,7 +5,7 @@ const HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg',
 const NSURI = [HTML, SVG, MATHML];
 const set = (s) => new Set(s.split(/\s+/).filter(Boolean));
 
-export const HTML_OK = set(`a abbr address article aside b bdi bdo blockquote br button canvas caption center cite code col colgroup data datalist dd del
+const HTML_OK = set(`a abbr address article aside b bdi bdo blockquote br button canvas caption center cite code col colgroup data datalist dd del
   details dfn dialog div dl dt em fieldset figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label legend li main
   mark menu meter nav ol optgroup option output p pre progress q rp rt ruby s samp search section select slot small span strong style sub summary sup
   table tbody td template textarea tfoot th thead time title tr u ul var wbr big tt strike nobr marquee`);

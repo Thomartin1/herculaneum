@@ -29,6 +29,7 @@ export function opProblem(op, at, { own = stringBytes(op) } = {}) {
   const extra = Object.keys(op).filter((k) => k !== 'op' && !allowed.includes(k));
   if (extra.length) return `op ${at} (${op.op}): fields not allowed: ${extra.slice(0, 3).join(', ')}`;
   if (own > LIMITS.htmlPerOp) return `op ${at}: more than ${LIMITS.htmlPerOp / 1000} KB`;
+  if (PLACEHOLDER.test(JSON.stringify(op))) return `op ${at}: [image N KB], [file N KB] and [visual KIND N KB] stand for embedded files and figures you cannot see; never write them into an edit`;
   return null;
 }
 
@@ -106,7 +107,7 @@ export async function validateEditorAnswer({ engine, docId, answer, threads, req
         const v = visualOpProblem(op, { rendered, request: requests.get(it.thread) });
         if (typeof v === 'string') return no(`op ${n + 1}: ${v}`);
         const own = stringBytes(op) - v;
-        const bad = opProblem(op, ++n, { own }) ?? (PLACEHOLDER.test(JSON.stringify(op)) ? `op ${n}: [image N KB], [file N KB] and [visual KIND N KB] stand for embedded files and figures you cannot see; never write them into an edit` : null);
+        const bad = opProblem(op, ++n, { own });
         if (bad) return no(bad);
         ops++; bytes += own;
       }

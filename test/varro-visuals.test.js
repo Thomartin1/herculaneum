@@ -317,6 +317,24 @@ test('a refresh of a revision that replaces a figure sends the old figure to the
   assert.doesNotMatch(ctx, /<svg|<style|<table/);
 });
 
+test('a refresh that writes the placeholder of an inline image back is refused', async () => {
+  const IMG = `<p>Logo <img src="data:image/png;base64,${'A'.repeat(400)}"> here</p>`;
+  const PATCH = { find: 'Revenue grew by twelve percent in the third quarter', replace: 'Revenue grew twelve percent in the third quarter' };
+  const v = varroEnv({ html: `${PAGE}\n${IMG}`, script: (req) => {
+    if (req.schema?.name === 'triage') return { json: triage() };
+    if (req.schema?.name === 'refresh') return { json: { obsolete: null, items: [{ item: 0, ops: [{ op: 'insert', after: v.block('Costs stayed'), html: '<p>Logo [image 1 KB] here</p>' }] }] } };
+    return { json: answer(v, idOf(v), [], [{ op: 'patch', block: v.block('Revenue'), ...PATCH }]) };
+  } });
+  v.engine.autoRefresh = false;
+  await run(v, '@varro shorten the revenue sentence');
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.ok(p, JSON.stringify(refusals(v)));
+  v.engine.directEdit({ docId: v.doc.id, user: 'cleo', ops: [{ op: 'patch', block: v.block('Revenue'), find: PATCH.find, replace: 'Revenue grew by twelve percent over the third quarter' }] });
+  const r = await v.engine.refresh(p.id, { maxAttempts: 1 });
+  assert.equal(r.reason, 'regenerator-failed');
+  assert.equal(refreshOf(v).length, 2);
+});
+
 test('a refresh that writes a placeholder for a figure the revision does not hold is refused', async () => {
   const { v, p } = await staleWithFigure(() => ({ json: { obsolete: null, items: [{ item: 0, ops: [{ op: 'insert', after: v.block('Costs stayed'), html: '<figure>[visual bar 3 KB, ref nope] spec: {}</figure>' }] }] } }));
   const r = await v.engine.refresh(p.id, { maxAttempts: 1 });

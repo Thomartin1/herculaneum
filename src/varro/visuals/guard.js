@@ -90,6 +90,8 @@ export function cssProblem(css, ref) {
 export function figureProblem(root, ref) {
   if (!REF.test(String(ref)) || root.tagName !== 'figure' || attrOf(root, 'data-herc-visual') !== ref) return 'not a visual figure';
   const idPrefix = `hv-${ref}-`;
+  // The figure's own attributes are the four the server writes (and the engine's block id): a style, id or handler here would sit outside every other check.
+  for (const a of root.attrs) if (!['class', 'data-herc-visual', 'data-herc-kind', 'data-herc-spec', 'data-b'].includes(a.name)) return `the figure carries ${a.name.slice(0, 20)}`;
   const seen = new Set(), links = [];
   let nodes = 0, styles = 0;
   for (const n of walk(root)) {
@@ -121,8 +123,8 @@ export function figureProblem(root, ref) {
       const probe = { namespaceURI: n.namespaceURI, localName: tag };
       const bad = attributeVerdict(probe, a.name, a.value);
       if (bad) return `${a.name} on ${tag}: ${bad}`;
-      // The server writes no style attribute on an html element or on the svg root; one there could lift a box out of the page flow, which no stylesheet rule may.
-      if (low === 'style' && (ns === 0 || (tag === 'svg' && p === root))) return `a style attribute on ${tag}`;
+      // The server writes no style attribute on an html element or on an svg placed in html; one there could lift a box out of the page flow, which no stylesheet rule may.
+      if (low === 'style' && (ns === 0 || (tag === 'svg' && p?.namespaceURI === HTML_NS))) return `a style attribute on ${tag}`;
       if (a.name === 'style' && /[\\]|expression|behavior|-moz-binding/i.test(a.value)) return 'a style attribute that uses a construct a figure may not';
       if (low === 'id') { if (!a.value.startsWith(idPrefix) || !/^[\w-]+$/.test(a.value) || seen.has(a.value)) return `an id outside the figure's own: ${a.value.slice(0, 30)}`; seen.add(a.value); }
       if (low === 'class' && !/^[\w -]*$/.test(a.value)) return 'a class of odd characters';

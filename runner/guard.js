@@ -5,18 +5,18 @@ const HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg',
 const NSURI = [HTML, SVG, MATHML];
 const set = (s) => new Set(s.split(/\s+/).filter(Boolean));
 
-const HTML_OK = set(`a abbr address article aside b bdi bdo blockquote br button canvas caption center cite code col colgroup data datalist dd del
+export const HTML_OK = set(`a abbr address article aside b bdi bdo blockquote br button canvas caption center cite code col colgroup data datalist dd del
   details dfn dialog div dl dt em fieldset figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label legend li main
   mark menu meter nav ol optgroup option output p pre progress q rp rt ruby s samp search section select slot small span strong style sub summary sup
   table tbody td template textarea tfoot th thead time title tr u ul var wbr big tt strike nobr marquee`);
-const SVG_OK = set(`svg g defs desc title symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient
+export const SVG_OK = set(`svg g defs desc title symbol use path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient
   stop pattern clipPath mask marker filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap
   feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feMerge feMergeNode feMorphology feOffset fePointLight
   feSpecularLighting feSpotLight feTile feTurbulence style switch`);
 const MATH_OK = set(`math mi mn mo ms mtext mspace mrow mfrac msqrt mroot mstyle merror mpadded mphantom menclose msub msup msubsup munder mover
   munderover mmultiscripts mprescripts none mtable mtr mtd semantics annotation`);
 // Named only so the refusal log says what was tried; anything not in the lists above is refused the same way.
-const REFUSED_KNOWN = set(`script link meta base iframe frame frameset object embed applet form portal fencedframe noscript noembed noframes param
+export const REFUSED_KNOWN = set(`script link meta base iframe frame frameset object embed applet form portal fencedframe noscript noembed noframes param
   plaintext xmp area map image foreignObject a animate animateMotion animateTransform set mpath discard feImage annotation-xml maction mglyph`);
 
 const GLOBAL_ATTRS = set(`id class style title lang dir hidden tabindex role translate spellcheck draggable contenteditable inert slot part accesskey

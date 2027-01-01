@@ -1,0 +1,1 @@
+export const KIND_NAMES = { bar: 'Bar chart', grouped: 'Grouped bar chart', stacked: 'Stacked bar chart', line: 'Line chart', area: 'Area chart', scatter: 'Scatter chart', donut: 'Donut chart', 'small-multiples': 'Small-multiples chart', flow: 'Flow diagram', sequence: 'Sequence diagram', timeline: 'Timeline', cycle: 'Cycle diagram' };

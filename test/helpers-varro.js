@@ -6,6 +6,7 @@ import { RateLimit } from '../src/limits.js';
 import { Harness } from '../src/varro/harness.js';
 import { Ledger } from '../src/varro/ledger.js';
 import { VarroService } from '../src/varro/service.js';
+import { Pipeline } from '../src/varro/pipeline.js';
 import { standInProvider } from '../src/varro/standin.js';
 
 export const NOW = Date.parse('2027-01-15T10:00:00Z');
@@ -23,12 +24,12 @@ export const proposal = (items, o = {}) => ({ type: 'propose', reply: 'Here is a
 export const reply = (type, text, options = []) => ({ type, reply: text, options, revisions: [] });
 
 /** `script`: an array of answers, or a function of (request, n). A string answer-name picks the schema: triage vs edit by request. */
-export function varroEnv({ script = [], caps = {}, env = {}, now = { t: NOW }, enable = true, fullText = false, html = PAGE } = {}) {
+export function varroEnv({ script = [], caps = {}, env = {}, now = { t: NOW }, enable = true, fullText = false, html = PAGE, renderer = undefined } = {}) {
   const store = new SqliteStore(':memory:');
   const engine = new Engine({ store, now: () => now.t });
   const provider = standInProvider(script, { endpointFactor: 1.1 });
   const harness = new Harness({ store, provider, ledger: new Ledger(store, { fullText }), now: () => now.t, rates: new RateLimit(() => now.t), env, caps, sleep: async () => {}, log: () => {}, backoffMs: 0 });
-  const service = new VarroService({ engine, harness, log: () => {} }).attach();
+  const service = new VarroService({ engine, harness, log: () => {}, pipeline: renderer ? new Pipeline({ engine, harness, log: () => {}, renderer }) : undefined }).attach();
   const doc = engine.createDoc({ title: 'Quarterly report', html, owner: 'ana' });
   engine.addMember(doc.id, 'bob', 'commenter');
   engine.addMember(doc.id, 'cleo', 'editor');

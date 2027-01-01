@@ -1,6 +1,7 @@
 // The shapes of the two model answers. zod checks them here; the same shapes, as JSON schemas, are what the provider is asked for.
 // Every field is required (a missing value is `null` or an empty list), since a strict JSON schema has no optional fields.
 import { z } from 'zod';
+import { VISUAL } from './visuals/specs.js';
 
 const text = (max) => z.string().max(max);
 
@@ -11,6 +12,8 @@ export const TRIAGE = z.object({
   scope: z.enum(['local', 'global']),
   nature: z.enum(['shape', 'content']),
   clarity: z.enum(['clear', 'guessable', 'unclear']),
+  // A request for a drawing: none, or the kind the editor gets a reference for (HERC-299). Code, not this label alone, decides a drawing request is in scope.
+  visual: z.enum(['none', 'chart', 'diagram', 'animation']).default('none'),
   reasons: z.array(text(200)).max(3),
   targets: z.array(z.string().min(1).max(40)).max(20),
   needsFullPage: z.boolean(),
@@ -31,6 +34,8 @@ const editorOf = (revision) => z.object({
   reply: text(2000),
   options: z.array(text(160)).max(3),
   revisions: z.array(revision).max(6),
+  // The specs the server draws; an op's html names each by an empty shell <figure data-herc-visual="ref">. An answer without the key reads as none.
+  visuals: z.array(VISUAL).max(4).default([]),
 }).strict();
 
 export const ITEM = itemOf(OP);
@@ -67,7 +72,9 @@ export function fromWire(answer) {
 }
 
 /** The JSON schema a provider is asked to follow. The refresh answer carries free-form ops, so its schema is not strict; the edit answer uses WIRE_EDITOR, which is. */
-export const jsonSchemaOf = (name, schema, { strict = true } = {}) => ({ name, schema: z.toJSONSchema(schema), strict });
+export const jsonSchemaOf = (name, schema, { strict = true } = {}) => ({ name, schema: withoutDefaults(z.toJSONSchema(schema)), strict });
+// `default` marks a key optional when the answer is read, which a strict JSON schema does not take: the key stays required there.
+const withoutDefaults = (j) => (Array.isArray(j) ? j.map(withoutDefaults) : j && typeof j === 'object' ? Object.fromEntries(Object.entries(j).filter(([k]) => k !== 'default').map(([k, v]) => [k, withoutDefaults(v)])) : j);
 
 /** One line saying what is wrong, without echoing the answer's content: it goes back to the model and into the ledger. */
 export const issuesOf = (error) => error.issues.slice(0, 4).map((i) => `${i.path.join('.') || 'answer'}: ${i.message}`).join('; ');

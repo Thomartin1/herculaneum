@@ -20,6 +20,7 @@ import { SqliteStore, auditHash, AUDIT_GENESIS } from './store.js';
 import { inverseOps, withAlt, withoutAlt } from './revert.js';
 import { parseDoc, serializeDoc, assignIds, indexBlocks, walk, textOf, getAttr } from './blocks.js';
 import { touchesActive, activeChanges } from './active.js';
+import { visualChanges } from './varro/visuals/changes.js';
 import { PUBLIC_ERROR_REPLY } from './varro/provider.js';
 import { VARRO_ID, isVarroName, varroAllowed } from './varro/switch.js';
 
@@ -980,9 +981,10 @@ export class Engine {
       const view = { index, threadId: it.threadId ?? null, title: it.title, summary: it.summary, comment, ops: it.n };
       try {
         const r = this._apply(doc, p, ranges[index].map((i) => p.ops[i]), { checkExpect: false });
-        const kinds = activeChanges(doc.html, r.state.html);
+        const visuals = visualChanges(doc.html, r.state.html);
+        const kinds = activeChanges(visuals.before, visuals.after);
         const where = this._where(doc.html, r.state.html, r.changes);
-        const labels = [kinds.colours && 'page colours', kinds.styles && 'page styles', kinds.script && 'the page’s script', kinds.links && 'links'].filter(Boolean);
+        const labels = [...visuals.added, kinds.colours && 'page colours', kinds.styles && 'page styles', kinds.script && 'the page’s script', kinds.links && 'links'].filter(Boolean);
         const warn = [kinds.script && 'This changes the page’s script, which runs for everyone who opens it.', kinds.links && 'This changes where the page links to or loads from.'].filter(Boolean);
         return { ...view, clean: true, changes: [where, ...labels].filter(Boolean).join(' · ') || 'the page', warn };
       } catch (e) {

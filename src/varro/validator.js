@@ -5,8 +5,10 @@ import { parse } from 'parse5';
 import { getAttr } from '../blocks.js';
 import { EDITOR, issuesOf } from './schemas.js';
 import { loadProblem } from './loadcheck.js';
+import { figuresIn, strayProblem } from './visuals/guard.js';
+import { htmlTexts, rawSyntaxProblem } from './visuals/index.js';
 
-const PLACEHOLDER = /\[(image|file) \d+ KB\]/;
+const PLACEHOLDER = /\[(image|file|visual [a-z-]+) \d+ KB\]/;
 export const LIMITS = { opsPerAnswer: 50, htmlPerOp: 20_000, bytesInAll: 60_000 };
 
 // The fields each op may carry: the model writes none of the engine's own (`expect`, `keepIds`, `meta`). `rewrite` is refused outright.
@@ -19,14 +21,14 @@ const FIELDS = {
 const stringBytes = (v) => (typeof v === 'string' ? Buffer.byteLength(v) : Array.isArray(v) ? v.reduce((n, x) => n + stringBytes(x), 0) : v && typeof v === 'object' ? Object.values(v).reduce((n, x) => n + stringBytes(x), 0) : 0);
 
 /** The reason an op may not be proposed, or null. */
-export function opProblem(op, at) {
+export function opProblem(op, at, { own = stringBytes(op) } = {}) {
   if (!op || typeof op !== 'object' || Array.isArray(op)) return `op ${at}: not an object`;
   if (op.op === 'rewrite') return `op ${at}: a whole-page rewrite is not allowed; propose per-part revisions instead`;
   const allowed = FIELDS[op.op];
   if (!allowed) return `op ${at}: unknown op ${String(op.op).slice(0, 20)}`;
   const extra = Object.keys(op).filter((k) => k !== 'op' && !allowed.includes(k));
   if (extra.length) return `op ${at} (${op.op}): fields not allowed: ${extra.slice(0, 3).join(', ')}`;
-  if (stringBytes(op) > LIMITS.htmlPerOp) return `op ${at}: more than ${LIMITS.htmlPerOp / 1000} KB`;
+  if (own > LIMITS.htmlPerOp) return `op ${at}: more than ${LIMITS.htmlPerOp / 1000} KB`;
   return null;
 }
 
@@ -61,11 +63,25 @@ export async function scriptProblem(before, after) {
   return changed ? loadProblem([...was.values()], [...now.values()]) : null;
 }
 
+const OPTEXT = /mermaid|vega|graphviz|plantuml|d2lang/i;
+/** The problem with the html an op writes where visuals are concerned, or null: a figure the server did not draw, an svg the guard refuses, library syntax as text. */
+export function visualOpProblem(op, { rendered, request }) {
+  const htmls = [...(typeof op.html === 'string' ? [op.html] : Array.isArray(op.html) ? op.html.filter((h) => typeof h === 'string') : []), ...(typeof op.replace === 'string' ? [op.replace] : [])];
+  let drawn = 0;
+  for (const h of htmls) {
+    for (const f of figuresIn(h)) { if (!rendered.has(h.slice(f.start, f.end))) return 'a visual figure the server did not draw: leave an empty <figure data-herc-visual="ref"></figure> shell and a spec in "visuals"'; drawn += Buffer.byteLength(h.slice(f.start, f.end)); }
+    const stray = strayProblem(h);
+    if (stray) return `an svg the guard refuses: ${stray}`;
+    if (!OPTEXT.test(request ?? '')) { const raw = rawSyntaxProblem(htmlTexts(h)); if (raw) return raw; }
+  }
+  return drawn;
+}
+
 /**
  * answer: what the model returned. `threads`: the comment threads of this job's items. Returns { ok: true, answer } or { ok: false, error }.
  * `engine.dryRunProposal` proves, against the head, that every item applies alone and in every combination.
  */
-export async function validateEditorAnswer({ engine, docId, answer, threads }) {
+export async function validateEditorAnswer({ engine, docId, answer, threads, requests = new Map(), rendered = new Set() }) {
   const parsed = EDITOR.safeParse(answer);
   if (!parsed.success) return { ok: false, error: `the answer does not match the schema (${issuesOf(parsed.error)})` };
   const a = parsed.data;
@@ -85,9 +101,12 @@ export async function validateEditorAnswer({ engine, docId, answer, threads }) {
       seen.add(it.thread);
       if (it.sources.length) return no('sources must be empty: no passage exists to cite');
       for (const op of it.ops) {
-        const bad = opProblem(op, ++n) ?? (PLACEHOLDER.test(JSON.stringify(op)) ? `op ${n}: [image N KB] and [file N KB] stand for embedded files you cannot see; never write them into an edit` : null);
+        const v = visualOpProblem(op, { rendered, request: requests.get(it.thread) });
+        if (typeof v === 'string') return no(`op ${n + 1}: ${v}`);
+        const own = stringBytes(op) - v;
+        const bad = opProblem(op, ++n, { own }) ?? (PLACEHOLDER.test(JSON.stringify(op)) ? `op ${n}: [image N KB], [file N KB] and [visual KIND N KB] stand for embedded files and figures you cannot see; never write them into an edit` : null);
         if (bad) return no(bad);
-        ops++; bytes += stringBytes(op);
+        ops++; bytes += own;
       }
     }
   }

@@ -144,6 +144,18 @@ test('a CSS hex escape that ends in a CRLF still reads as the letter it stands f
   assert.equal(cssAddressRefused('background:url(#grad)'), false);
 });
 
+// A /* inside a CSS string or an unquoted url() is not a comment, and a lazy regex that looks for comments rescans to the end for every unclosed /*.
+test('a url() between a /* and a */ that sit in CSS strings is read as the address it is', () => {
+  assert.equal(cssAddressRefused("content:'/*'; background:url(https://example.test/a.png); content:'*/'"), true);
+  assert.equal(cssAddressRefused('background:url(/**/#grad)'), true, 'in an unquoted url() a /* is part of the address');
+});
+
+test('a value of many unclosed comments is read in linear time, since the server reads every proposed inline style', () => {
+  const started = performance.now();
+  assert.equal(cssAddressRefused('/*x'.repeat(80_000)), false);
+  assert.ok(performance.now() - started < 500, `took ${Math.round(performance.now() - started)} ms`);
+});
+
 test('a canvas filter written with escapes is read as the address it is', () => {
   assert.equal(cssAddressRefused('u\\72l(https://example.test/f.svg#a)'), true);
   assert.equal(cssAddressRefused('blur(2px)'), false);

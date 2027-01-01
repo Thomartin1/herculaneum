@@ -47,8 +47,13 @@ const isCustom = (tag) => /^[a-z][a-z0-9._-]*-[a-z0-9._-]*$/.test(tag) && !set('
 const onlyData = (v) => /^\s*data:/i.test(v) && !/^\s*data:\s*text\/html/i.test(v);
 const fragment = (v) => /^#[^\s"'<>]*$/.test(v);
 // CSS may spell a function with escapes (u\72l(), so the value is read after them. Every url() must name an id (#a); the other functions that take an address as a string are refused.
-const unescapeCss = (v) => v.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\\([0-9a-f]{1,6})(?:\r\n|\s)?/gi, (m, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, '$1');
-export const cssAddressRefused = (v) => { const c = unescapeCss(v); return /image-set\(|-webkit-image-set\(|@import|\bsrc\(/i.test(c) || [...c.matchAll(/url\(\s*(['"]?)([^)'"]*)/gi)].some((m) => !m[2].startsWith('#')); };
+const unescapeCss = (v) => v.replace(/\\([0-9a-f]{1,6})(?:\r\n|\s)?/gi, (m, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, '$1');
+// A /* inside a string is not a comment, so the value is read both as written and without its comments: taking them out alone would let
+// '/*' and '*/' in two strings hide the url() between them. Comments are found with indexOf because a lazy regex rescans to the end for every
+// unclosed /*, which is quadratic, and the server also reads every inline style of a proposal with this (src/active.js).
+const uncommented = (v) => { let out = '', at = 0; for (let i = v.indexOf('/*'); i >= 0; i = v.indexOf('/*', at)) { out += v.slice(at, i); const end = v.indexOf('*/', i + 2); if (end < 0) return out; at = end + 2; } return out + v.slice(at); };
+const reaches = (c) => /image-set\(|-webkit-image-set\(|@import|\bsrc\(/i.test(c) || [...c.matchAll(/url\(\s*(['"]?)([^)'"]*)/gi)].some((m) => !m[2].startsWith('#'));
+export const cssAddressRefused = (v) => reaches(unescapeCss(v)) || reaches(unescapeCss(uncommented(v)));
 
 export function elementAllowed(ns, tag) {
   if (ns === 0) return HTML_OK.has(tag) || isCustom(tag);

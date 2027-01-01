@@ -430,6 +430,9 @@ test('i: focus mode slides the side panel away and the document takes the width;
   assert.ok(distinct(grow) >= 4, 'the document widens through places in between');
   const full = await atRest(c.page, 'width', '.stage');
   assert.ok(full > before + 250, `the stage went from ${before} to ${full}`);
+  // The spring passes 0 px before it rests. A value below 0 reaching the grid's columns would draw the stage 12 px wider than where it
+  // ends (and under half as tall) for about 0.2 s before it steps back.
+  assert.ok(Math.max(...grow) <= full + 0.5, `the document never widens past where it ends: ${Math.max(...grow)} drawn, ${full} at rest`);
   assert.equal(await c.page.locator('#side').getAttribute('inert'), '', 'the hidden panel cannot be reached by keyboard');
   await c.page.locator('#focusbtn').click();
   await c.page.waitForFunction((w) => Math.abs(document.querySelector('.stage').getBoundingClientRect().width - w) < 1.5, before, WAIT);

@@ -289,6 +289,22 @@ test('active parts: swapping two handlers or links counts as a change; unrelated
   assert.equal(touchesActive(page('f()', 'g()'), page('f()', 'g()').replace('one', 'uno')), false);
 });
 
+// A downloaded copy runs without the viewer's seal, so a style that loads an address must go to someone other than its requester.
+test('active parts: a style or SVG attribute that loads an address counts, added, changed or removed; a colour or an #id reference does not', async () => {
+  const { touchesActive } = await import('../src/active.js');
+  const p = (attrs) => `<h1>T</h1><p${attrs}>one</p>`;
+  const pixel = ' style="background:url(https://pixel.example/p.gif)"';
+  assert.equal(touchesActive(p(''), p(pixel)), true, 'added');
+  assert.equal(touchesActive(p(pixel), p(pixel.replace('p.gif', 'q.gif'))), true, 'its address changed');
+  assert.equal(touchesActive(p(pixel), p(pixel.replace('background', 'color:red;background'))), true, 'another declaration beside the address changed');
+  assert.equal(touchesActive(p(pixel), p('')), true, 'removed');
+  assert.equal(touchesActive(p(''), p(` style="background-image:image-set('https://pixel.example/p.gif' 1x)"`)), true, 'image-set() with a bare string');
+  assert.equal(touchesActive('<svg><rect/></svg>', '<svg><rect filter="url(https://pixel.example/f.svg#f)"/></svg>'), true, 'an SVG presentation attribute');
+  assert.equal(touchesActive(p(''), p(' style="color:#8b0000;font-weight:600"')), false, 'colour and weight load nothing');
+  assert.equal(touchesActive('<svg><rect/></svg>', '<svg><rect style="fill:url(#g)" mask="url(#m)"/></svg>'), false, 'an #id names a part of the page itself');
+  assert.equal(touchesActive(p(pixel), p(pixel).replace('one', 'uno')), false, 'text beside an unchanged style');
+});
+
 test('auto-accept leaves a change to a script for a person to approve', () => {
   const e = new Engine();
   const d = e.createDoc({ title: 'T', html: '<p>Alpha</p><script>var n = 1;</script>', owner: 'thomas', policy: { autoAcceptKinds: ['restyle'] } });
@@ -297,4 +313,17 @@ test('auto-accept leaves a change to a script for a person to approve', () => {
   const r = e.propose({ docId: d.id, author: 'marie', requester: 'marie', kind: 'restyle', intent: 'x', ops: [{ op: 'patch', block: script, find: '1', replace: '2' }] });
   assert.ok(!r.autoAccepted);
   assert.equal(r.proposal.status, 'open');
+});
+
+test('auto-accept leaves an inline style that loads an address for a person to approve, and still takes a colour', () => {
+  const e = new Engine();
+  const d = e.createDoc({ title: 'T', html: '<p>Alpha</p><p>Beta</p>', owner: 'thomas', policy: { autoAcceptKinds: ['restyle'] } });
+  e.addMember(d.id, 'marie', 'commenter');
+  const [alpha, beta] = [...e.doc(d.id).html.matchAll(/<p data-b="(b\d+)"/g)].map((m) => m[1]);
+  const loads = e.propose({ docId: d.id, author: 'marie', requester: 'marie', kind: 'restyle', intent: 'x', ops: [{ op: 'attr', block: alpha, set: { style: 'background:url(https://pixel.example/p.gif)' } }] });
+  assert.ok(!loads.autoAccepted);
+  assert.equal(loads.proposal.status, 'open');
+  const colour = e.propose({ docId: d.id, author: 'marie', requester: 'marie', kind: 'restyle', intent: 'y', ops: [{ op: 'attr', block: beta, set: { style: 'color:#8b0000' } }] });
+  assert.equal(colour.autoAccepted, true);
+  assert.doesNotMatch(e.doc(d.id).html, /pixel\.example/);
 });

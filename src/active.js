@@ -1,9 +1,14 @@
 // What a proposal may not get approved by its own requester: a change to anything that runs or leaves the page.
 import { parse, serializeOuter } from 'parse5';
+import { cssAddressRefused } from '../runner/guard.js';
 
 const ACTIVE_TAGS = new Set(['script', 'style']);
 // Attributes that run code or point the page somewhere else; every on* handler counts too.
 const ACTIVE_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcset', 'srcdoc']);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+// A style attribute and an SVG element's presentation attributes (fill, filter, mask...) are CSS: a url() other than #id, an image-set() or a
+// src() in one loads what it names, and a downloaded copy runs without the viewer's seal. Every SVG attribute is read, as the runner's guard reads them.
+const loadsThroughCss = (el, a) => (a.name === 'style' || el.namespaceURI === SVG_NS) && cssAddressRefused(a.value);
 
 /** Every script/style element and every sensitive attribute of a document, one string each, in document order. */
 export function activeParts(html) {
@@ -11,7 +16,7 @@ export function activeParts(html) {
   const visit = (n) => {
     if (typeof n.tagName === 'string') {
       if (ACTIVE_TAGS.has(n.tagName)) out.push(serializeOuter(n));
-      for (const a of n.attrs) if (ACTIVE_ATTRS.has(a.name) || a.name.startsWith('on')) out.push(`${n.tagName}@${a.name}=${a.value}`);
+      for (const a of n.attrs) if (ACTIVE_ATTRS.has(a.name) || a.name.startsWith('on') || loadsThroughCss(n, a)) out.push(`${n.tagName}@${a.name}=${a.value}`);
     }
     for (const c of n.childNodes ?? []) visit(c);
     if (n.content) visit(n.content);

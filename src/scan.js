@@ -10,8 +10,10 @@ const MAX_SCRIPT = 2_000_000;
 const REFUSED_ELEMENTS = ['script', 'iframe', 'object', 'embed', 'base', 'form', 'link'];
 const URL_ATTRS = new Set(['src', 'href', 'action', 'formaction', 'xlink:href', 'poster', 'data', 'background', 'ping', 'cite']);
 // Unicode tag characters (U+E0000 to U+E007F) carry hidden text that readers cannot see but a model reads; the tag sequence of a subdivision flag
-// (U+1F3F4 then tags) is ordinary text and stays unflagged.
-const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\u202a-\u202e\u2066-\u2069\ufeff\u00ad]|(?<!\u{1F3F4}[\u{E0020}-\u{E007E}]*)[\u{E0000}-\u{E007F}]/gu;
+// (U+1F3F4, 2 to 6 of digits and letters, then U+E007F) is ordinary text and is removed first: the exclusion is bounded and the class after it is linear.
+const FLAG = /\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{2,6}\u{E007F}/gu;
+const ZERO_WIDTH = /[\u200b-\u200f\u2060-\u2064\u202a-\u202e\u2066-\u2069\ufeff\u00ad\u{E0000}-\u{E007F}]/gu;
+const unflagged = (t) => String(t).replace(FLAG, '');
 // What decides whether an element is new: the attributes that say where it points or what it does, not its class or style.
 const KEY_ATTRS = ['src', 'href', 'action', 'method', 'data', 'srcdoc', 'sandbox', 'rel', 'http-equiv', 'content', 'type', 'formaction'];
 const SCRIPT_VALUED = { animate: ['values', 'from', 'to', 'by'], set: ['to', 'from', 'values'] };
@@ -27,6 +29,11 @@ export const WARNINGS = {
 /** The URL a browser would act on: it drops tabs, newlines and other control characters and any leading spaces, and ignores case. */
 const plainUrl = (v) => String(v).replace(/[\u0000-\u0020\u007f-\u009f]/g, '').toLowerCase();
 // A browser reads a leading backslash as a slash, so `\\host/x` and `/\host/x` are outside addresses too.
+/** The code after the scheme of a javascript: address, as a browser runs it: tabs and newlines dropped as a browser drops them, spaces kept, percent-escapes decoded, case kept. */
+const urlBody = (v) => {
+  const body = String(v).replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+/, '').replace(/^[a-z]+:/i, '');
+  try { return decodeURIComponent(body); } catch { return body.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))); }
+};
 const isOutside = (u) => /^(https?:|wss?:|ftp:|[\\/]{2})/.test(plainUrl(u));
 const isScriptUrl = (u) => /^(javascript|vbscript):/.test(plainUrl(u));
 
@@ -123,13 +130,12 @@ function findings(html) {
       if (/^_(top|parent)$/i.test(attrs.target ?? '')) add('moves', `target ${attrs.target.toLowerCase()}`);
       for (const a of n.attrs) {
         if (a.name.startsWith('on')) scanScript(a.value);
-        else if (isScriptUrl(a.value)) scanScript(plainUrl(a.value).replace(/^[a-z]+:/, ''));
+        else if (isScriptUrl(a.value)) scanScript(urlBody(a.value));
         else if (URL_ATTRS.has(a.name) && isOutside(a.value)) add('outside', `${a.name} ${plainUrl(a.value).slice(0, 80)}`);
         else if (a.name === 'srcset' || a.name === 'imagesrcset') for (const part of a.value.split(',')) if (isOutside(part.trim().split(/\s+/)[0] ?? '')) add('outside', `srcset ${plainUrl(part.trim().split(/\s+/)[0]).slice(0, 80)}`);
         if (a.name === 'style') scanStyle(a.value, n);
         if (a.name === 'hidden' && textOf(n).trim()) add('hidden', `hidden attribute`);
-        ZERO_WIDTH.lastIndex = 0;
-        if (ZERO_WIDTH.test(a.value)) add('hidden', `zero-width character in ${a.name}`);
+        if (ZERO_WIDTH.test(unflagged(a.value))) add('hidden', `zero-width character in ${a.name}`);
       }
       if (n.tagName === 'a' && attrs.href) {
         const shown = textOf(n).trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
@@ -137,7 +143,7 @@ function findings(html) {
         if (shown && host && host !== 'page.invalid' && shown[1].toLowerCase().replace(/^www\./, '') !== host.replace(/^www\./, '')) add('hidden', `link shows ${shown[1].toLowerCase()} but goes to ${host}`);
       }
     } else if (n.nodeName === '#text') {
-      for (const m of n.value.matchAll(ZERO_WIDTH)) add('hidden', `zero-width ${m[0].codePointAt(0).toString(16)}`);
+      for (const m of unflagged(n.value).matchAll(ZERO_WIDTH)) add('hidden', `zero-width ${m[0].codePointAt(0).toString(16)}`);
     }
     for (const c of n.childNodes ?? []) visit(c);
     if (n.content) visit(n.content);
@@ -208,4 +214,22 @@ export function refusal(before, after, { allowScript = false } = {}) {
     return `${REFUSAL_START} a ${f.startsWith('address:style') ? 'javascript: address in a style' : 'javascript: or vbscript: address'}; an address may not run code`;
   }
   return null;
+}
+
+const scriptElements = (html) => {
+  let n = 0;
+  const visit = (node) => { if (node.tagName === 'script') n++; for (const c of node.childNodes ?? []) visit(c); if (node.content) visit(node.content); };
+  visit(parse(html));
+  return n;
+};
+
+/** How many script elements a page holds. */
+export const scriptCount = scriptElements;
+
+/** Whether the html an op writes holds a script element once parsed, not merely the text `<script` (a title attribute may hold it). */
+export function opsAddScript(ops) {
+  const texts = [];
+  const collect = (v) => { if (typeof v === 'string') texts.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(collect); };
+  collect(ops);
+  return texts.some((t) => t.includes('<') && scriptElements(t) > 0);
 }

@@ -11,7 +11,7 @@ import { opProblem, scriptProblem, stringBytes, visualOpProblem } from './valida
 import { figureChangeProblem } from './visuals/index.js';
 import { figuresIn } from './visuals/guard.js';
 import { placeholders } from './page.js';
-import { refusal } from '../scan.js';
+import { refusal, opsAddScript } from '../scan.js';
 
 const REFRESH = z.object({ obsolete: z.string().max(200).nullable(), items: z.array(z.object({ item: z.number().int().min(0), ops: z.array(z.record(z.string(), z.unknown())).min(1).max(50).nullable() }).strict()).max(6) }).strict();
 
@@ -88,7 +88,7 @@ async function scriptsBreak(engine, proposal, items, held) {
   if (!r.ok) return r.refused ? r.message : null;
   for (const it of all) {
     const alone = engine.dryRunProposal({ ...args, items: [it] });
-    const hadScript = (old.find((o) => o.threadId === it.threadId)?.ops ?? []).some((op) => /<script/i.test(JSON.stringify(op)));
+    const hadScript = opsAddScript(old.find((o) => o.threadId === it.threadId)?.ops ?? []);
     const refused = alone.ok ? refusal(alone.before, alone.after, { allowScript: hadScript }) : null;
     if (refused) return refused;
   }

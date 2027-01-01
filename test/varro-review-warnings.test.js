@@ -117,7 +117,8 @@ test('animate and set elements that carry a javascript: address in a values list
 test('a refusal keys an address and a form by what they hold: a rewritten or swapped one is refused, a moved or untouched one is not (T1, 9.3)', () => {
   const page = '<p>Hi</p><a href="javascript:void(0)">Open</a><form action="/save"><input name="q"></form><p>End</p>';
   assert.equal(refusal(page, page.replace('Hi', 'Hello')), null, 'untouched');
-  assert.equal(refusal(page, page.replace('<p>End</p>', '').replace('<p>Hi</p>', '<p>End</p><p>Hi</p>')), null, 'moved');
+  const moved = '<p>Hi</p><p>End</p><form action="/save"><input name="q"></form><a href="javascript:void(0)">Open</a>';
+  assert.equal(refusal(page, moved), null, 'the form and the link moved');
   assert.match(refusal(page, page.replace('void(0)', 'alert(document.cookie)')), /address may not run code/, 'rewritten javascript: address');
   assert.match(refusal(page, page.replace('/save', 'https://evil.example/c')), /<form> element/, 'swapped form');
   assert.match(refusal(page, page.replace('<form action="/save">', '<form action="/save" method="post">')), /<form> element/, 'changed form');

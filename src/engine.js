@@ -21,7 +21,7 @@ import { inverseOps, withAlt, withoutAlt } from './revert.js';
 import { parseDoc, serializeDoc, assignIds, indexBlocks, walk, textOf, getAttr } from './blocks.js';
 import { touchesActive, activeChanges } from './active.js';
 import { visualChanges } from './varro/visuals/changes.js';
-import { reviewWarnings, refusal, REFUSAL_START } from './scan.js';
+import { reviewWarnings, refusal, scriptCount, REFUSAL_START } from './scan.js';
 import { PUBLIC_ERROR_REPLY } from './varro/provider.js';
 import { VARRO_ID, isVarroName, varroAllowed } from './varro/switch.js';
 
@@ -711,12 +711,16 @@ export class Engine {
 
   /** Every non-empty combination of items must apply to the page, so that a reviewer can tick any of them alone. */
   _combinationsApply(doc, p, items, { guard = false } = {}) {
+    // A script element no item adds alone can still appear from two halves (a style part closed by one and reopened by the other), so each combination may hold no more than its items add alone.
+    const base = guard ? scriptCount(doc.html) : 0;
+    const alone = guard ? items.map((it) => { try { return Math.max(0, scriptCount(this._apply(doc, p, it.ops).state.html) - base); } catch (e) { if (e instanceof OpError) return 0; throw e; } }) : [];
     for (let mask = 1; mask < 1 << items.length; mask++) {
       const ops = items.flatMap((it, i) => (mask & (1 << i) ? it.ops : []));
       try {
         const r = this._apply(doc, p, ops);
-        // Items that are each clean can compose into code (two halves of one address): only a script element is left to the validator, which knows which request asked for one.
-        const refused = guard && refusal(doc.html, r.state.html, { allowScript: true });
+        // Items that are each clean can compose into code (two halves of one address). A script element an item adds alone is left to the validator, which knows which request asked for one.
+        const refused = guard && (refusal(doc.html, r.state.html, { allowScript: true })
+          || (scriptCount(r.state.html) > base + alone.reduce((n, a, i) => n + (mask & (1 << i) ? a : 0), 0) ? `${REFUSAL_START} a <script> element that no item adds on its own; a proposal may not add one unless the request asked for a script in words` : null));
         if (refused) return refused;
       } catch (e) {
         if (!(e instanceof OpError)) throw e;

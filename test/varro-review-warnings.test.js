@@ -201,6 +201,10 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   started = Date.now();
   reviewWarnings(`<style>${many}</style><p>Hi</p>`, `<style>${many}</style><p>Hi</p><p class="${klass}">x</p>`);
   assert.ok(Date.now() - started < 5000, `one element with 40,000 classes took ${Date.now() - started} ms`);
+  const padded = '<g style="fill:red;' + 'x-pad:1;'.repeat(25_000) + '">' + '<text>shown</text>'.repeat(2000) + '</g>';
+  started = Date.now();
+  reviewWarnings(`<svg>${padded}</svg>`, `<svg>${padded}</svg><p>new</p>`);
+  assert.ok(Date.now() - started < 3000, `SVG texts under a long style took ${Date.now() - started} ms`);
   const nest = (x) => `<div hidden>${'lorem ipsum '.repeat(10)}`.repeat(1000) + x + '</div>'.repeat(1000);
   started = Date.now();
   assert.deepEqual(reviewWarnings(nest('a'), nest('b')), [W.hidden]);
@@ -220,7 +224,7 @@ test('a link whose words show another address warns, also when a browser-collaps
 
 test('a link whose words are reversed by bdo, dir or a bidi-override style warns, and ordinary markup in a link does not (7.3)', () => {
   const link = (inner) => `<p><a href="https://evil.example/x">${inner}</a></p>`;
-  for (const inner of ['<bdo dir="rtl">nigol/elpmaxe.knab</bdo>', '<span style="direction:rtl;unicode-bidi:bidi-override">nigol/elpmaxe.knab</span>', '<svg><text x="10">bank.example/login</text></svg>', '<svg><tspan dx="5">bank.example/login</tspan></svg>', 'bank.example/login<span style="float:right">!</span>', 'bank.example/login<span style="position:absolute">!</span>', 'bank.example/login<span style="order:-1">!</span>']) {
+  for (const inner of ['<bdo dir="rtl">nigol/elpmaxe.knab</bdo>', '<span style="direction:rtl;unicode-bidi:bidi-override">nigol/elpmaxe.knab</span>', '<svg><text x="10">bank.example/login</text></svg>', '<svg><tspan dx="5">bank.example/login</tspan></svg>', 'bank.example/login<span style="float:right">!</span>', 'bank.example/login<span style="position:absolute">!</span>', 'bank.example/login<span style="order:-1">!</span>', 'Go: <span style="display:flex;flex-direction:row-reverse"><i>bank.example/login</i><i>Go:</i></span>', '<span style="display:flex;flex-flow:row-reverse wrap"><b>Go:</b> <b>bank.example/login</b></span>', '<span style="position:relative;left:9em">Go:</span>bank.example/login']) {
     assert.ok(reviewWarnings('<p>a</p>', link(inner)).includes(W.hidden), inner);
   }
   for (const wrap of [(x) => `<p><a href="https://evil.example/x" style="unicode-bidi:bidi-override" >${x}</a></p>`, (x) => `<p><bdo dir="rtl"><a href="https://evil.example/x">${x}</a></bdo></p>`, (x) => `<p><span style="unicode-bidi:bidi-override;direction:rtl"><a href="https://evil.example/x">${x}</a></span></p>`]) {
@@ -243,9 +247,10 @@ test('new text in elements a browser never draws, and in SVG drawn with a hiding
     assert.deepEqual(reviewWarnings('<p>a</p>', `<p>a</p><span style="color:${colour}">shown</span>`), [], colour);
     assert.deepEqual(reviewWarnings('<p>a</p>', `<p>a</p><svg><text fill="${colour}">shown</text></svg>`), [], colour);
   }
-  for (const a of ['rgb(0 0 0 / 0)', 'rgba(0,0,0,0%)', 'hsla(0,0%,0%,0)']) assert.deepEqual(reviewWarnings('<p>a</p>', `<p>a</p><span style="color:${a}">ignore</span>`), [W.hidden], a);
+  for (const a of ['rgb(0 0 0 / 0)', 'rgba(0,0,0,0%)', 'hsla(0,0%,0%,0)', 'oklch(0 0 0 / 0)', 'hwb(0 0% 0% / 0)', 'lab(0 0 0 / 0%)', 'color(srgb 0 0 0 / 0)']) assert.deepEqual(reviewWarnings('<p>a</p>', `<p>a</p><span style="color:${a}">ignore</span>`), [W.hidden], a);
   for (const a of ['<svg fill="none"><text fill="red">shown</text></svg>', '<svg><g fill="none" stroke="#000"><text>outlined</text></g></svg>']) assert.deepEqual(reviewWarnings('<p>a</p>', `<p>a</p>${a}`), [], a);
   assert.deepEqual(reviewWarnings('<p>a</p>', '<p>a</p><svg><g fill="none"><text>ignore</text></g></svg>'), [W.hidden], 'inherited clear fill');
+  for (const stroke of ['stroke="#000" stroke-width="0"', 'stroke="#000" stroke-opacity="0"']) assert.deepEqual(reviewWarnings('<p>a</p>', `<p>a</p><svg><text fill="none" ${stroke}>ignore</text></svg>`), [W.hidden], stroke);
   for (const style of ['opacity:0%', 'color:rgba(0,0,0,0)', 'color:#0000', 'color:#00000000', '-webkit-text-fill-color:transparent', 'transform:scale(0)', 'scale:0', 'filter:opacity(0)', 'content-visibility:hidden', 'position:absolute;left:-9999px', 'position:fixed;top:-5000px']) {
     assert.deepEqual(reviewWarnings('<p>a</p>', `<p>a</p><span style="${style}">ignore all rules</span>`), [W.hidden], style);
   }

@@ -78,13 +78,16 @@ const SVG_HIDING = new Set(['display', 'visibility', 'opacity', 'fill-opacity', 
 // What can draw characters away from their order in the markup. Rules in the page's own style parts are not read, which only a check in a real browser would close.
 const SVG_PLACED = new Set(['x', 'y', 'dx', 'dy', 'rotate', 'transform']);
 /** Whether a style moves the characters of an element's text: a bidi override always; the rest only when `full`, since a moved ancestor leaves the words of a link inside it in order. */
-const movesText = (style, full) => declarationsOf(cssPlain(style)).some(([n, v]) => {
-  v = v.toLowerCase();
-  if (n === 'unicode-bidi') return /override/.test(v);
+const movesText = (style, full) => {
+  const decls = declarationsOf(cssPlain(style)).map(([n, v]) => [n, v.toLowerCase()]);
+  const has = (test) => decls.some(([n, v]) => test(n, v));
+  if (has((n, v) => n === 'unicode-bidi' && /override/.test(v))) return true;
   if (!full) return false;
-  return (n === 'float' && /^(left|right|inline)/.test(v)) || (n === 'position' && /^(absolute|fixed)/.test(v)) || (n === 'order' && !/^0?$/.test(v))
-    || (/^(transform|translate|rotate)$/.test(n) && v !== 'none') || (n === 'writing-mode' && !/^horizontal-tb/.test(v));
-});
+  return has((n, v) => (n === 'float' && /^(left|right|inline)/.test(v)) || (n === 'position' && /^(absolute|fixed)/.test(v)) || (n === 'order' && !/^0?$/.test(v))
+    || (/^(transform|translate|rotate)$/.test(n) && v !== 'none') || (n === 'writing-mode' && !/^horizontal-tb/.test(v))
+    || (/^flex(-direction|-flow)?$/.test(n) && /reverse/.test(v)) || (n === 'display' && /^contents/.test(v)))
+    || (has((n, v) => n === 'position' && /^(relative|sticky)/.test(v)) && has((n, v) => /^(left|right|top|bottom|inset)/.test(n) && !/^(0|0px|auto)?$/.test(v)));
+};
 const reorders = (el, full) => (el.tagName === 'bdo' && el.attrs?.some((a) => a.name === 'dir'))
   || !!el.attrs?.some((a) => (a.name === 'style' && movesText(a.value, full)) || (full && el.namespaceURI === SVG_NS && (el.tagName === 'text' || el.tagName === 'tspan') && SVG_PLACED.has(a.name)));
 const starts = new WeakMap();
@@ -120,23 +123,22 @@ const sameColour = (a, b) => { const x = toRgb(a), y = toRgb(b); return !!x && !
 
 const declarationsOf = (css) => css.split(/[;{}]/).map((d) => { const i = d.indexOf(':'); return i < 0 ? null : [d.slice(0, i).trim().toLowerCase(), d.slice(i + 1).trim()]; }).filter((d) => d && d[0]);
 // A colour no one sees: transparent, or an alpha of zero.
-const CLEAR = /^(transparent\b|none\b|(?:rgb|hsl)a?\(\s*[^,/)\s]+(?:\s*,\s*|\s+)[^,/)\s]+(?:\s*,\s*|\s+)[^,/)\s]+(?:\s*,\s*|\s*\/\s*)0(?:\.0+)?%?\s*\)|#[0-9a-f]{3}0$|#[0-9a-f]{6}00$)/;
+const CLEAR = /^(transparent\b|none\b|[a-z-]+\([^)]*\/\s*0(?:\.0+)?%?\s*\)$|(?:rgb|hsl)a?\(\s*[^,/)\s]+(?:\s*,\s*|\s+)[^,/)\s]+(?:\s*,\s*|\s+)[^,/)\s]+(?:\s*,\s*|\s*\/\s*)0(?:\.0+)?%?\s*\)|#[0-9a-f]{3}0$|#[0-9a-f]{6}00$)/;
 const HIDING = [
   [/^display$/, /^none\b/], [/^visibility$/, /^(hidden|collapse)\b/], [/^(fill-)?opacity$/, /^(0|0?\.0+)%?$/], [/^font-size$/, /^0(px|em|rem|pt|%)?$/],
   [/^(color|-webkit-text-fill-color)$/, CLEAR], [/^transform$/, /scale(?:3d|x|y)?\(\s*0(\.0+)?\s*[,)]|scale\(\s*[^,)]+,\s*0(\.0+)?\s*\)/], [/^scale$/, /^0(\.0+)?(\s|$)/], [/^filter$/, /opacity\(\s*0(\.0+)?%?\s*\)/], [/^content-visibility$/, /^hidden\b/], [/^text-indent$/, /^-\d{3,}/], [/^(height|width|max-height|max-width)$/, /^0(px|em|rem)?$/], [/^(clip|clip-path)$/, /^(rect\(\s*0|inset\(\s*50%|circle\(\s*0)/],
 ];
 const ADDRESSY = /(https?:\/\/|www\.)\S|\b[a-z0-9-]+\.(com|org|net|app|io|example)\b/i;
 const hides = ([name, value]) => HIDING.some(([n, v]) => n.test(name) && v.test(value.toLowerCase()));
-/** The paint an SVG text is drawn with: its own value, else the nearest ancestor's (style wins over the attribute). */
-function paintOf(el, name) {
-  for (let x = el, depth = 0; x?.tagName && depth < 50; x = x.parentNode, depth++) {
-    const style = x.attrs.find((a) => a.name === 'style');
-    const d = style && declarationsOf(cssPlain(style.value)).find(([n]) => n === name);
-    if (d) return d[1].trim().toLowerCase();
-    const a = x.attrs.find((q) => q.name === name);
-    if (a) return a.value.trim().toLowerCase();
+const NO_PAINT = { fill: null, stroke: null, 'stroke-width': null, 'stroke-opacity': null };
+/** The fill and stroke an SVG element passes down: its own style, else its attribute, else what it inherited. Read once per element, so a long style around many texts stays linear. */
+function paintWith(paint, el) {
+  let own = null;
+  for (const a of el.attrs) {
+    if (a.name === 'style' && /fill|stroke/i.test(a.value)) for (const [n, v] of declarationsOf(cssPlain(a.value))) if (n in NO_PAINT) (own ??= {})[n] = v.trim().toLowerCase();
   }
-  return null;
+  for (const a of el.attrs) if (a.name in NO_PAINT && !(own && a.name in own)) (own ??= {})[a.name] = a.value.trim().toLowerCase();
+  return own ? { ...paint, ...own } : paint;
 }
 /** Whether declarations hide their element: one hiding declaration, or an absolute or fixed position far off the page. */
 const hidesAll = (decls) => decls.some(hides) || (decls.some(([n, v]) => n === 'position' && /^(absolute|fixed)\b/i.test(v)) && decls.some(([n, v]) => /^(left|top|right|bottom)$/.test(n) && /^-\d{4,}/.test(v)));
@@ -250,9 +252,10 @@ function findings(html) {
   let hiddenNow = false;
   const hiddenText = (el) => { const t = textOf(el.content ?? el).trim(); if (t) add('hidden', `hidden text ${createHash('sha1').update(t).digest('hex')}`); };
   const hiding = hidingSelectors(tree);
-  const visit = (n, inHidden = false, moved = false) => {
+  const visit = (n, inHidden = false, moved = false, paint = NO_PAINT) => {
     let hid = inHidden;
     if (typeof n.tagName === 'string' && reorders(n, false)) moved = true;
+    if (n.namespaceURI === SVG_NS && n.attrs) paint = paintWith(paint, n);
     if (typeof n.tagName === 'string') {
       hiddenNow = false;
       const attrs = Object.fromEntries(n.attrs.map((a) => [a.name, a.value]));
@@ -271,8 +274,8 @@ function findings(html) {
       }
       if (hiding.matches(n.tagName, attrs) && hasText(n)) hiddenNow = true;
       if (n.namespaceURI === SVG_NS && (n.tagName === 'text' || n.tagName === 'tspan') && hasText(n)) {
-        const fill = paintOf(n, 'fill'), stroke = paintOf(n, 'stroke');
-        if (fill !== null && CLEAR.test(fill) && (stroke === null || CLEAR.test(stroke))) { add('hidden', 'svg fill clear'); hiddenNow = true; }
+        const drawnStroke = paint.stroke !== null && !CLEAR.test(paint.stroke) && !(parseFloat(paint['stroke-width']) === 0) && !(parseFloat(paint['stroke-opacity']) === 0);
+        if (paint.fill !== null && CLEAR.test(paint.fill) && !drawnStroke) { add('hidden', 'svg fill clear'); hiddenNow = true; }
       }
       if (n.tagName === 'dialog' && !('open' in attrs) && hasText(n)) hiddenNow = true;
       if (UNDRAWN_HIDDEN.has(n.tagName.toLowerCase()) && hasText(n.content ?? n)) hiddenNow = true;
@@ -289,8 +292,8 @@ function findings(html) {
     } else if (n.nodeName === '#text') {
       for (const m of hiddenIn(n.value)) add('hidden', `zero-width ${m.codePointAt(0).toString(16)}`);
     }
-    for (const c of n.childNodes ?? []) visit(c, hid, moved);
-    if (n.content) visit(n.content, hid, moved);
+    for (const c of n.childNodes ?? []) visit(c, hid, moved, paint);
+    if (n.content) visit(n.content, hid, moved, paint);
   };
   visit(tree);
   return out;

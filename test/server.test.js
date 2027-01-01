@@ -138,7 +138,7 @@ test('server: a commenter cannot approve their own script, style, link, loading 
     assert.equal((await accept(plain.id, { seenVersion: plain.version }, 'marie')).status, 200, 'a text-only edit is still self-approvable');
     for (const name of ['inline style that loads an address', 'loading inline style in replaced text', 'video poster', 'table background', 'link ping', 'object data']) {
       assert.match(reviewed[name].changes, /links/, name);
-      assert.deepEqual(reviewed[name].warn, ['This changes where the page links to or loads from.'], name);
+      assert.deepEqual(reviewed[name].warn, ['This changes where the page links to or loads from.', 'This sends or loads something from outside the page.'], name);
     }
     const colour = (await call('POST', '/api/docs/d1/proposals', { intent: 'colour', ops: [{ op: 'attr', block: idOf(/<p data-b="(b\d+)">one/), set: { style: 'color:#8b0000' } }] }, 'marie')).body.proposal;
     assert.deepEqual(colour.itemViews[0].warn, [], 'an inline colour loads nothing');

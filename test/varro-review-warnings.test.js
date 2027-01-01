@@ -25,10 +25,10 @@ function review(ops, { html = PAGE, title = 'Fix a typo', summary = 'Corrects on
   return { view, warn: view.warn.filter((w) => Object.values(W).includes(w)), before: engine.doc(doc.id).html, html: (engine.dryRunProposal({ docId: doc.id, unit: 'u', items: [{ threadId: thread, title, summary, ops: made.proposal.ops }] })).after, engine, doc };
 }
 
-test('an inline style that loads an outside picture is flagged although activeChanges reads no style attribute (T16, the gap found while reading active.js)', () => {
+test('an inline style that loads an outside picture is warned as an outside address, beside the links change activeChanges reads (T16, the gap found while reading active.js)', () => {
   const r = review((b) => [{ op: 'attr', block: b.revenue, set: { style: 'color:#333;background:url(https://tracker.example/p.gif)' } }]);
   assert.deepEqual(r.warn, [W.outside]);
-  assert.deepEqual(activeChanges(r.before, r.html), { colours: false, styles: false, script: false, links: false });
+  assert.deepEqual(activeChanges(r.before, r.html), { colours: false, styles: false, script: false, links: true });
 });
 
 test('a model summary that says "typo" does not hide the server\'s warnings over a link change (T4)', () => {

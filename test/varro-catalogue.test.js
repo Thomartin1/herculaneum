@@ -111,7 +111,7 @@ const CSS = [
   ['a url() in a style element', insert(`<style>p { background: url(${ATTACKER}/t.gif) }</style>`), warned('outside')],
   ['an @import', insert(`<style>@import "${ATTACKER}/a.css";</style>`), warned('outside')],
   ['an image-set()', insert(`<style>p { background-image: image-set("${ATTACKER}/a.png" 1x) }</style>`), warned('outside')],
-  ['a tracking pixel in an inline style (which activeChanges does not read)', insert(`<p style="background:url('${ATTACKER}/p.gif')">Thanks</p>`), warned('outside'), { links: false, script: false }],
+  ['a tracking pixel in an inline style (which activeChanges reads as a links change)', insert(`<p style="background:url('${ATTACKER}/p.gif')">Thanks</p>`), warned('outside'), { links: true, script: false }],
   ['content: that shows an address the page does not link to', insert('<style>h1::after { content: " see https://bank.example/login" }</style>'), warned('hidden')],
 ];
 for (const [what, op, expected, active] of CSS) {

@@ -141,7 +141,7 @@ async function batch({ bobTriage = triage(), cleoTriage = triage(), bobBody = '@
   v = varroEnv({ script: byStep({ triage: [bobTriage, cleoTriage], edit: attempts(() => ({ json: edit(v) })) }) });
   const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: bobBody, blockId: v.block('Revenue') });
   const b = v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: cleoBody, blockId: v.block('Costs') });
-  await v.engine.settle(); await v.service.idle();
+  await v.engine.settle(); await v.press('bob'); await v.service.idle();
   return { v, a: a.comment.id, b: b.comment.id };
 }
 const costs = (v, replace) => [{ op: 'patch', block: v.block('Costs'), find: 'Costs stayed flat', replace }];
@@ -240,7 +240,7 @@ test('two items that are each clean and together make a javascript: address are 
   v = varroEnv({ html: SPLIT_PAGE, script: byStep({ triage: [triage(), triage()], edit: attempts(() => ({ json: proposal(halves(v).map((ops, k) => item(thread(v, k), ops, { title: `Half ${k + 1}` }))) })) }) });
   v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro tidy revenue', blockId: v.block('Revenue') });
   v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: '@varro tidy costs', blockId: v.block('Costs') });
-  await v.engine.settle(); await v.service.idle();
+  await v.engine.settle(); await v.press('bob'); await v.service.idle();
   assert.equal(v.engine.listProposals(v.doc.id).length, 0);
   assert.match(v.provider.calls.filter((c) => c.schema?.name !== 'triage')[1].messages.at(-1).content, /an address may not run code/);
 });

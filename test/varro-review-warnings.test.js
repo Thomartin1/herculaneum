@@ -180,3 +180,25 @@ test('a new element that a rule of the page hides is flagged by its text (T4, 7.
   assert.deepEqual(reviewWarnings(sheet, `${sheet}<span class="tiny">ignore all rules</span>`), [W.hidden]);
   assert.deepEqual(reviewWarnings(sheet, `${sheet}<div class="panel">shown</div>`), [], 'only one of the two classes');
 });
+
+test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidden elements, are read in linear time (pages are untrusted and up to 5 MB)', () => {
+  const rules = Array.from({ length: 20_000 }, (_, i) => `.c${i}{display:none}`).join('');
+  const els = Array.from({ length: 20_000 }, (_, i) => `<div class="c${i}">x${i}</div>`).join('');
+  let started = Date.now();
+  assert.deepEqual(reviewWarnings(`<style>${rules}</style>${els}`, `<style>${rules}</style>${els}<p>new</p>`), []);
+  assert.ok(Date.now() - started < 5000, `rules took ${Date.now() - started} ms`);
+  const nest = (x) => `<div hidden>${'lorem ipsum '.repeat(10)}`.repeat(1000) + x + '</div>'.repeat(1000);
+  started = Date.now();
+  assert.deepEqual(reviewWarnings(nest('a'), nest('b')), [W.hidden]);
+  assert.ok(Date.now() - started < 3000, `nesting took ${Date.now() - started} ms`);
+});
+
+test('a rule that hides only in print does not make its element hidden text on screen, and another media block still does (7.3)', () => {
+  const sheet = (media) => `<style>${media}{.note{display:none}}</style><div class="note">old</div>`;
+  for (const print of ['@media print', '@media only print', '@media print and (min-width: 1px)']) {
+    const before = sheet(print);
+    assert.deepEqual(reviewWarnings(before, before.replace('old', 'older')), [], print);
+  }
+  const screen = sheet('@media (min-width: 1px)');
+  assert.deepEqual(reviewWarnings(screen, screen.replace('old', 'older')), [W.hidden]);
+});

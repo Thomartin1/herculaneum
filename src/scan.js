@@ -60,6 +60,13 @@ const decoded = (s) => s
   .replace(/\\u\{([0-9a-f]{1,6})\}/gi, (m, h) => { const c = parseInt(h, 16); return c <= 0x10ffff ? String.fromCodePoint(c) : m; })
   .replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
 
+const blank = new WeakMap();
+/** Whether an element holds any text beyond whitespace; remembered per node, so nested elements are read once each. */
+const hasText = (n) => {
+  if (n.nodeName === '#text') return n.value.trim() !== '';
+  if (!blank.has(n)) blank.set(n, (n.childNodes ?? []).some(hasText));
+  return blank.get(n);
+};
 const textOf = (n) => (n.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value : textOf(c))).join('');
 
 function toRgb(value) {
@@ -101,31 +108,57 @@ const SCRIPT_RULES = [
   ['moves', /\blocation\s*\.\s*(assign|replace)\s*\(/g], ['moves', /(?:\bwindow\s*\.\s*|(?<![.\w$]))open\s*\(/g],
 ];
 
-/** Matchers for the simple selectors (a tag, classes and an id, in one compound) of the page's own rules that hide what they match. */
+const MAX_RULE_CHECKS = 200_000;
+
+/** The simple selectors (a tag, classes and an id in one compound) of the page's own rules that hide what they match on a screen. Rules are indexed by
+ *  their id, first class or tag, so an element is tried only against rules that name one of its own tokens, and a page gets a fixed budget of tries. */
 function hidingSelectors(tree) {
-  const out = [];
+  const byId = new Map(), byClass = new Map(), byTag = new Map(), any = [];
+  const put = (map, key, rule) => { if (!map.has(key)) map.set(key, []); map.get(key).push(rule); };
+  const addRule = (selectors) => {
+    for (const sel of selectors.split(',')) {
+      const m = /^\s*([a-z][a-z0-9-]*|\*)?((?:[.#][\w-]+)*)\s*$/i.exec(sel);
+      if (!m || (!m[1] && !m[2])) continue;
+      const tag = m[1] && m[1] !== '*' ? m[1].toLowerCase() : null;
+      const classes = [...m[2].matchAll(/\.([\w-]+)/g)].map((c) => c[1]);
+      const ids = [...m[2].matchAll(/#([\w-]+)/g)].map((c) => c[1]);
+      const rule = { tag, classes, ids };
+      if (ids.length) put(byId, ids[0], rule); else if (classes.length) put(byClass, classes[0], rule); else if (tag) put(byTag, tag, rule); else any.push(rule);
+    }
+  };
   const visit = (n) => {
     if (n.tagName === 'style') {
       const css = cssPlain(textOf(n));
-      for (const chunk of css.split('}')) {
-        const open = chunk.lastIndexOf('{');
-        if (open < 0 || !declarationsOf(chunk.slice(open + 1)).some(hides)) continue;
-        const selectors = chunk.slice(Math.max(chunk.lastIndexOf('{', open - 1), chunk.lastIndexOf(';', open - 1)) + 1, open);
-        for (const sel of selectors.split(',')) {
-          const m = /^\s*([a-z][a-z0-9-]*|\*)?((?:[.#][\w-]+)*)\s*$/i.exec(sel);
-          if (!m || (!m[1] && !m[2])) continue;
-          const tag = m[1] && m[1] !== '*' ? m[1].toLowerCase() : null;
-          const classes = [...m[2].matchAll(/\.([\w-]+)/g)].map((c) => c[1]);
-          const ids = [...m[2].matchAll(/#([\w-]+)/g)].map((c) => c[1]);
-          out.push((name, attrs) => (!tag || tag === name) && classes.every((c) => (attrs.class ?? '').split(/\s+/).includes(c)) && ids.every((i) => attrs.id === i));
+      const headers = [];
+      let from = 0, printDepth = 0;
+      for (const m of css.matchAll(/[{};]/g)) {
+        const text = css.slice(from, m.index);
+        from = m.index + 1;
+        if (m[0] === '{') { headers.push(text.trim()); if (/^@media\s+(?:only\s+)?print(?:\s+and\b[^,]*)?$/i.test(headers.at(-1))) printDepth++; }
+        else if (m[0] === '}') {
+          const header = headers.pop();
+          if (header === undefined) continue;
+          if (/^@media\s+(?:only\s+)?print(?:\s+and\b[^,]*)?$/i.test(header)) printDepth--;
+          else if (!printDepth && header && !header.startsWith('@') && declarationsOf(text).some(hides)) addRule(header);
         }
       }
+      // A last declaration written without its closing `;` is part of `text` above, so the body is read whole at the `}`.
     }
     for (const c of n.childNodes ?? []) visit(c);
     if (n.content) visit(n.content);
   };
   visit(tree);
-  return out;
+  let checks = 0;
+  const fits = (r, name, attrs, classes) => { checks++; return (!r.tag || r.tag === name) && r.classes.every((c) => classes.includes(c)) && r.ids.every((i) => attrs.id === i); };
+  return {
+    matches(name, attrs) {
+      if (!byId.size && !byClass.size && !byTag.size && !any.length) return false;
+      const classes = (attrs.class ?? '').split(/\s+/).filter(Boolean);
+      const candidates = [...(byId.get(attrs.id) ?? []), ...classes.flatMap((c) => byClass.get(c) ?? []), ...(byTag.get(name) ?? []), ...any];
+      for (const r of candidates) { if (checks >= MAX_RULE_CHECKS) return false; if (fits(r, name, attrs, classes)) return true; }
+      return false;
+    },
+  };
 }
 
 /** Every finding of one page as `kind:detail` keys, with repeats, in document order. */
@@ -151,14 +184,18 @@ function findings(html) {
     // Text in the colour of what is behind it: an element's own background, else the page's.
     const colour = decls.find((d) => d[0] === 'color');
     const own = decls.find((d) => d[0] === 'background-color' || d[0] === 'background');
-    if (el && colour && textOf(el).trim() && sameColour(colour[1], own ? own[1] : (background ?? '')) ) { add('hidden', `same colour ${colour[1].slice(0, 20)}`); hiddenText(el); }
-    if (el && decls.some(hides)) hiddenText(el);
+    if (el && colour && hasText(el) && sameColour(colour[1], own ? own[1] : (background ?? '')) ) { add('hidden', `same colour ${colour[1].slice(0, 20)}`); hiddenNow = true; }
+    if (el && decls.some(hides)) hiddenNow = true;
   };
   // What an element the page hides says is keyed by the text itself, so words added inside something already hidden are news.
+  // Only the outermost hidden element is keyed: its text already holds the text of the hidden elements inside it.
+  let hiddenNow = false;
   const hiddenText = (el) => { const t = textOf(el).trim(); if (t) add('hidden', `hidden text ${createHash('sha1').update(t).digest('hex')}`); };
   const hiding = hidingSelectors(tree);
-  const visit = (n) => {
+  const visit = (n, inHidden = false) => {
+    let hid = inHidden;
     if (typeof n.tagName === 'string') {
+      hiddenNow = false;
       const attrs = Object.fromEntries(n.attrs.map((a) => [a.name, a.value]));
       if (n.tagName === 'script') scanScript(textOf(n));
       if (n.tagName === 'style') scanStyle(textOf(n), null);
@@ -170,10 +207,12 @@ function findings(html) {
         else if (URL_ATTRS.has(a.name) && isOutside(a.value)) add('outside', `${a.name} ${plainUrl(a.value).slice(0, 80)}`);
         else if (a.name === 'srcset' || a.name === 'imagesrcset') for (const part of a.value.split(',')) if (isOutside(part.trim().split(/\s+/)[0] ?? '')) add('outside', `srcset ${plainUrl(part.trim().split(/\s+/)[0]).slice(0, 80)}`);
         if (a.name === 'style') scanStyle(a.value, n);
-        if (a.name === 'hidden' && textOf(n).trim()) { add('hidden', `hidden attribute`); hiddenText(n); }
+        if (a.name === 'hidden' && hasText(n)) { add('hidden', `hidden attribute`); hiddenNow = true; }
         for (const c of hiddenIn(a.value)) add('hidden', `zero-width ${c.codePointAt(0).toString(16)} in ${a.name}`);
       }
-      if (hiding.some((h) => h(n.tagName, attrs))) hiddenText(n);
+      if (hiding.matches(n.tagName, attrs) && hasText(n)) hiddenNow = true;
+      if (hiddenNow && !inHidden) hiddenText(n);
+      hid = inHidden || hiddenNow;
       if (n.tagName === 'a' && attrs.href) {
         const shown = textOf(n).trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
         const host = (() => { try { return new URL(attrs.href, 'https://page.invalid/').hostname.toLowerCase(); } catch { return null; } })();
@@ -182,8 +221,8 @@ function findings(html) {
     } else if (n.nodeName === '#text') {
       for (const m of hiddenIn(n.value)) add('hidden', `zero-width ${m.codePointAt(0).toString(16)}`);
     }
-    for (const c of n.childNodes ?? []) visit(c);
-    if (n.content) visit(n.content);
+    for (const c of n.childNodes ?? []) visit(c, hid);
+    if (n.content) visit(n.content, hid);
   };
   visit(tree);
   return out;

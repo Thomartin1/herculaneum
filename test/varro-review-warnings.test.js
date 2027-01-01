@@ -192,7 +192,7 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   started = Date.now();
   assert.deepEqual(reviewWarnings(`<style>${shared}</style>${cards}`, `<style>${shared}</style>${cards}<p>new</p>`), []);
   assert.ok(Date.now() - started < 5000, `rules sharing a class took ${Date.now() - started} ms`);
-  const links = (x) => '<svg>' + '<a href="/x">'.repeat(2000) + x + '</a>'.repeat(2000) + '</svg>';
+  const links = (x) => '<svg>' + `<a href="/x">${'lorem ipsum '.repeat(9)}`.repeat(2000) + x + '</a>'.repeat(2000) + '</svg>';
   started = Date.now();
   reviewWarnings(links('a'), links('b'));
   assert.ok(Date.now() - started < 3000, `nested links took ${Date.now() - started} ms`);
@@ -205,6 +205,17 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   started = Date.now();
   assert.deepEqual(reviewWarnings(nest('a'), nest('b')), [W.hidden]);
   assert.ok(Date.now() - started < 3000, `nesting took ${Date.now() - started} ms`);
+});
+
+test('a link whose words show another address warns, also when a browser-collapsed run of spaces, newlines or empty elements comes first, and for words split over spans (7.3)', () => {
+  const link = (inner) => `<p><a href="https://evil.example/x">${inner}</a></p>`;
+  const hiddenOnly = (b, a) => reviewWarnings(b, a).filter((w) => w === W.hidden);
+  const warned = [W.hidden];
+  for (const [what, pad] of [['spaces', ' '.repeat(400)], ['newlines', '\n'.repeat(400)], ['empty elements', '<i></i>'.repeat(400)], ['blank spans', '<span> </span>'.repeat(400)], ['nested blank', '<span>'.repeat(200) + '</span>'.repeat(200)]]) {
+    assert.deepEqual(hiddenOnly('<p>a</p>', link(`${pad}bank.example/login`)), warned, what);
+  }
+  assert.deepEqual(hiddenOnly('<p>a</p>', link('<span>bank.</span><b>example</b>/login')), warned, 'split over spans');
+  assert.deepEqual(hiddenOnly('<p>a</p>', link('evil.example/login')), [], 'the same address');
 });
 
 test('a rule that hides only in print does not make its element hidden text on screen, and another media block still does (7.3)', () => {

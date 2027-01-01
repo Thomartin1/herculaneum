@@ -67,17 +67,18 @@ const hasText = (n) => {
   if (!blank.has(n)) blank.set(n, (n.childNodes ?? []).some(hasText));
   return blank.get(n);
 };
-/** The first `max` characters of an element's text, reading at most `nodes` nodes: a link only needs its start, and SVG links nest without limit. */
-function textStart(n, max = 300, nodes = 300) {
-  let out = '', left = nodes;
-  const walk = (x) => {
-    for (const c of x.childNodes ?? []) {
-      if (out.length >= max || --left <= 0) return;
-      if (c.nodeName === '#text') out += c.value; else walk(c);
-    }
-  };
-  walk(n);
-  return out.slice(0, max);
+const starts = new WeakMap();
+/** The first 300 characters of an element's text as a browser shows it: whitespace collapsed, blank text and elements skipped, so padding cannot push a shown address out of view. Remembered per node, so nested links read each node once. */
+function textStart(n, max = 300) {
+  if (starts.has(n)) return starts.get(n);
+  let out = '';
+  for (const c of n.childNodes ?? []) {
+    if (out.length >= max) break;
+    if (c.nodeName === '#text') { if (c.value.trim() !== '') out += c.value.replace(/\s+/g, ' '); } else if (hasText(c)) out += textStart(c, max);
+  }
+  out = out.slice(0, max);
+  starts.set(n, out);
+  return out;
 }
 const textOf = (n) => (n.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value : textOf(c))).join('');
 

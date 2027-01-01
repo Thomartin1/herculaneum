@@ -305,6 +305,35 @@ test('active parts: a style or SVG attribute that loads an address counts, added
   assert.equal(touchesActive(p(pixel), p(pixel).replace('one', 'uno')), false, 'text beside an unchanged style');
 });
 
+// Same reason for an attribute that makes a browser fetch an address: each of these fetched in Chrome, Firefox or WebKit when it was written.
+test('active parts: poster, background, ping, object data and the other attributes a browser fetches count, added, changed or removed', async () => {
+  const { touchesActive } = await import('../src/active.js');
+  const page = (head, body) => `<!doctype html><html><head><title>Field trip</title>${head}</head><body><h1>Field trip</h1>${body}</body></html>`;
+  const counts = {
+    'video poster added': ['', '<video controls></video>', '<video controls poster="https://pixel.example/still.gif"></video>'],
+    'video poster changed': ['', '<video controls poster="/files/still.gif"></video>', '<video controls poster="https://pixel.example/still.gif"></video>'],
+    'video poster removed': ['', '<video controls poster="https://pixel.example/still.gif"></video>', '<video controls></video>'],
+    'table background': ['', '<table><tr><td>41</td></tr></table>', '<table background="https://pixel.example/paper.png"><tr><td>41</td></tr></table>'],
+    'cell background': ['', '<table><tr><td>41</td></tr></table>', '<table><tr><td background="https://pixel.example/paper.png">41</td></tr></table>'],
+    'link ping': ['', '<p><a href="https://example.com/notes">notes</a></p>', '<p><a href="https://example.com/notes" ping="https://pixel.example/ping">notes</a></p>'],
+    'object data changed': ['', '<object data="/files/tide.svg" type="image/svg+xml"></object>', '<object data="https://pixel.example/tide.svg" type="image/svg+xml"></object>'],
+    'image attributionsrc': ['', '<img src="/files/a.png" alt="a">', '<img src="/files/a.png" alt="a" attributionsrc="https://pixel.example/register">'],
+    'a link element turned into a stylesheet': ['<link rel="author" href="https://pixel.example/s.css">', '', '', '<link rel="stylesheet" href="https://pixel.example/s.css">'],
+    'link imagesrcset': ['<link rel="preload" as="image" imagesrcset="/files/a.png 1x">', '', '', '<link rel="preload" as="image" imagesrcset="https://pixel.example/p.gif 1x">'],
+    'meta refresh added': ['', '', '', '<meta http-equiv="refresh" content="0;url=https://pixel.example/">'],
+    'meta refresh address changed': ['<meta http-equiv="refresh" content="60">', '', '', '<meta http-equiv="refresh" content="0;url=https://pixel.example/">'],
+    'SVG set of href': ['', '<svg><image width="9" height="9"></image></svg>', '<svg><image width="9" height="9"><set attributeName="href" to="https://pixel.example/p.gif"/></image></svg>'],
+    'SVG animate of xlink:href': ['', '<svg><image width="9" height="9"><animate attributeName="xlink:href" values="/files/a.png" dur="1s"/></image></svg>', '<svg><image width="9" height="9"><animate attributeName="xlink:href" values="https://pixel.example/p.gif" dur="1s"/></image></svg>'],
+  };
+  for (const [name, [head, before, after = before, headAfter = head]] of Object.entries(counts)) assert.equal(touchesActive(page(head, before), page(headAfter, after)), true, name);
+  const body = (background) => `<!doctype html><html><head><title>Field trip</title></head><body background="${background}"><h1>Field trip</h1></body></html>`;
+  assert.equal(touchesActive(body('/files/paper.png'), body('https://pixel.example/paper.png')), true, 'body background');
+  const poster = '<video controls poster="https://pixel.example/still.gif"></video><p>The count</p>';
+  assert.equal(touchesActive(page('', poster), page('', poster.replace('The count', 'The second count'))), false, 'text beside an unchanged poster');
+  const fade = (to) => `<svg><image href="/files/a.png" width="9" height="9"><set attributeName="opacity" to="${to}"/></image></svg>`;
+  assert.equal(touchesActive(page('', fade('0.5')), page('', fade('0.8'))), false, 'an animation of an attribute that loads nothing');
+});
+
 test('auto-accept leaves a change to a script for a person to approve', () => {
   const e = new Engine();
   const d = e.createDoc({ title: 'T', html: '<p>Alpha</p><script>var n = 1;</script>', owner: 'thomas', policy: { autoAcceptKinds: ['restyle'] } });

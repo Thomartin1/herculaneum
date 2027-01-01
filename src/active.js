@@ -1,13 +1,26 @@
-// What a proposal may not get approved by its own requester: a change to anything that runs or leaves the page.
+// What a proposal may not get approved by its own requester: a change to anything that runs, leaves the page or makes the browser fetch an address.
+// A downloaded copy runs without the viewer's seal, so whatever it fetches reaches the address's owner.
 import { parse, serializeOuter } from 'parse5';
 import { cssAddressRefused } from '../runner/guard.js';
 
 const ACTIVE_TAGS = new Set(['script', 'style']);
-// Attributes that run code or point the page somewhere else; every on* handler counts too.
-const ACTIVE_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcset', 'srcdoc']);
+// Attributes that run code, point the page somewhere else or make the browser fetch an address; every on* handler counts too.
+// poster, background (body and table parts), ping (sent on a click) and object data were seen fetching in Chrome 161, Firefox 162 and WebKit 27.2
+// (ping in Chrome and WebKit; Firefox sends none by default). attributionsrc is requested by Chrome's Attribution Reporting where that API is still on.
+// lowsrc, longdesc, dynsrc, manifest, codebase, archive, classid and profile fetched nothing in any of the three, so they are not listed.
+const ACTIVE_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcset', 'srcdoc', 'poster', 'background', 'ping', 'attributionsrc']);
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const attr = (el, name) => el.attrs.find((a) => a.name === name)?.value;
+// data is an address on object alone; on any other element it is a plain name.
+const fetchesOn = (el, a) => a.name === 'data' && el.tagName === 'object';
+// Read whole like script and style, so a change to any of their attributes counts, and named as links: a link (its rel, as or disabled decides
+// whether its href is fetched at all), a meta http-equiv pragma (refresh sends the page to its url), and an SVG set or animate whose
+// attributeName is href, which makes the image, use or feImage it sits in fetch its to, from, by or values.
+const linksWhole = (el) => el.tagName === 'link'
+  || (el.tagName === 'meta' && attr(el, 'http-equiv') !== undefined)
+  || (el.namespaceURI === SVG_NS && (el.tagName === 'set' || el.tagName === 'animate') && /^(xlink:)?href$/i.test((attr(el, 'attributeName') ?? '').trim()));
 // A style attribute and an SVG element's presentation attributes (fill, filter, mask...) are CSS: a url() other than #id, an image-set() or a
-// src() in one loads what it names, and a downloaded copy runs without the viewer's seal. Every SVG attribute is read, as the runner's guard reads them.
+// src() in one loads what it names. Every SVG attribute is read, as the runner's guard reads them.
 const loadsThroughCss = (el, a) => (a.name === 'style' || el.namespaceURI === SVG_NS) && cssAddressRefused(a.value);
 
 // Each part with what it changes (script, style or links), decided here from the element and the attribute: the joined string cannot be read back,
@@ -17,9 +30,10 @@ function parts(html) {
   const visit = (n) => {
     if (typeof n.tagName === 'string') {
       if (ACTIVE_TAGS.has(n.tagName)) out.push({ text: serializeOuter(n), kind: n.tagName });
+      else if (linksWhole(n)) out.push({ text: serializeOuter(n), kind: 'links' });
       for (const a of n.attrs) {
         const handler = a.name.startsWith('on');
-        if (ACTIVE_ATTRS.has(a.name) || handler || loadsThroughCss(n, a)) out.push({ text: `${n.tagName}@${a.name}=${a.value}`, kind: handler || (n.tagName === 'script' && a.name === 'src') ? 'script' : 'links' });
+        if (ACTIVE_ATTRS.has(a.name) || handler || fetchesOn(n, a) || loadsThroughCss(n, a)) out.push({ text: `${n.tagName}@${a.name}=${a.value}`, kind: handler || (n.tagName === 'script' && a.name === 'src') ? 'script' : 'links' });
       }
     }
     for (const c of n.childNodes ?? []) visit(c);
@@ -29,7 +43,7 @@ function parts(html) {
   return out;
 }
 
-/** Every script/style element and every sensitive attribute of a document, one string each, in document order. */
+/** Every script, style or other element read whole and every sensitive attribute of a document, one string each, in document order. */
 export function activeParts(html) {
   return parts(html).map((p) => p.text);
 }

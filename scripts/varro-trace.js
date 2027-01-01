@@ -26,7 +26,7 @@ const clip = (s, n = 3000) => (s && s.length > n ? `${s.slice(0, n)} …(${s.len
 const at = (ms) => new Date(ms).toISOString().slice(11, 23);
 
 let job = null, last = 0;
-console.log(`Varro trace from ${file}`);
+console.log(`Varro trace from ${file} (times are UTC)`);
 for (const r of rows) {
   if (r.job_id !== job) { job = r.job_id; last = r.at; console.log(`\nJob ${job}  page ${r.doc_id}`); }
   const wait = r.at - last; last = r.at;

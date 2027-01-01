@@ -123,9 +123,10 @@ test('a figure whose own rules try to paint over the next paragraph is held in i
   await context.close();
 });
 
-// Pictures for the look approval (only with HERC_SHOTS): a light and a dark page, the data toggle and the pause control with their keyboard focus rings.
+// The keyboard focus ring of the data toggle and of the pause control lies inside the figure, whose paint containment would cut it off; with HERC_SHOTS the
+// same run saves pictures for the look approval on a light and a dark page.
 const DARK = `<style>body{background:#161616;color:#eeeeee}</style>${NOTE}`;
-test('pictures of a chart and an animation on a light and a dark page with keyboard focus on the data toggle and the pause control', { ...needsClicks, skip: !SHOTS }, async () => {
+test('on a light and a dark page the keyboard focus ring of the data toggle and of the pause control lies inside the figure', needsClicks, async () => {
   for (const [scheme, note] of [['light', NOTE], ['dark', DARK]]) {
     for (const [name, wire] of [['chart', REVENUE], ['flow', { ...CHANGE_FLOW, steps: STEPS }]]) {
       const doc = await proposed(await figureOf(wire, { page: note }), 'Costs', note);
@@ -136,7 +137,18 @@ test('pictures of a chart and an animation on a light and a dark page with keybo
       await frame.locator('figure[data-herc-visual="v1"]:not(.herc-fresh)').waitFor(WAIT);
       await still(page);
       await page.keyboard.press('Shift');
-      await frame.locator(name === 'chart' ? 'figure[data-herc-visual="v1"] summary' : 'figure[data-herc-visual="v1"] .hv-pausebox').first().focus();
+      const focused = frame.locator(name === 'chart' ? 'figure[data-herc-visual="v1"] summary' : 'figure[data-herc-visual="v1"] .hv-pausebox').first();
+      await focused.focus();
+      const ring = await focused.evaluate((el, chart) => {
+        const box = chart ? el : el.nextElementSibling;
+        const figure = el.closest('figure').getBoundingClientRect();
+        const r = box.getBoundingClientRect(), c = getComputedStyle(box);
+        const grow = parseFloat(c.outlineWidth) + parseFloat(c.outlineOffset);
+        return { visible: el.matches(':focus-visible'), drawn: c.outlineStyle !== 'none', grow, left: r.left - grow - figure.left, top: r.top - grow - figure.top, right: figure.right - (r.right + grow), bottom: figure.bottom - (r.bottom + grow) };
+      }, name === 'chart');
+      const where = `${scheme} ${name}: ${JSON.stringify(ring)}`;
+      assert.ok(ring.visible && ring.drawn, `the focused control shows a ring (${where})`);
+      for (const side of ['left', 'top', 'right', 'bottom']) assert.ok(ring[side] >= -0.5, `the ring stays inside the figure on the ${side} (${where})`);
       await shot(page, `${name}-${scheme}-focus`);
       await context.close();
     }

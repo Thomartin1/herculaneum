@@ -995,7 +995,7 @@ export class Engine {
         const kinds = activeChanges(visuals.before, visuals.after);
         const where = this._where(doc.html, r.state.html, r.changes);
         const labels = [...visuals.added, kinds.colours && 'page colours', kinds.styles && 'page styles', kinds.script && 'the page’s script', kinds.links && 'links'].filter(Boolean);
-        const warn = [kinds.script && 'This changes the page’s script, which runs for everyone who opens it.', kinds.links && 'This changes where the page links to or loads from.', ...reviewWarnings(visuals.before, visuals.after)].filter(Boolean);
+        const warn = [kinds.script && 'This changes the page’s script, which runs for everyone who opens it.', kinds.links && 'This changes where the page links to or loads from.', ...reviewWarnings(visuals.scanBefore, visuals.scanAfter)].filter(Boolean);
         return { ...view, clean: true, changes: [where, ...labels].filter(Boolean).join(' · ') || 'the page', warn };
       } catch (e) {
         if (!(e instanceof OpError)) throw e;

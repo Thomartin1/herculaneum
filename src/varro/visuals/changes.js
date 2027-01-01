@@ -15,9 +15,14 @@ function figures(html) {
 }
 const bare = (html, list) => { let out = html; for (const f of [...list].filter((x) => x.genuine).sort((a, b) => b.start - a.start)) out = out.slice(0, f.start) + f.text.replace(/<style[^>]*>[\s\S]*?<\/style>/, '') + out.slice(f.end); return out; };
 
-/** { added: ['a bar chart', 'an animated flow diagram'], before, after } where before and after are the pages without their genuine figures' style. */
+// The three rules figure.js writes that hide the pause control's own parts (the checkbox, and the label that is not showing). Only these exact rules are left out
+// of the warnings' reading, so a person's figure that hides its own text with any other rule still warns hidden text.
+const PAUSE_RULES = /[^{}]*\.hv-pausebox\{opacity:0;width:1px;height:1px;margin:0\}|[^{}]*\.hv-pausebox:not\(:checked\) ~ \.hv-pause \.hv-on\{display:none\}|[^{}]*\.hv-pausebox:checked ~ \.hv-pause \.hv-off\{display:none\}/g;
+const unpaused = (html, list) => { let out = html; for (const f of [...list].filter((x) => x.genuine).sort((a, b) => b.start - a.start)) out = out.slice(0, f.start) + f.text.replace(PAUSE_RULES, '') + out.slice(f.end); return out; };
+
+/** { added: ['a bar chart', 'an animated flow diagram'], before, after, scanBefore, scanAfter } where before and after are the pages without their genuine figures' style, and scanBefore and scanAfter keep the style but for the server's three pause-control rules. */
 export function visualChanges(before, after) {
-  if (!before.includes('data-herc-visual') && !after.includes('data-herc-visual')) return { added: [], before, after };
+  if (!before.includes('data-herc-visual') && !after.includes('data-herc-visual')) return { added: [], before, after, scanBefore: before, scanAfter: after };
   const was = figures(before), now = figures(after);
   const had = new Map(); for (const f of was) had.set(f.text, (had.get(f.text) ?? 0) + 1);
   const added = [];
@@ -26,5 +31,5 @@ export function visualChanges(before, after) {
     const name = (Object.hasOwn(KIND_NAMES, f.kind) ? KIND_NAMES[f.kind] : 'visual').toLowerCase();
     added.push(`${f.animated ? 'an animated' : /^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`.replace('an animated an ', 'an animated '));
   }
-  return { added, before: bare(before, was), after: bare(after, now) };
+  return { added, before: bare(before, was), after: bare(after, now), scanBefore: unpaused(before, was), scanAfter: unpaused(after, now) };
 }

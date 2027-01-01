@@ -152,10 +152,13 @@ function hidingSelectors(tree) {
   return {
     matches(name, attrs) {
       if (!byId.size && !byClass.size && !byTag.size && !any.length) return false;
+      // Walked in place: copying the lists of a class shared by thousands of rules would cost as much as the tries the budget bounds.
       const classes = (attrs.class ?? '').split(/\s+/).filter(Boolean);
-      const candidates = [...(byId.get(attrs.id) ?? []), ...classes.flatMap((c) => byClass.get(c) ?? []), ...(byTag.get(name) ?? []), ...any];
-      // Past the budget an element counts as hidden when any rule names one of its tokens: the bound keeps time linear without letting hidden text through.
-      for (const r of candidates) { if (checks >= MAX_RULE_CHECKS) return true; if (fits(r, name, attrs, classes)) return true; }
+      const lists = [byId.get(attrs.id), ...classes.map((c) => byClass.get(c)), byTag.get(name), any];
+      for (const list of lists) {
+        if (!list) continue;
+        for (const r of list) { if (checks >= MAX_RULE_CHECKS) return true; if (fits(r, name, attrs, classes)) return true; }
+      }
       return false;
     },
   };

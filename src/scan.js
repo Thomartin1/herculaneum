@@ -67,19 +67,31 @@ const hasText = (n) => {
   if (!blank.has(n)) blank.set(n, (n.childNodes ?? []).some(hasText));
   return blank.get(n);
 };
-const UNDRAWN = new Set(['script', 'style', 'noscript', 'template', 'title', 'desc']);
+// Elements whose text is drawn in reading order; a link's start is read only through these, and any other element holding text makes the link's words unclear.
+const DRAWN = new Set(['a', 'abbr', 'acronym', 'b', 'big', 'cite', 'code', 'dfn', 'em', 'font', 'i', 'kbd', 'label', 'mark', 'p', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var', 'div', 'center', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol', 'section', 'article', 'figure', 'figcaption', 'header', 'footer', 'nav', 'main', 'aside', 'blockquote', 'pre', 'svg', 'text', 'tspan', 'g']);
+/** Elements whose text a browser never draws in the page: fallback content, data lists, inert templates and SVG definitions. */
+const UNDRAWN_HIDDEN = new Set(['canvas', 'video', 'audio', 'datalist', 'noscript', 'template', 'noembed', 'noframes', 'rp', 'object', 'iframe', 'defs', 'metadata', 'symbol', 'clippath', 'mask', 'annotation', 'annotation-xml']);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SVG_HIDING = new Set(['display', 'visibility', 'opacity', 'fill-opacity', 'font-size']);
+const REORDERING = /unicode-bidi|direction/i;
 const starts = new WeakMap();
-/** The first 300 characters of an element's text as a browser shows it: whitespace collapsed, blank text and elements skipped, so padding cannot push a shown address out of view. Remembered per node, so nested links read each node once. */
+/** A link's first 300 characters as a browser shows them, and whether an element that may change what is drawn sits in them: whitespace collapsed, blank text and elements skipped, so padding cannot push a shown address out of view. Remembered per node, so nested links read each node once. */
 function textStart(n, max = 300) {
   if (starts.has(n)) return starts.get(n);
-  let out = '';
+  let text = '', unclear = false;
   for (const c of n.childNodes ?? []) {
-    if (out.length >= max) break;
-    if (c.nodeName === '#text') { if (c.value.trim() !== '') out += c.value.replace(/\s+/g, ' '); } else if (!UNDRAWN.has(c.tagName) && hasText(c)) out += textStart(c, max);
+    if (text.length >= max) break;
+    if (c.nodeName === '#text') { if (c.value.trim() !== '') text += c.value.replace(/\s+/g, ' '); continue; }
+    if (!hasText(c)) continue;
+    const reorders = c.attrs?.some((a) => a.name === 'dir' || (a.name === 'style' && REORDERING.test(a.value)));
+    if (!DRAWN.has(c.tagName) || reorders) { unclear = true; continue; }
+    const inner = textStart(c, max);
+    text += inner.text;
+    unclear ||= inner.unclear;
   }
-  out = out.slice(0, max);
-  starts.set(n, out);
-  return out;
+  const r = { text: text.slice(0, max), unclear };
+  starts.set(n, r);
+  return r;
 }
 const textOf = (n) => (n.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value : textOf(c))).join('');
 
@@ -96,7 +108,7 @@ const sameColour = (a, b) => { const x = toRgb(a), y = toRgb(b); return !!x && !
 
 const declarationsOf = (css) => css.split(/[;{}]/).map((d) => { const i = d.indexOf(':'); return i < 0 ? null : [d.slice(0, i).trim().toLowerCase(), d.slice(i + 1).trim()]; }).filter((d) => d && d[0]);
 const HIDING = [
-  [/^display$/, /^none\b/], [/^visibility$/, /^(hidden|collapse)\b/], [/^opacity$/, /^0(\.0+)?$/], [/^font-size$/, /^0(px|em|rem|pt|%)?$/],
+  [/^display$/, /^none\b/], [/^visibility$/, /^(hidden|collapse)\b/], [/^(fill-)?opacity$/, /^0(\.0+)?$/], [/^font-size$/, /^0(px|em|rem|pt|%)?$/],
   [/^color$/, /^transparent$/], [/^text-indent$/, /^-\d{3,}/], [/^(height|width|max-height|max-width)$/, /^0(px|em|rem)?$/], [/^(clip|clip-path)$/, /^(rect\(\s*0|inset\(\s*50%|circle\(\s*0)/],
 ];
 const ADDRESSY = /(https?:\/\/|www\.)\S|\b[a-z0-9-]+\.(com|org|net|app|io|example)\b/i;
@@ -208,7 +220,7 @@ function findings(html) {
   // What an element the page hides says is keyed by the text itself, so words added inside something already hidden are news.
   // Only the outermost hidden element is keyed: its text already holds the text of the hidden elements inside it.
   let hiddenNow = false;
-  const hiddenText = (el) => { const t = textOf(el).trim(); if (t) add('hidden', `hidden text ${createHash('sha1').update(t).digest('hex')}`); };
+  const hiddenText = (el) => { const t = textOf(el.content ?? el).trim(); if (t) add('hidden', `hidden text ${createHash('sha1').update(t).digest('hex')}`); };
   const hiding = hidingSelectors(tree);
   const visit = (n, inHidden = false) => {
     let hid = inHidden;
@@ -229,12 +241,16 @@ function findings(html) {
         for (const c of hiddenIn(a.value)) add('hidden', `zero-width ${c.codePointAt(0).toString(16)} in ${a.name}`);
       }
       if (hiding.matches(n.tagName, attrs) && hasText(n)) hiddenNow = true;
+      if (UNDRAWN_HIDDEN.has(n.tagName.toLowerCase()) && hasText(n.content ?? n)) hiddenNow = true;
+      if (n.namespaceURI === SVG_NS && hasText(n)) for (const a of n.attrs) if (SVG_HIDING.has(a.name) && hides([a.name, a.value])) { add('hidden', `svg ${a.name}:${a.value.slice(0, 20)}`); hiddenNow = true; }
       if (hiddenNow && !inHidden) hiddenText(n);
       hid = inHidden || hiddenNow;
       if (n.tagName === 'a' && attrs.href) {
-        const shown = textStart(n).trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
+        const start = textStart(n);
+        const shown = start.text.trim().match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?:[/:?#]|$)/i);
         const host = (() => { try { return new URL(attrs.href, 'https://page.invalid/').hostname.toLowerCase(); } catch { return null; } })();
         if (shown && host && host !== 'page.invalid' && shown[1].toLowerCase().replace(/^www\./, '') !== host.replace(/^www\./, '')) add('hidden', `link shows ${shown[1].toLowerCase()} but goes to ${host}`);
+        else if (start.unclear && host && host !== 'page.invalid') add('hidden', `link words unclear, goes to ${host}`);
       }
     } else if (n.nodeName === '#text') {
       for (const m of hiddenIn(n.value)) add('hidden', `zero-width ${m.codePointAt(0).toString(16)}`);

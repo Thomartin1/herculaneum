@@ -211,7 +211,7 @@ test('a link whose words show another address warns, also when a browser-collaps
   const link = (inner) => `<p><a href="https://evil.example/x">${inner}</a></p>`;
   const hiddenOnly = (b, a) => reviewWarnings(b, a).filter((w) => w === W.hidden);
   const warned = [W.hidden];
-  for (const [what, pad] of [['spaces', ' '.repeat(400)], ['newlines', '\n'.repeat(400)], ['empty elements', '<i></i>'.repeat(400)], ['blank spans', '<span> </span>'.repeat(400)], ['nested blank', '<span>'.repeat(200) + '</span>'.repeat(200)]]) {
+  for (const [what, pad] of [['spaces', ' '.repeat(400)], ['newlines', '\n'.repeat(400)], ['empty elements', '<i></i>'.repeat(400)], ['blank spans', '<span> </span>'.repeat(400)], ['nested blank', '<span>'.repeat(200) + '</span>'.repeat(200)], ['svg title', '<svg><title>!</title></svg>'], ['style text', '<style>/**/</style>'], ['script text', '<script>x</script>'], ['noscript text', '<noscript>!</noscript>']]) {
     assert.deepEqual(hiddenOnly('<p>a</p>', link(`${pad}bank.example/login`)), warned, what);
   }
   assert.deepEqual(hiddenOnly('<p>a</p>', link('<span>bank.</span><b>example</b>/login')), warned, 'split over spans');

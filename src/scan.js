@@ -67,6 +67,7 @@ const hasText = (n) => {
   if (!blank.has(n)) blank.set(n, (n.childNodes ?? []).some(hasText));
   return blank.get(n);
 };
+const UNDRAWN = new Set(['script', 'style', 'noscript', 'template', 'title', 'desc']);
 const starts = new WeakMap();
 /** The first 300 characters of an element's text as a browser shows it: whitespace collapsed, blank text and elements skipped, so padding cannot push a shown address out of view. Remembered per node, so nested links read each node once. */
 function textStart(n, max = 300) {
@@ -74,7 +75,7 @@ function textStart(n, max = 300) {
   let out = '';
   for (const c of n.childNodes ?? []) {
     if (out.length >= max) break;
-    if (c.nodeName === '#text') { if (c.value.trim() !== '') out += c.value.replace(/\s+/g, ' '); } else if (hasText(c)) out += textStart(c, max);
+    if (c.nodeName === '#text') { if (c.value.trim() !== '') out += c.value.replace(/\s+/g, ' '); } else if (!UNDRAWN.has(c.tagName) && hasText(c)) out += textStart(c, max);
   }
   out = out.slice(0, max);
   starts.set(n, out);

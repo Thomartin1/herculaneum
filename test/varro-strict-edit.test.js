@@ -26,7 +26,7 @@ test('the edit schema sent to the model is strict: every object names all its ke
   assert.deepEqual(strictProblems(s.schema), []);
 });
 
-test('the strict checker finds a free-form op object, which is what the old edit schema held', () => {
+test('the strict checker finds a free-form op object', () => {
   assert.ok(strictProblems({ type: 'object', properties: { ops: { type: 'array', items: { type: 'object', additionalProperties: {} } } }, required: ['ops'], additionalProperties: false }).length > 0);
 });
 
@@ -60,7 +60,7 @@ test('the edit call asks for the strict schema and at most 4,000 tokens, and a s
   assert.deepEqual(p.ops.map((o) => Object.keys(o).sort()), [['block', 'find', 'op', 'replace']]);
 });
 
-test('an edit answer cut at the token cap fails to parse on every attempt and ends as a plain decline with no proposal', async () => {
+test('three unreadable edit answers end in the cannot-edit reply with no proposal', async () => {
   const cut = { error: 'bad-output' };
   const v = varroEnv({ script: byStep({ edit: [cut, cut, cut] }) });
   const r = await v.ask('bob', '@varro make the first summary sentence shorter', { blockId: v.block('Revenue') });

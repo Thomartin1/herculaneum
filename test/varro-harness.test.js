@@ -303,7 +303,7 @@ test('purging a document erases its traces and keeps the traces of other documen
   assert.deepEqual(store.db.prepare('SELECT doc_id FROM varro_trace').all().map((r) => r.doc_id), ['other']);
 });
 
-// The captain's try: a three-request edit ended in "could not answer just now" and the record held no row for the edit call that failed.
+// Intent: a failed model call leaves a trace row with its reason, so a failure can be read back; the prompt text stays off outside a local server.
 test('a call that times out leaves a trace row with its reason, and the prompt only on a local server', async () => {
   const local = make({ script: [{ error: 'timeout' }], fullText: true });
   await assert.rejects(begin(local.h).complete(call({ system: 'SYSTEM-TEXT' })), { kind: 'timeout' });

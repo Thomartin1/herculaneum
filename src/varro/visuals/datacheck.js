@@ -32,15 +32,15 @@ export function pageText(html) {
 export function numbersIn(text) {
   const found = [];
   const s = String(text).replace(NBSP, ' ').replace(/−/g, '-');
-  for (const m of s.matchAll(/(-?)(\d{1,3}(?:[ ,.]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(%|k\b|thousand|millions?|million|bn|billion|md\b|m\b|b\b)?/gi)) {
-    const raw = m[2];
+  for (const m of s.matchAll(/-?(\d{1,3}(?:[ ,.]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(%|k\b|thousand|millions?|million|bn|billion|md\b|m\b|b\b)?/gi)) {
+    const raw = m[1];
     const reads = new Set();
     const both = raw.includes(',') && raw.includes('.');
     if (both) { const dec = raw.lastIndexOf(',') > raw.lastIndexOf('.') ? ',' : '.'; const grp = dec === ',' ? '.' : ','; reads.add(parseFloat(raw.split(grp).join('').replace(dec, '.'))); }
     else if (/^\d{1,3}( \d{3})+([.,]\d+)?$/.test(raw)) reads.add(parseFloat(raw.replace(/ /g, '').replace(',', '.')));
     else if (/^\d{1,3}([.,]\d{3})+$/.test(raw)) { reads.add(parseFloat(raw.replace(/[.,]/g, ''))); if (!/^\d{1,3}([.,]\d{3}){2,}$/.test(raw)) reads.add(parseFloat(raw.replace(',', '.'))); }
     else reads.add(parseFloat(raw.replace(',', '.')));
-    const suffix = (m[3] ?? '').toLowerCase();
+    const suffix = (m[2] ?? '').toLowerCase();
     for (const v of [...reads]) {
       if (SCALE[suffix]) reads.add(v * SCALE[suffix]);
       if (suffix === '%') reads.add(v / 100);

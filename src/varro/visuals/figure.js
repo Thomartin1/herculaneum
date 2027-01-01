@@ -11,8 +11,7 @@ import { parseFragment } from 'parse5';
 import { KIND_NAMES } from './names.js';
 
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const KIND_NAME = KIND_NAMES;
-export const kindName = (spec) => KIND_NAME[spec.kind];
+export const kindName = (spec) => KIND_NAMES[spec.kind];
 const STEP_S = 2.6, HOLD = 2.2;
 
 /** The description the server writes from the spec: what kind, what it shows, its extremes. */
@@ -54,7 +53,7 @@ export function stylesheet(ref, spec, theme, width) {
     const ks = [];
     spec.steps.forEach((_, i) => {
       const a = at(i), b = Math.min(a + 2, 97);
-      inner.push(`${S} .hv-s${i}:not(.hv-late){animation:hv-${ref}-k${i} ${total}s linear infinite}`);
+      inner.push(`${S} .hv-s${i}{animation:hv-${ref}-k${i} ${total}s linear infinite}`);
       ks.push(`@keyframes hv-${ref}-k${i}{0%,${a.toFixed(2)}%{opacity:.18}${b.toFixed(2)}%,96%{opacity:1}100%{opacity:.18}}`);
       inner.push(`${S} .hv-steps li:nth-child(${i + 1}){animation:hv-${ref}-l${i} ${total}s linear infinite}`);
       const e = i === n - 1 ? 100 : at(i + 1);

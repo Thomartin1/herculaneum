@@ -125,7 +125,7 @@ export function tableOf(spec) {
   else body = labels.map((l) => [l, ...spec.series.map((s) => rows.find((r) => r.series === s.name && r.label === l)?.value ?? '–')]);
   const foot = spec.kind === 'donut' ? ['Total', valueText(whole, spec.unit), '100%'] : null;
   if (spec.show === 'total' && spec.kind !== 'donut' && spec.kind !== 'scatter') { head.push('Total'); body.forEach((r) => r.push(valueText(totals.get(r[0]), spec.unit))); }
-  // Derived values of one series, computed here and only shown in the table: the change from the point before, and the mean.
+  // Derived values of one series, computed here and shown in the table and the description: the change from the point before, and the mean.
   if (spec.show === 'difference') { head.push('Change'); const ys = spec.series[0].points.map((p) => p.y); body.forEach((r, i) => r.push(i ? signed(ys[i] - ys[i - 1], spec.unit) : '–')); }
   const mean = spec.show === 'mean' ? ['Mean', valueText(meanOf(spec.series[0].points.map((p) => p.y)), spec.unit)] : null;
   return { head, body, foot: foot ?? mean, totals };

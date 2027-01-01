@@ -3,7 +3,7 @@
 // content, no animation element (SMIL), one stylesheet that is scoped to the figure, and no motion outside the no-preference query. A figure passes
 // only if serialising it and parsing it again gives the same tree, which is what a mutation attack (markup that parses differently the second time) cannot do.
 import { parseFragment, serializeOuter } from 'parse5';
-import { HTML_OK, SVG_OK, attributeVerdict, cssAddressRefused, elementAllowed } from '../../../runner/guard.js';
+import { SVG_OK, attributeVerdict, cssAddressRefused, elementAllowed } from '../../../runner/guard.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg', HTML_NS = 'http://www.w3.org/1999/xhtml';
 export const MAX = { bytes: 200_000, nodes: 6000, attr: 4000, style: 24_000 };
@@ -23,10 +23,13 @@ const attrOf = (n, k) => n.attrs?.find((a) => a.name === k)?.value;
 const isEl = (n) => typeof n.tagName === 'string';
 function* walk(n) { yield n; for (const c of kids(n)) yield* walk(c); if (n.content) yield* walk(n.content); }
 
-/** The problem with a figure's stylesheet, or null. */
 /** A figure's name is put in selectors and ids: it is a short lowercase word or nothing is built from it. */
 export const REF = /^[a-z][a-z0-9-]{0,23}$/;
 
+// The one rule the server writes for the hidden pause checkbox: a figure's own rule for it may say nothing else.
+const PAUSEBOX = new Set(['position:absolute', 'opacity:0', 'width:1px', 'height:1px', 'margin:0']);
+
+/** The problem with a figure's stylesheet, or null. */
 export function cssProblem(css, ref) {
   if (!REF.test(String(ref))) return 'a figure name that is not ours';
   if (css.length > MAX.style) return 'the stylesheet is too large';
@@ -59,9 +62,11 @@ export function cssProblem(css, ref) {
       } else {
         if (!/^[\w\s.#>+~*:\-[\]="'(),|^$]+$/.test(head)) return 'a selector with a character not allowed';
         const sels = head.split(',').map((x) => x.trim());
-        // A sibling combinator right after the scope would reach the page's own blocks that follow the figure.
-        for (const sel of sels) if (!sel.startsWith(scope) || /^\s*[~+]/.test(sel.slice(scope.length))) return `a selector outside the figure: ${sel.slice(0, 40)}`;
-        const pr = decls(body, inMotion === 'yes', sels.every((x) => /\.hv-pausebox$/.test(x))); if (pr) return pr;
+        // After the scope only the end of the selector, a space or a child combinator may follow: `.hv ~ *` or `[attr] + *` would reach the page's own blocks after the figure.
+        for (const sel of sels) if (!sel.startsWith(scope) || !/^(\s|>|$)/.test(sel.slice(scope.length)) || /^\s*[~+]/.test(sel.slice(scope.length))) return `a selector outside the figure: ${sel.slice(0, 40)}`;
+        const box = sels.every((x) => /\.hv-pausebox$/.test(x));
+        if (box && body.split(';').map((d) => d.replace(/\s+/g, '').toLowerCase()).filter(Boolean).some((d) => !PAUSEBOX.has(d))) return 'a pause box rule that says more than the server does';
+        const pr = decls(body, inMotion === 'yes', box); if (pr) return pr;
       }
       k = close + 1;
     }
@@ -79,7 +84,7 @@ export function cssProblem(css, ref) {
       if (/@|url\(|image-set|var\(/i.test(value)) return `a value that reaches outside (${name})`;
       // Only the visually hidden checkbox is taken out of the flow; a positioned box of any size could cover the page.
       if (name === 'position' && !(pausebox && /^\s*absolute\s*$/.test(value))) return 'a position that lifts the figure out of the page flow';
-      if (name.startsWith('margin') && /-\s*[\d.]/.test(value)) return 'a negative margin';
+      if (name.startsWith('margin') && !value.trim().split(/\s+/).every((v) => v === 'auto' || /^\d*\.?\d+(px|em|rem|%)?$/.test(v))) return 'a margin that is not a plain non-negative length';
     }
     return null;
   }
@@ -183,4 +188,3 @@ export function strayProblem(html) {
   }
   return null;
 }
-export { HTML_OK };

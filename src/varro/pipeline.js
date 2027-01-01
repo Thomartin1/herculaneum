@@ -28,7 +28,10 @@ export const TEXT = {
 };
 
 /** Words that ask for a drawing. Code reads them too, so one label of the triage model is never all that separates a drawing from a decline (HERC-309). */
-export const DRAWING = /\b(?:charts?|graphs?|graphiques?|plots?|diagrams?|diagrammes?|flow ?charts?|organigrammes?|infographics?|visuali[sz]\w*|illustrat\w*|animat\w*|timelines?|chronologies?|draw(?:s|n|ing|ings)?|dessin\w*|sketch(?:es|ed|ing)?|histogrammes?|camemberts?|courbes?)\b/i;
+const STRONG = /\b(?:charts?|graphs?|graphiques?|diagrams?|diagrammes?|flow ?charts?|organigrammes?|infographics?|visuali[sz]\w*|animat\w*|draw(?:s|n|ing|ings)?|dessin\w*|sketch(?:es|ed|ing)?|histogrammes?|camemberts?)\b/i;
+// These words are ordinary prose ("a timeline for launch", "an example to illustrate"): they ask for a drawing only as what a making verb is to produce.
+const WEAK = /\b(?:add|make|create|build|generate|produce|insert|show|include|put|ajoute\w*|fais|faire|cr[ée]e\w*)\s+(?:(?:a|an|the|me|us|some|another|new|simple|small|quick|un|une|le|la|des)\s+){0,3}(?:illustrat\w*|plots?|timelines?|chronologies?|courbes?)\b/i;
+export const DRAWING = { test: (r) => STRONG.test(r ?? '') || WEAK.test(r ?? '') };
 export const wantsDrawing = (t, request) => (t.visual ?? 'none') !== 'none' || DRAWING.test(request ?? '');
 
 /**
@@ -129,9 +132,9 @@ export class Pipeline {
     // 5 and 6. Policy and output: propose only
     // A request whose chart lacks numbers is asked for them alone; the other requests of the job were edited without it.
     const asked = out.asks ?? new Map();
-    for (const [thread, text] of asked) this.askAbout(docId, editable.find((i) => i.threadId === thread), { text, options: [] }, finish);
+    for (const [thread, text] of asked) { const it = editable.find((i) => i.threadId === thread); if (it) this.askAbout(docId, it, { text, options: [] }, finish); }
     const rest = editable.filter((i) => !asked.has(i.threadId));
-    if (rest.length) {
+    if (rest.length && !(out.ok && !out.answer)) {
       if (out.type === 'too-large') for (const it of rest) finish(it, 'declined', TEXT.tooLarge);
       else if (!out.ok) for (const it of rest) finish(it, 'failed', `${TEXT.cannotEdit} ${out.error ? `(${out.error.slice(0, 160)})` : ''}`.trim());
       else this.output({ docId, jobId, answer: out.answer, items: rest, finish });
@@ -236,19 +239,19 @@ export class Pipeline {
         let answer = fromWire(res.json), rendered = new Set(), v = null;
         const shape = EDITOR.safeParse(answer);
         if (shape.success) {
-          const f = await fillVisuals({ answer: shape.data, page: page.html, requests, renderer: this.renderer, takenRefs: this.openRefs(job.docId) });
+          const f = await fillVisuals({ answer: shape.data, page: page.html, requests, renderer: this.renderer, takenRefs: this.openRefs(job.docId), threads });
           if (f.asks) {
             h.ledger.settleTrace(res.traceId, { verdict: 'asked for the numbers' });
             const rest = items.filter((i) => !f.asks.has(i.threadId));
             const sub = rest.length ? await this.edit(job, { items: rest, passages, pack, page }) : { ok: true, answer: null };
-            return { ...sub, asks: f.asks };
+            return { ...sub, asks: new Map([...(sub.asks ?? []), ...f.asks]) };
           }
           if (!f.ok) v = { ok: false, error: f.error };
           else { answer = f.answer; rendered = new Set(f.drawn.map((d) => d.html)); }
         }
         v ??= await validateEditorAnswer({ engine: this.engine, docId: job.docId, answer, threads, requests, rendered });
         h.ledger.settleTrace(res.traceId, { verdict: v.ok ? 'valid' : `refused: ${v.error}`.slice(0, 300) });
-        if (v.ok) return { ok: true, answer: v.answer, drawn: [...rendered].length };
+        if (v.ok) return { ok: true, answer: v.answer };
         lastError = v.error;
         messages.push({ role: 'assistant', content: res.message });
       }

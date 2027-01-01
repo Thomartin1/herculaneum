@@ -115,8 +115,6 @@ export function prepare(svgText, { prefix, tagger = null }) {
       if ((a.name === 'href' || a.name === 'xlink:href') && a.value.startsWith('#') && ids.has(a.value.slice(1))) a.value = `#${prefix}${a.value.slice(1)}`;
       if (a.name === 'id') a.value = `${prefix}${a.value}`;
     }
-    const st = attr(n, 'style');
-    if (st && n !== root) setAttr(n, 'style', st);
   }
   // A Vega drawing starts with a background rectangle and a frame path of its own.
   for (const n of [...walk(root)]) if (isEl(n) && ((n.tagName === 'rect' && attr(n, 'width') === attr(root, 'width') && attr(n, 'height') === attr(root, 'height') && n.parentNode === root) || /(^|\s)background(\s|$)/.test(attr(n, 'class') ?? ''))) n.parentNode.childNodes = kids(n.parentNode).filter((c) => c !== n);

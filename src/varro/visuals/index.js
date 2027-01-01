@@ -30,10 +30,10 @@ export const rawSyntaxProblem = (text) => (RAW.some((r) => r.test(text)) ? 'this
 
 /**
  * answer: the editor's answer (EDITOR shape, wire ops already turned back). page: the page's html. requests: Map(thread → request text).
- * Returns { ok: true, answer, drawn: [{ ref, kind, animated, html }] } | { ok: false, error } | { ok: false, asks: Map(thread → question) }.
+ * Returns { ok: true, answer, drawn: [{ ref, kind, animated, html }] } | { ok: false, error } | { ok: false, asks: Map(thread → question) }. threads: the comment threads of this job, when known.
  * The answer is never changed when nothing in it is a visual.
  */
-export async function fillVisuals({ answer, page, requests = new Map(), renderer, takenRefs = [] }) {
+export async function fillVisuals({ answer, page, requests = new Map(), renderer, takenRefs = [], threads = null }) {
   const visuals = answer.visuals ?? [];
   const items = answer.type === 'propose' ? answer.revisions.flatMap((r) => r.items) : [];
   const shells = [];
@@ -45,6 +45,8 @@ export async function fillVisuals({ answer, page, requests = new Map(), renderer
   if (!visuals.length && !shells.length) return { ok: true, answer, drawn: [] };
   if (answer.type !== 'propose') return visuals.length ? { ok: false, error: 'visuals go with a propose answer whose ops hold their shells' } : { ok: true, answer, drawn: [] };
   if (visuals.length > LIMITS.visualsPerAnswer) return { ok: false, error: `more than ${LIMITS.visualsPerAnswer} visuals in one answer` };
+  // A shell in an item of no request of this job could not be asked about or attributed: the editor must repair it.
+  if (threads) for (const it of items) if (!threads.includes(it.thread)) return { ok: false, error: `item for ${String(it.thread).slice(0, 20)}: no such request in this job` };
   const byRef = new Map();
   for (const v of visuals) { if (byRef.has(v.ref)) return { ok: false, error: `two visuals share the ref ${v.ref}` }; byRef.set(v.ref, v); }
   for (const sh of shells) {

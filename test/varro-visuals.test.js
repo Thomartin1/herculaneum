@@ -180,12 +180,19 @@ test('proposals with a hostile figure name or kind are shown without a throw or 
   assert.ok(Date.now() - t < 2000);
 });
 
-test('a sibling rule in a figure is shown as a restyle of the page, not as a bar chart', async () => {
-  const v = varroEnv({});
-  const drawn = (await figureOf(REVENUE)).replace(/(<style>)/, '$1figure[data-herc-visual="v1"] ~ *{display:none}\n');
-  const r = posted(v, drawn);
-  assert.ok(r.ok, r.message);
-  assert.match(v.engine.itemViews(r.proposal.id)[0].changes, /page styles/);
+for (const [name, rule] of [['sibling', 'figure[data-herc-visual="v1"] ~ *{display:none}'], ['attribute then sibling', 'figure[data-herc-visual="v1"][data-herc-kind] ~ *{display:none}'], ['not() then adjacent', 'figure[data-herc-visual="v1"]:not(p) + *{display:none}']]) {
+  test(`a ${name} rule in a figure is shown as a restyle of the page, not as a bar chart`, async () => {
+    const v = varroEnv({});
+    const drawn = (await figureOf(REVENUE)).replace(/(<style>)/, `$1${rule}\n`);
+    const r = posted(v, drawn);
+    assert.ok(r.ok, r.message);
+    assert.match(v.engine.itemViews(r.proposal.id)[0].changes, /page styles/);
+  });
+}
+
+test('an attr op cannot take the markers off a drawn figure to change its values unseen', () => {
+  for (const op of [{ op: 'attr', block: 'b1', remove: ['data-herc-visual'] }, { op: 'attr', block: 'b1', set: { 'DATA-HERC-kind': 'x' } }]) assert.match(visualOpProblem(op, { rendered: new Set(), request: REQ }), /data-herc-/);
+  assert.equal(visualOpProblem({ op: 'attr', block: 'b1', set: { class: 'x' } }, { rendered: new Set(), request: REQ }), 0);
 });
 
 test('an existing drawn figure cannot be changed by a page-wide transform or an edit of its inner blocks', async () => {
@@ -232,12 +239,80 @@ test('a chart that lacks numbers asks only its own request; another request in t
   assert.equal(p?.requester, 'cleo', 'the other request got its edit');
 });
 
+// HERC-311: the questions from a job's first edit and from its re-edit are both asked; an answer for nobody's request is repaired, never asked about.
+const rev = (id, visuals, ops) => ({ unit: 'the summary', intent: 'add a visual', kind: null, items: [item(id, ops, { title: 'Add a visual', summary: 'Adds a figure after the summary.' })] });
+const invented = (ref = 'v1') => ({ ref, spec: chartWire('bar', [{ name: 'R', points: pts([['Q1', 10], ['Q2', 999]]) }]) });
+
+test('two requests that each lack numbers are both asked, even when the second is found only on the re-edit', async () => {
+  const v = varroEnv({ script: byStep({ triage: [triage({ visual: 'chart' }), triage({ visual: 'chart' }), triage()], edit: [
+    () => { const [a, b] = v.engine.listComments(v.doc.id); return { json: { type: 'propose', reply: 'x', options: [], visuals: [invented('v1'), { ref: 'v2', spec: REVENUE }], revisions: [rev(a.id, 0, [drawOp(v, 'v1')]), rev(b.id, 0, [drawOp(v, 'v2')])] } }; },
+    () => { const b = v.engine.listComments(v.doc.id)[1]; return { json: answer(v, b.id, [invented('v3')], [drawOp(v, 'v3')]) }; },
+    () => { const c = v.engine.listComments(v.doc.id)[2]; return { json: answer(v, c.id, [], [{ op: 'patch', block: v.block('Revenue'), find: 'twelve percent', replace: '12%' }]) }; },
+  ] }) });
+  const a = v.engine.addComment({ docId: v.doc.id, user: 'bob', body: '@varro draw a bar chart of revenue: Q1 = 10', blockId: v.block('Revenue') });
+  const b = v.engine.addComment({ docId: v.doc.id, user: 'cleo', body: '@varro draw a bar chart of revenue: Q1 = 10, Q2 = 14, Q3 = 20', blockId: v.block('Revenue') });
+  const c = v.engine.addComment({ docId: v.doc.id, user: 'ana', body: '@varro shorten this', blockId: v.block('Revenue') });
+  await v.engine.settle();
+  assert.match(v.said(a.comment.id).join('|'), /won't invent/);
+  assert.match(v.said(b.comment.id).join('|'), /won't invent/);
+  assert.equal(v.engine.listProposals(v.doc.id).filter((p) => p.requester === 'ana').length, 1, JSON.stringify([refusals(v), v.said(c.comment.id), v.store.db.prepare('select step,outcome,verdict from varro_trace').all()]));
+});
+
+test('a drawing item for nobody\'s request is sent back to the editor and nobody is asked about it', async () => {
+  const v = varroEnv({ script: byStep({ triage: [triage({ visual: 'chart' })], edit: Array.from({ length: 4 }, () => () => ({ json: answer(v, 'c_nobody', [invented()], [drawOp(v)]) })) }) });
+  const r = await run(v, '@varro draw a bar chart of revenue: Q1 = 10');
+  assert.equal(v.engine.listProposals(v.doc.id).length, 0);
+  assert.doesNotMatch(v.said(r.comment.id).join('|'), /won't invent/);
+  assert.ok(refusals(v).some((x) => /no such request/.test(x)), JSON.stringify(refusals(v)));
+});
+
+// HERC-311: a stale proposal holding a drawn figure is refreshed with the figure as a placeholder, and the server's own figure goes back in.
+const staleWithFigure = async (refreshOps) => {
+  const PATCH = { find: 'Revenue grew by twelve percent in the third quarter', replace: 'Revenue grew twelve percent in the third quarter' };
+  const inner = byStep({ triage: [triage({ visual: 'chart' })], edit: [() => ({ json: answer(v, idOf(v), [{ ref: 'v1', spec: REVENUE }], [{ op: 'patch', block: v.block('Revenue'), ...PATCH }, drawOp(v)]) })] });
+  const v = varroEnv({ script: (req) => (req.schema?.name === 'refresh' ? refreshOps(req) : inner(req)) });
+  v.engine.autoRefresh = false;
+  await run(v);
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.ok(p, JSON.stringify(refusals(v)));
+  const ed = v.engine.directEdit({ docId: v.doc.id, user: 'cleo', ops: [{ op: 'patch', block: v.block('Revenue'), find: PATCH.find, replace: 'Revenue grew by twelve percent over the third quarter' }] });
+  assert.ok(ed.ok, JSON.stringify(ed));
+  return { v, p, PATCH };
+};
+const heldFigure = (p) => p.ops.find((o) => o.op === 'insert').html;
+const refreshOf = (v) => v.provider.calls.filter((c) => c.schema?.name === 'refresh');
+
+test('a refreshed proposal shows its figure to the model as a placeholder and keeps the figure the server drew', async () => {
+  let ctx, held;
+  const { v, p } = await staleWithFigure((req) => {
+    ctx = JSON.stringify(req.messages);
+    const ph = /<figure>\[visual bar \d+ KB, ref v1\][^<]*<\/figure>/.exec(JSON.parse(ctx)[0].content.replace(/\\"/g, '"'))?.[0];
+    return { json: { obsolete: null, items: [{ item: 0, ops: [{ op: 'patch', block: v.block('Revenue'), find: 'Revenue grew by twelve percent over the third quarter', replace: 'Revenue grew twelve percent' }, { op: 'insert', after: v.block('Costs stayed'), html: ph ?? '<p>no placeholder</p>' }] }] } };
+  });
+  held = heldFigure(p);
+  const r = await v.engine.refresh(p.id, { maxAttempts: 1 });
+  assert.ok(r.ok !== false, JSON.stringify(r));
+  assert.doesNotMatch(ctx, /<svg|<style/);
+  assert.match(ctx, /ref v1/);
+  const [q] = v.engine.listProposals(v.doc.id);
+  assert.equal(heldFigure(q), held);
+});
+
+test('a refresh that writes a placeholder for a figure the revision does not hold is refused', async () => {
+  const { v, p } = await staleWithFigure(() => ({ json: { obsolete: null, items: [{ item: 0, ops: [{ op: 'insert', after: v.block('Costs stayed'), html: '<figure>[visual bar 3 KB, ref nope] spec: {}</figure>' }] }] } }));
+  const r = await v.engine.refresh(p.id, { maxAttempts: 1 });
+  assert.equal(r.reason, 'regenerator-failed');
+  assert.equal(refreshOf(v).length, 2);
+});
+
 test('words that only look like drawing requests are not drawing requests', () => {
-  for (const q of ['What are the drawbacks of this plan?', 'Move the drawer text to the end', 'Rename the workflow section', 'Explain the drawdown clause']) {
+  for (const q of ['What are the drawbacks of this plan?', 'Move the drawer text to the end', 'Rename the workflow section', 'Explain the drawdown clause', 'Add an example to illustrate the point', 'What is the timeline for launch?', 'The plot of the novel is thin: shorten it', 'Quelle est la chronologie du projet ?']) {
     assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: q }).act, 'decline', q);
   }
   assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: 'Draw a diagram of the workflow' }).visual, 'diagram');
   assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: 'Sketch the flow' }).visual, 'diagram');
+  for (const q of ['Add a timeline of the releases', 'make a quick timeline', 'Ajoute une chronologie des versions', 'Create a plot of revenue']) assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.' }), { request: q }).act, 'edit', q);
+  assert.equal(decideFromTriage(triage({ next: 'decline', reply: 'No.', visual: 'diagram' }), { request: 'What is the timeline for launch?' }).act, 'edit', 'the triage model may still say drawing');
 });
 
 test('a heading that reads Timeline, Journey or Pie is a heading, not Mermaid syntax', () => {
@@ -250,12 +325,12 @@ test('a heading that reads Timeline, Journey or Pie is a heading, not Mermaid sy
 test('a render that times out ends its own worker and its neighbours on it, and leaves the next worker alone', async () => {
   const job = { job: 'chart', spec: chartSpec(parseSpec(REVENUE).spec, themeOf('<p>x</p>')) };
   await render(job); // a worker is up
-  const neighbour = render(job, { ms: 200 }), slow = render(job, { ms: 1 });
+  // The neighbour's own limit is far off, so only the ending of its worker can fail it quickly.
+  const t0 = Date.now(), neighbour = render(job, { ms: 20_000 }), slow = render(job, { ms: 1 });
   await assert.rejects(slow, /too long/);
-  await assert.rejects(neighbour, /too long/);
-  // started after the first worker was ended, and still running when the neighbour's own 200 ms would have passed
-  const next = render(job);
-  await new Promise((r) => setTimeout(r, 400));
+  const next = render(job); // starts on a fresh worker while the old one is still going down
+  await assert.rejects(neighbour, /too long|stopped/);
+  assert.ok(Date.now() - t0 < 5000, 'the neighbour ended with its worker, not at its own limit');
   assert.match((await next).svg, /<svg/);
 });
 

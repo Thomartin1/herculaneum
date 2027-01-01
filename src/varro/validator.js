@@ -8,7 +8,7 @@ import { loadProblem } from './loadcheck.js';
 import { figuresIn, strayProblem } from './visuals/guard.js';
 import { figureChangeProblem, htmlTexts, rawSyntaxProblem } from './visuals/index.js';
 
-const PLACEHOLDER = /\[(image|file|visual [a-z-]+) \d+ KB\]/;
+const PLACEHOLDER = /\[(image|file|visual [a-z-]+) \d+ KB[\],]/;
 export const LIMITS = { opsPerAnswer: 50, htmlPerOp: 20_000, bytesInAll: 60_000 };
 
 // The fields each op may carry: the model writes none of the engine's own (`expect`, `keepIds`, `meta`). `rewrite` is refused outright.
@@ -67,6 +67,8 @@ const OPTEXT = /mermaid|vega|graphviz|plantuml|d2lang/i;
 /** The problem with the html an op writes where visuals are concerned, or null: a figure the server did not draw, an svg the guard refuses, library syntax as text. */
 export function visualOpProblem(op, { rendered, request }) {
   const htmls = [...(typeof op.html === 'string' ? [op.html] : Array.isArray(op.html) ? op.html.filter((h) => typeof h === 'string') : []), ...(typeof op.replace === 'string' ? [op.replace] : [])];
+  // A figure is known by its data-herc- markers: taking one off would put a drawn figure out of reach of the figure-change check.
+  if (op.op === 'attr' && [...Object.keys(op.set ?? {}), ...(Array.isArray(op.remove) ? op.remove : [])].some((k) => /^data-herc-/i.test(String(k)))) return 'the data-herc- attributes belong to the server; an attr op may not set or remove one';
   let drawn = 0;
   for (const h of htmls) {
     for (const f of figuresIn(h)) { if (!rendered.has(h.slice(f.start, f.end))) return 'a visual figure the server did not draw: leave an empty <figure data-herc-visual="ref"></figure> shell and a spec in "visuals"'; drawn += Buffer.byteLength(h.slice(f.start, f.end)); }

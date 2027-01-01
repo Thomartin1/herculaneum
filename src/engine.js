@@ -349,10 +349,12 @@ export class Engine {
   markRead(user, docId = null) { this.store.markRead(user, docId, this.now()); return { ok: true }; }
 
   /** Everyone who can be tagged on a document: its members, plus everybody here when the company has access. */
-  people(docId) {
+  people(docId, user = null) {
     const doc = this._doc(docId);
     const out = Object.entries(doc.members).map(([id, m]) => ({ id, name: this.store.getUser(id)?.display_name ?? id, agent: !!m.agent }));
     if (doc.props.company && this.companyAccess) for (const p of this.store.workspaceMembers(doc.workspaceId)) if (!doc.members[p.id]) out.push({ id: p.id, name: p.name, agent: false });
+    // Varro has no member row: it is listed last, as an agent, wherever it may be called (and, asked for a person, only to someone who may comment).
+    if (this.varro?.harness.enabled && this.varroAllowed(doc) && (user === null || this._atLeast(doc, user, 'commenter'))) out.push({ id: VARRO_ID, name: 'Varro', agent: true, builtin: true });
     return out;
   }
   /**
@@ -1385,6 +1387,15 @@ export class Engine {
     return threads;
   }
 
+  /** The list of requests waiting for a start (3.5): one on a thread root, saved with it, so a restart keeps it. A newer request of the thread replaces it. */
+  setVarroWaiting(threadId, waiting) {
+    const root = this.store.getComment(threadId);
+    if (!root || root.id !== root.threadId) return false;
+    if (waiting) root.varroWaiting = waiting; else delete root.varroWaiting;
+    this.store.saveComment(root);
+    return true;
+  }
+
   /** Varro's waiting mark on a thread (3.4): set when it asks, cleared when a person's reply resumes it or 14 days pass. `asked` counts its questions. */
   setAwaiting(threadId, awaiting, { asked = null } = {}) {
     const root = this.store.getComment(threadId);
@@ -1403,7 +1414,13 @@ export class Engine {
   _maybeRespond(doc, c) {
     if (this._isAgent(doc, c.author)) return;
     // Varro, the built-in agent, answers first: a tag, a reply to its question, or a reply where it has a proposal open.
-    if (this.varro?.wants(doc, c)) { this._track(() => this.varro.request(doc.id, c.id)); return; }
+    // A tag or a follow-up joins the page's waiting list and starts nothing; the answer to a question it asked resumes it at once.
+    const call = this.varro?.wants(doc, c);
+    if (call) {
+      if (c.mentions.some(isVarroName)) { c.varro = true; this.store.saveComment(c); } // only a comment that called Varro draws @Varro as a tag
+      if (call === 'answer') this._track(() => this.varro.request(doc.id, c.id)); else this.varro.enqueue(doc, c);
+      return;
+    }
     if (!this.commentResponder) return;
     const root = c.threadId === c.id ? c : this.store.getComment(c.threadId);
     const members = Object.entries(doc.members).filter(([, m]) => m.agent).map(([id]) => id);

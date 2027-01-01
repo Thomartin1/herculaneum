@@ -27,8 +27,8 @@ export async function signIn(base, email, name) {
   return { email, cookie, get: (p) => go('GET', p), post: (p, b = {}) => go('POST', p, b) };
 }
 
-/** Starts the scratch server. `frameDomain` (a name that is another site than 127.0.0.1, such as `localhost`) serves the documents' frames from it, on the same port. Resolves { base, port, dir, people, docs, signIn(email), stop() }; `stop` closes it and removes the data. */
-export async function startScratch({ seed = true, frameDomain = '', geckoFrom = undefined, varroEnv = {}, varroOn = false } = {}) {
+/** Starts the scratch server. `frameDomain` (a name that is another site than 127.0.0.1, such as `localhost`) serves the documents' frames from it, on the same port. `varroProvider` replaces the model's provider (tests). Resolves { base, port, dir, people, docs, signIn(email), stop() }; `stop` closes it and removes the data. */
+export async function startScratch({ seed = true, frameDomain = '', geckoFrom = undefined, varroEnv = {}, varroOn = false, varroProvider = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herc-try-'));
   let app;
   try {
@@ -39,6 +39,8 @@ export async function startScratch({ seed = true, frameDomain = '', geckoFrom = 
       app.server.close();
       if (tries > 5) throw new Error(`could not get a free port other than ${DEFAULT_PORT}`);
     }
+    // The checks pass a scripted stand-in here, so no model is ever called; the harness around it is the real one.
+    if (varroProvider && app.varro) app.varro.harness.provider = varroProvider;
     const base = `http://127.0.0.1:${app.port}`;
     const docs = [];
     if (seed) {
@@ -82,7 +84,7 @@ export async function main() {
   for (const p of s.people) console.log(`  ${p.role.padEnd(10)} ${p.email}`);
   console.log(`\nThe owner shares ${s.docs.length} documents with the other three: ${s.docs.map((d) => d.file).join(', ')}.`);
   if (s.varroOn) {
-    console.log(`\nVarro is on for these pages (workspace ${s.workspace}). Sign in as commenter or editor, open a page, comment on a part and tag @varro, for example "@varro make this sentence shorter".`);
+    console.log(`\nVarro is on for these pages (workspace ${s.workspace}). Sign in as commenter or editor, open a page, comment on a part and tag @varro (or press Ask Varro), for example "@varro make this sentence shorter", then press Start Varro in the header: a tag only joins the waiting list.`);
     console.log(`Its proposal waits for review; nothing applies on its own. The server's Varro allowance for this run is ${varroEnv.HERC_VARRO_SERVER_CAP_EUR} euros.`);
   } else console.log('\nVarro is off: it needs MISTRAL_API_KEY in the environment, and HERC_VARRO must not be "off".');
   console.log(`Data: ${s.dir} (removed when you stop with Ctrl+C or close the window). Your own data and port ${DEFAULT_PORT} are not used.`);

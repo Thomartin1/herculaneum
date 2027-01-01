@@ -11,6 +11,7 @@ import { claudeRegenerator, claudeCommentResponder } from './claude.js';
 import { varroEnabled } from './varro/harness.js';
 import { harnessFromEnv } from './varro/index.js';
 import { VarroService } from './varro/service.js';
+import { VARRO_ID } from './varro/switch.js';
 import { OpError } from './ops.js';
 import { ASSETS, PUBLIC_ASSETS, themeFrom } from './web.js';
 import { securityTxt } from './securitytxt.js';
@@ -141,7 +142,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
     via: d.members[me] ? 'member' : 'company', collection: d.props.collection, workspace: d.workspaceId, updatedAt: d.updatedAt,
   });
   const linkUrl = (t) => (t && settings.publicLinks ? `${auth.url}/s/${t}` : null);
-  const names = (ids) => Object.fromEntries([...new Set(ids)].map((id) => [id, store.getUser(id)?.display_name ?? id]));
+  const names = (ids) => Object.fromEntries([...new Set(ids)].map((id) => [id, id === VARRO_ID ? 'Varro' : store.getUser(id)?.display_name ?? id]));
 
   /** Local mode: documents pushed from the terminal belong to "me" until someone signs in; the first person to do so takes them over. */
   function claimLocal(u) {
@@ -567,7 +568,14 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         return send(res, 200, names([...Object.keys(d.members), ...engine.history(d.id).map((x) => x.author), ...store.listComments(d.id).map((c) => c.author), ...ps.flatMap((p) => [p.author, p.requester]), ...store.auditActors(d.id)]));
       }
       if (req.method === 'GET' && sub === 'members') return send(res, 200, await memberView(d, user, collections(), agent || who.token?.kind === 'read'));
-      if (req.method === 'GET' && sub === 'people') return send(res, 200, engine.people(d.id));
+      if (req.method === 'GET' && sub === 'people') return send(res, 200, engine.people(d.id, user));
+      // Varro's state on this page for its readers: thread ids only (3.5). Read tokens may read it; nothing else here changes anything.
+      if (req.method === 'GET' && sub === 'varro' && !a3) return send(res, 200, engine.varro ? engine.varro.state(d.id, user) : { canCall: false, canStart: false, working: [], waiting: [], asked: [], pausedUntil: null });
+      // The press that starts Varro (3.5): the browser only, never a token, a terminal or an agent, since it spends on its people's behalf.
+      if (req.method === 'POST' && sub === 'varro' && a3 === 'start') {
+        if (terminal || agent) return inBrowser(d.id);
+        return reply(engine.varro ? engine.varro.start(d.id, user) : { ok: false, reason: 'invalid', message: 'Varro is not on for this page.' });
+      }
       if (sub === 'access') {
         if (engine.roleOf(d, user) !== 'owner') return send(res, 403, { ok: false, reason: 'forbidden' });
         if (req.method === 'GET') return send(res, 200, { company: d.props.company, link: linkUrl(d.props.link) });

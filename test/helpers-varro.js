@@ -35,15 +35,18 @@ export function varroEnv({ script = [], caps = {}, env = {}, now = { t: NOW }, e
   engine.addMember(doc.id, 'vic', 'viewer');
   if (enable) store.setVarroWorkspace(doc.workspaceId, { enabled: true });
   const block = (text) => new RegExp(`<[a-z0-9]+ data-b="(b\\d+)">${text}`).exec(engine.doc(doc.id).html)?.[1];
-  const ask = async (user, body, o = {}) => {
+  // A tag joins the waiting list and starts nothing (design 3.5); `ask` then presses Start for it, as a person would, unless `hold` is true.
+  const ask = async (user, body, { hold = false, ...o } = {}) => {
     const r = engine.addComment({ docId: doc.id, user, body, ...o });
     await engine.settle();
+    if (!hold && r.ok && service.waitingOn(doc.id).some((w) => w.threadId === r.comment.threadId)) { service.start(doc.id, user); await engine.settle(); }
     return r;
   };
+  const press = async (user = 'bob') => { const r = service.start(doc.id, user); await engine.settle(); return r; };
   const thread = (id) => engine.listComments(doc.id).find((t) => t.id === id);
   const said = (id) => thread(id).replies.filter((r) => r.author === 'varro').map((r) => r.body);
   const usage = () => store.db.prepare('SELECT * FROM varro_usage ORDER BY id').all().map((r) => ({ ...r }));
-  return { store, engine, provider, harness, service, doc, block, ask, thread, said, usage, now };
+  return { store, engine, provider, harness, service, doc, block, ask, press, thread, said, usage, now };
 }
 
 /** A script that answers each request by the schema it carries. */

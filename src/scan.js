@@ -308,9 +308,15 @@ function more(xs, ys) {
 
 /** The server's warnings for what `after` adds to `before`, in the order of WARNINGS, each once. */
 export function reviewWarnings(before, after) {
-  const added = more(findings(after), findings(before));
-  const kinds = new Set(added.map((f) => f.slice(0, f.indexOf(':'))));
-  return Object.keys(WARNINGS).filter((k) => kinds.has(k)).map((k) => WARNINGS[k]);
+  try {
+    const added = more(findings(after), findings(before));
+    const kinds = new Set(added.map((f) => f.slice(0, f.indexOf(':'))));
+    return Object.keys(WARNINGS).filter((k) => kinds.has(k)).map((k) => WARNINGS[k]);
+  } catch (e) {
+    // A page nested past the stack cannot be read, so it says every warning: silence would read as safe.
+    if (e instanceof RangeError) return Object.values(WARNINGS);
+    throw e;
+  }
 }
 
 /** The entries of a value list (`;` separated, as an SVG animation's values are) or the value itself. */

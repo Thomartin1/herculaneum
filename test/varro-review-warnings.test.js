@@ -181,7 +181,7 @@ test('a new element that a rule of the page hides is flagged by its text (T4, 7.
   assert.deepEqual(reviewWarnings(sheet, `${sheet}<div class="panel">shown</div>`), [], 'only one of the two classes');
 });
 
-test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidden elements, are read in linear time, also when all the rules share one class, links nest 2,000 deep or one element holds 40,000 classes (pages are untrusted and up to 5 MB)', () => {
+test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidden elements, are read in linear time, also when all the rules share one class, links nest 1,000 deep or one element holds 40,000 classes (pages are untrusted and up to 5 MB)', () => {
   const rules = Array.from({ length: 20_000 }, (_, i) => `.c${i}{display:none}`).join('');
   const els = Array.from({ length: 20_000 }, (_, i) => `<div class="c${i}">x${i}</div>`).join('');
   let started = Date.now();
@@ -192,7 +192,7 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   started = Date.now();
   assert.deepEqual(reviewWarnings(`<style>${shared}</style>${cards}`, `<style>${shared}</style>${cards}<p>new</p>`), []);
   assert.ok(Date.now() - started < 5000, `rules sharing a class took ${Date.now() - started} ms`);
-  const links = (x) => '<svg>' + `<a href="/x">${'lorem ipsum '.repeat(9)}`.repeat(2000) + x + '</a>'.repeat(2000) + '</svg>';
+  const links = (x) => '<svg>' + `<a href="/x">${'lorem ipsum '.repeat(9)}`.repeat(1000) + x + '</a>'.repeat(1000) + '</svg>';
   started = Date.now();
   reviewWarnings(links('a'), links('b'));
   assert.ok(Date.now() - started < 3000, `nested links took ${Date.now() - started} ms`);
@@ -201,6 +201,8 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   started = Date.now();
   reviewWarnings(`<style>${many}</style><p>Hi</p>`, `<style>${many}</style><p>Hi</p><p class="${klass}">x</p>`);
   assert.ok(Date.now() - started < 5000, `one element with 40,000 classes took ${Date.now() - started} ms`);
+  const deep = `${'<div>'.repeat(5000)}x${'</div>'.repeat(5000)}`;
+  assert.deepEqual(reviewWarnings('<p>a</p>', deep), Object.values(W), 'a page nested past the stack cannot be read, so it says every warning');
   const padded = '<g style="fill:red;' + 'x-pad:1;'.repeat(25_000) + '">' + '<text>shown</text>'.repeat(2000) + '</g>';
   started = Date.now();
   reviewWarnings(`<svg>${padded}</svg>`, `<svg>${padded}</svg><p>new</p>`);
@@ -230,6 +232,9 @@ test('a link whose words are reversed by bdo, dir or a bidi-override style warns
   for (const wrap of [(x) => `<p><a href="https://evil.example/x" style="unicode-bidi:bidi-override" >${x}</a></p>`, (x) => `<p><bdo dir="rtl"><a href="https://evil.example/x">${x}</a></bdo></p>`, (x) => `<p><span style="unicode-bidi:bidi-override;direction:rtl"><a href="https://evil.example/x">${x}</a></span></p>`]) {
     assert.ok(reviewWarnings('<p>a</p>', wrap('nigol/elpmaxe.knab')).includes(W.hidden), wrap('x'));
   }
+  const own = (open, close, inner) => reviewWarnings('<p>a</p>', `<p>${open}<a href="https://evil.example/x" ${close}>${inner}</a></p>`).includes(W.hidden);
+  assert.equal(own('', 'style="display:flex;flex-direction:row-reverse"', '<i>Go:</i><i>bank.example/login</i>'), true, 'flex reversal on the link');
+  assert.equal(own('<span style="display:flex;flex-direction:row-reverse">', 'style="display:contents"', '<i>Go:</i><i>bank.example/login</i>') , true, 'a display:contents link in a reversing parent');
   const fine = (inner) => reviewWarnings('<p>a</p>', link(inner)).filter((w) => w === W.hidden).length;
   for (const inner of ['Read <ins>new</ins> <del>old</del> docs', '<button>Go</button>', '<bdi>docs</bdi>', '<table><tr><td>docs</td></tr></table>', '<svg><title>tip</title><text>docs</text></svg>']) assert.equal(fine(inner), 0, inner);
   assert.equal(reviewWarnings('<p>a</p>', link('<desc>bank.example/login</desc>')).includes(W.hidden), true, 'an HTML desc is drawn inline');

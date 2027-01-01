@@ -298,6 +298,24 @@ test('active parts: a part renamed, or moved into or out of SVG or MathML, count
   assert.equal(touchesActive('<math><a href="https://example.com/">x</a></math>', '<math></math><a href="https://example.com/">x</a>'), true, 'an href moved from a MathML a to an HTML link');
 });
 
+// A template's content runs and fetches nothing until the parser makes the template a shadow root (seen in Chrome 161, Firefox 162 and
+// WebKit 27.2), so moving a part out of one, or turning one into a shadow root, lets a commenter approve, alone, a change to what runs.
+test('active parts: a part moved out of a template, or a template turned into a shadow root, counts as a change', async () => {
+  const { touchesActive } = await import('../src/active.js');
+  const run = "<script>document.body.dataset.ran = 'yes';</script>";
+  const shadow = (mode) => `<template shadowrootmode="${mode}">${run}</template>`;
+  assert.equal(touchesActive(`<div><template>${run}</template></div>`, `<div><template></template>${run}</div>`), true, 'a script moved out of a template');
+  assert.equal(touchesActive('<p><template><span onmouseover="go()">notes</span></template></p>', '<p><span onmouseover="go()">notes</span></p>'), true, 'a handler moved out of a template');
+  assert.equal(touchesActive('<p><template><a href="https://pixel.example/notes">notes</a></template></p>', '<p><a href="https://pixel.example/notes">notes</a></p>'), true, 'a link moved out of a template');
+  assert.equal(touchesActive(`<div><template>${run}</template></div>`, `<div>${shadow('open')}</div>`), true, 'shadowrootmode open given to the template');
+  assert.equal(touchesActive(`<div><template>${run}</template></div>`, `<div>${shadow('CLOSED')}</div>`), true, 'shadowrootmode CLOSED, in capitals, given to the template');
+  assert.equal(touchesActive(`<div>${shadow('opened')}</div>`, `<div>${shadow('open')}</div>`), true, 'a shadowrootmode the browser ignores made one it reads');
+  assert.equal(touchesActive(`<div><template shadowrootmode="open"></template>${shadow('open')}</div>`, `<div>${shadow('open')}</div>`), true, 'the shadow root before it in the same element removed');
+  assert.equal(touchesActive(`<p><em>${shadow('open')}</em></p>`, `<p><span>${shadow('open')}</span></p>`), true, 'moved from an em, which takes no shadow root, to a span');
+  assert.equal(touchesActive(`<div><b>${shadow('open')}</b></div>`, `<b><div>${shadow('open')}</b></div>`), true, 'misnested: the div it opened in becomes its host, though parse5 then moves it into a new b');
+  assert.equal(touchesActive(`<div><template><p>one</p>${run}</template></div>`, `<div><template><p>uno</p>${run}</template></div>`), false, 'text beside the script in the template');
+});
+
 // A downloaded copy runs without the viewer's seal, so a style that loads an address must go to someone other than its requester.
 test('active parts: a style or SVG attribute that loads an address counts, added, changed or removed; a colour or an #id reference does not', async () => {
   const { touchesActive } = await import('../src/active.js');

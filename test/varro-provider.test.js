@@ -136,13 +136,14 @@ test('the stand-in provider replays its script, records each request, and fails 
   assert.equal(p.calls[0].system, 'You edit pages.');
 });
 
-// A local try: Mistral answered an edit covering three comments with the object inside ``` fences, twice, and every attempt was thrown away as not JSON. The text is that real answer.
+// Intent: the fixture is a real Mistral answer to an edit covering three comments, with its object inside ``` fences, twice; the first object is the one read.
 test('Mistral: an edit answer wrapped in fences and repeated is read from its first object, and a text with no object is still refused', async () => {
   const text = fs.readFileSync(new URL('./fixtures/varro-mistral-edit-fenced-twice.txt', import.meta.url), 'utf8');
   const { fetchImpl } = recorder(reply({ choices: [{ message: { content: text } }], usage: { prompt_tokens: 7440, completion_tokens: 1527 } }));
   const out = await mistralProvider({ apiKey: KEY, fetchImpl }).complete({ ...REQ, tools: undefined, schema: { name: 'edit', schema: { type: 'object' }, strict: false } });
   assert.equal(out.json.type, 'propose');
   assert.deepEqual(out.json.revisions.map((r) => r.items[0].thread), ['c1', 'c2', 'c3']);
+  assert.ok(out.json.revisions[2].items[0].ops[0].find.startsWith('<strong>Edit or propose.</strong>'), 'the first object, not the repeat, is read');
   const none = recorder(reply({ choices: [{ message: { content: 'I cannot do that.' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
   await assert.rejects(mistralProvider({ apiKey: KEY, fetchImpl: none.fetchImpl }).complete({ ...REQ, tools: undefined }), { kind: 'bad-output' });
 });

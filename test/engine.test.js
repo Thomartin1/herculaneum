@@ -289,6 +289,15 @@ test('active parts: swapping two handlers or links counts as a change; unrelated
   assert.equal(touchesActive(page('f()', 'g()'), page('f()', 'g()').replace('one', 'uno')), false);
 });
 
+// Each part is compared by its string, so two different parts sharing one let a commenter approve, alone, a change to what runs.
+test('active parts: a part renamed, or moved into or out of SVG or MathML, counts as a change', async () => {
+  const { touchesActive } = await import('../src/active.js');
+  assert.equal(touchesActive('<svg><a b@onclick="go()//url(x)"></a></svg>', '<svg><a@b onclick="go()//url(x)"></a@b></svg>'), true, 'an @ moved out of the attribute name makes it a click handler');
+  assert.equal(touchesActive('<svg><a href="/notes" xlink:href="https://example.com/">x</a></svg>', '<svg><a xlink:href="/notes" href="https://example.com/">x</a></svg>'), true, 'href and xlink:href swapped: an SVG link follows href');
+  assert.equal(touchesActive('<math><script>go()</script></math>', '<math></math><script>go()</script>'), true, 'a script moved out of math, where it ran nothing');
+  assert.equal(touchesActive('<math><a href="https://example.com/">x</a></math>', '<math></math><a href="https://example.com/">x</a>'), true, 'an href moved from a MathML a to an HTML link');
+});
+
 // A downloaded copy runs without the viewer's seal, so a style that loads an address must go to someone other than its requester.
 test('active parts: a style or SVG attribute that loads an address counts, added, changed or removed; a colour or an #id reference does not', async () => {
   const { touchesActive } = await import('../src/active.js');

@@ -23,17 +23,21 @@ const linksWhole = (el) => el.tagName === 'link'
 // src() in one loads what it names. Every SVG attribute is read, as the runner's guard reads them.
 const loadsThroughCss = (el, a) => (a.name === 'style' || el.namespaceURI === SVG_NS) && cssAddressRefused(a.value);
 
-// Each part with what it changes (script, style or links), decided here from the element and the attribute: the joined string cannot be read back,
-// since an element's name may hold a hyphen (a custom element), an @ or an =.
+// A part's key lists its element's namespace, names and value as JSON, so no two different parts share one: a tag or an attribute name may
+// hold @ or = (<a@b onclick> against <a b@onclick>), an SVG link's href and xlink:href differ only in the attribute's namespace, and a script
+// or an a inside math is not the HTML element of that name (a script there runs nothing).
+const partKey = (...fields) => JSON.stringify(fields);
+
+// Each part with its key and what it changes (script, style or links), decided from the element and the attribute, never read back from the key.
 function parts(html) {
   const out = [];
   const visit = (n) => {
     if (typeof n.tagName === 'string') {
-      if (ACTIVE_TAGS.has(n.tagName)) out.push({ text: serializeOuter(n), kind: n.tagName });
-      else if (linksWhole(n)) out.push({ text: serializeOuter(n), kind: 'links' });
+      if (ACTIVE_TAGS.has(n.tagName)) { const text = serializeOuter(n); out.push({ key: partKey(n.namespaceURI, text), text, kind: n.tagName }); }
+      else if (linksWhole(n)) { const text = serializeOuter(n); out.push({ key: partKey(n.namespaceURI, text), text, kind: 'links' }); }
       for (const a of n.attrs) {
         const handler = a.name.startsWith('on');
-        if (ACTIVE_ATTRS.has(a.name) || handler || fetchesOn(n, a) || loadsThroughCss(n, a)) out.push({ text: `${n.tagName}@${a.name}=${a.value}`, kind: handler || (n.tagName === 'script' && a.name === 'src') ? 'script' : 'links' });
+        if (ACTIVE_ATTRS.has(a.name) || handler || fetchesOn(n, a) || loadsThroughCss(n, a)) out.push({ key: partKey(n.namespaceURI, n.tagName, a.namespace ?? '', a.name, a.value), kind: handler || (n.tagName === 'script' && a.name === 'src') ? 'script' : 'links' });
       }
     }
     for (const c of n.childNodes ?? []) visit(c);
@@ -43,9 +47,9 @@ function parts(html) {
   return out;
 }
 
-/** Every script, style or other element read whole and every sensitive attribute of a document, one string each, in document order. */
+/** Every script, style or other element read whole and every sensitive attribute of a document, one string each that no other part shares, in document order. */
 export function activeParts(html) {
-  return parts(html).map((p) => p.text);
+  return parts(html).map((p) => p.key);
 }
 
 /** True when the two versions of a document differ in any script, style or sensitive attribute (added, removed, edited or reordered). */
@@ -65,7 +69,7 @@ const only = (xs, ys, key = (x) => x) => { const left = ys.map(key); return xs.f
  */
 export function activeChanges(before, after) {
   const a = parts(before), b = parts(after);
-  const gone = only(a, b, (p) => p.text), added = only(b, a, (p) => p.text);
+  const gone = only(a, b, (p) => p.key), added = only(b, a, (p) => p.key);
   const out = { colours: false, styles: false, script: false, links: false };
   for (const part of [...gone, ...added]) if (part.kind === 'script') out.script = true; else if (part.kind === 'links') out.links = true;
   const styleA = gone.filter((x) => x.kind === 'style').map((x) => x.text), styleB = added.filter((x) => x.kind === 'style').map((x) => x.text);

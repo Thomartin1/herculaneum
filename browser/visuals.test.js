@@ -27,10 +27,10 @@ after(async () => { await browser?.close(); await scratch?.stop(); });
 
 const STEPS = [{ caption: 'Someone drafts it.', targets: ['draft'] }, { caption: 'A reviewer reads it.', targets: ['review'] }, { caption: 'It merges.', targets: ['merge'] }];
 
-async function proposed(html) {
+async function proposed(html, after = 'Costs') {
   const made = await owner.post('/api/docs', { title: 'visuals', html: NOTE });
   const doc = made.body.id;
-  const block = /data-b="(b\d+)"[^>]*>Costs/.exec((await owner.get(`/api/docs/${doc}`)).body.html)[1];
+  const block = new RegExp(`data-b="(b\\d+)"[^>]*>${after}`).exec((await owner.get(`/api/docs/${doc}`)).body.html)[1];
   const p = await owner.post(`/api/docs/${doc}/proposals`, { unit: 'The report', intent: 'Draw it', ops: [{ op: 'insert', after: block, html }] });
   assert.equal(p.status, 201, JSON.stringify(p.body));
   return doc;
@@ -47,6 +47,8 @@ async function open(doc, options = {}) {
   return { page, card, frame: page.frameLocator('#frame'), context };
 }
 const until = async (read, want) => { const end = Date.now() + 5000; let v; while (Date.now() < end) { v = await read(); if (want.test(v)) return v; await new Promise((r) => setTimeout(r, 100)); } assert.match(v, want); };
+// A click lands where the control is when it is sent: the viewer slides a preview in, so a click waits until the page's finite animations have ended.
+const still = (page) => until(() => page.evaluate(() => String(document.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().iterations !== Infinity).length)), /^0$/);
 // The viewer fades a preview in; a picture waits for it to end.
 const shot = async (page, name) => SHOTS && (await page.waitForTimeout(1500), page.screenshot({ path: path.join(SHOTS, `${ENGINE}-${name}.png`) }));
 
@@ -87,6 +89,7 @@ test('an animated diagram loops with a pause control that stops it, and shows it
     assert.match(name, /^hv-v1-/);
     await shot(page, 'flow-playing');
     await frame.locator('figure[data-herc-visual="v1"]:not(.herc-fresh)').waitFor(WAIT);
+    await still(page);
     await label.click();
     await until(() => running(frame), /^paused\|/);
     await shot(page, 'flow-paused');
@@ -102,5 +105,20 @@ test('an animated diagram loops with a pause control that stops it, and shows it
   assert.deepEqual(state, { name: 'none', opacity: '1' }, 'no animation runs and the final state shows');
   assert.ok(await page.locator('label.hv-pause').isVisible());
   await shot(page, 'flow-reduced-motion');
+  await context.close();
+});
+
+test('a figure whose own rules try to paint over the next paragraph is held in its box by the containment the server writes', needsClicks, async () => {
+  const S = 'figure[data-herc-visual="v1"]';
+  const html = (await figureOf(REVENUE)).replace('<style>', `<style>${S}{height:0}${S} svg{background:#fff;opacity:.99}`);
+  const doc = await proposed(html, 'Revenue');
+  const { card, frame, context } = await open(doc);
+  await card.getByRole('button', { name: 'Preview' }).click();
+  await frame.locator('figure[data-herc-visual="v1"] svg').waitFor(WAIT);
+  const topmost = () => frame.locator('p', { hasText: 'Costs stayed' }).evaluate((el) => { const r = el.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return t === el || el.contains(t); });
+  assert.equal(await topmost(), true, 'the paragraph after the figure is what a reader reaches');
+  // The same figure without its containment covers the paragraph: the assertion above can fail.
+  await frame.locator('figure[data-herc-visual="v1"]').evaluate((el) => el.removeAttribute('style'));
+  assert.equal(await topmost(), false);
   await context.close();
 });

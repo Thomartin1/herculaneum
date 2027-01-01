@@ -43,7 +43,7 @@ export function stylesheet(ref, spec, theme, width) {
   rule(`${S} .hv-pausebox:not(:checked) ~ .hv-pause .hv-on`, 'display:none');
   rule(`${S} .hv-pausebox:checked ~ .hv-pause .hv-off`, 'display:none');
   rule(`${S} .hv-steps`, `margin:.5em 0 0 1.4em;padding:0;color:${theme.ink};${mono}`);
-  rule(`${S} details`, `margin-top:.6em;color:${theme.ink};${mono}`);
+  rule(`${S} details`, `margin:.6em 4px 4px;color:${theme.ink};${mono}`);
   rule(`${S} table`, `border-collapse:collapse;margin-top:.4em;color:${theme.ink};${mono}`);
   rule(`${S} th, ${S} td`, `border:1px solid ${theme.muted};padding:.2em .6em;text-align:left`);
   if (spec.steps) {

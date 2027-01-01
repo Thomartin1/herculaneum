@@ -8,9 +8,8 @@ import { figureOf, REVENUE, CHANGE_FLOW, diagramWire, node, chartWire, pts } fro
 const fig = (inner, { style = '', svg = true } = {}) => `<figure data-herc-visual="t" style="contain:paint">${style ? `<style>${style}</style>` : ''}${svg ? `<svg viewBox="0 0 10 10">${inner}</svg>` : inner}</figure>`;
 const S = 'figure[data-herc-visual="t"]';
 
-test('a tall child in a short figure is contained by the server\'s paint containment, so the guard lets it be', () => {
-  assert.equal(guardFigureHtml(fig('<rect/>', { style: `${S}{height:0}\n${S} figcaption{height:3000px;background:#fff}` }), 't'), null);
-  assert.ok(guardFigureHtml(fig('<rect/>').replace(' style="contain:paint"', ''), 't'), 'without the containment the same figure is refused');
+test('the guard leaves the sizes of a figure to the paint containment the server writes, which the browser journey checks', () => {
+  assert.equal(guardFigureHtml(fig('<rect/>', { style: `${S}{height:0}\n${S} svg{background:#fff;opacity:.99}` }), 't'), null);
 });
 
 test('a plain figure passes, so each refusal below is the payload and not the wrapper', () => {

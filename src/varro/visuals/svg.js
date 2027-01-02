@@ -107,7 +107,9 @@ export function prepare(svgText, { prefix, tagger = null }) {
     // A mark stays lit once a step lights it, so its earliest step is the only class it needs: several classes would leave only the last animation applying.
     const hit = tagger ? tagger(n, attr(n, 'data-id')) : [];
     if (hit.length) addClass(n, `hv-s${Math.min(...hit)}`);
-    n.attrs = n.attrs.filter((a) => !/^xmlns/.test(a.name) && a.prefix !== 'xmlns' && !a.name.startsWith('data-') && a.name !== 'aria-roledescription' && a.name !== 'version');
+    // Mermaid writes xml:space="preserve" on a label it wraps into lines, and the guard refuses every namespaced attribute. Each line is a tspan of
+    // single-spaced words with no space at either end, so the default whitespace handling draws the same text.
+    n.attrs = n.attrs.filter((a) => !/^xmlns/.test(a.name) && a.prefix !== 'xmlns' && !(a.prefix === 'xml' && a.name === 'space') && !a.name.startsWith('data-') && a.name !== 'aria-roledescription' && a.name !== 'version');
     for (const a of n.attrs) {
       if (a.name === 'style' && n === root) continue;
       if (a.value.includes('var(')) { const r = resolve(a.value, vars); if (r === null) return { ok: false, error: `the drawing uses a style value that cannot be settled (${a.name})` }; a.value = r; }

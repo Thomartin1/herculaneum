@@ -28,7 +28,7 @@ jobs:
       - run: npm run check
   decide:
     # RULE is the list of paths the browser journeys load. A folder the journeys load must be added to it, and to the
-    # Changes and their merge section of the README. A push to main always runs the journeys. On a pull request, a
+    # Changes and their merge section of docs/development.md. A push to main always runs the journeys. On a pull request, a
     # diff that cannot be read fails this job rather than skipping the journeys.
     runs-on: ubuntu-latest
     timeout-minutes: 5

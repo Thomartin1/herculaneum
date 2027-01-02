@@ -5,7 +5,7 @@
   "people": { "robin": "owner", "ines": "editor", "marco": "commenter" },
   "steps": [
     { "do": "check", "expect": { "blocks": [{ "at": "service-card", "count": 3 }, { "at": "status-pill", "count": 3 }, { "at": "template", "exists": false }, { "at": "details", "count": 2 }, { "at": "dialog", "count": 1 }], "html_lacks": "data-b=\"hello\"", "html_has": ["<template id=\"card-tpl\">", "::slotted(p)"], "scripts_ok": true, "verify": true },
-      "note": "The file arrives with its own data-b values (a duplicate and a made-up one). The README says ids supplied by the caller are discarded. The template is kept byte for byte but is not a block." },
+      "note": "The file arrives with its own data-b values (a duplicate and a made-up one). docs/how-it-works.md says ids supplied by the caller are discarded. The template is kept byte for byte but is not a block." },
 
     { "do": "comment", "as": "ines", "name": "down", "at": "service-card@1", "body": "@claude Courier app API is down now, not degraded. Since 16:45.",
       "agent": { "reply": "Proposed: the state (which sets the colour), the label, and the sentence. I also proposed the \"Updated\" line, since this is a new update.", "intent": "Courier app API: degraded -> down since 16:45",

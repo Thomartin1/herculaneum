@@ -9,7 +9,7 @@ is no second replica, and the disk must be persistent and local (not a network s
 docker compose up -d --build
 docker compose exec app node src/admin.js add-user you@example.com "Your name"    # prints a password, once (needs HERC_PASSWORD=1)
 ```
-Then open http://localhost:4180. Only this machine can reach it. Without Docker, see the README.
+Then open http://localhost:4180. Only this machine can reach it. Without Docker, see [Development](development.md).
 
 ## On a server (any Linux machine with Docker)
 
@@ -72,7 +72,7 @@ The alpha server runs in a data centre in Paris, France, in the EU zone read fro
 - A mail server or Google. Without proof of the address there are no accounts. With a mail server every email account has a password, chosen on the page the emailed link opens (30 minutes, once); the link alone never signs anyone in. `HERC_PASSWORD=1` there only turns on the admin commands `add-user` and `reset-password`; without it they refuse, and on a server without mail it is how whoever runs the server makes the accounts (or run them once with `docker compose exec -e HERC_PASSWORD=1 app node src/admin.js ...`).
 - Password hashing is Argon2id (`node:crypto`, Node 24.7 or later; the image runs Node 26). It starts at 19 MiB and 2 passes. Time it on the server itself, then raise `HERC_ARGON2_MEMORY_KIB` or `HERC_ARGON2_PASSES` in `.env` until it takes about 100 ms: `docker compose exec app node src/admin.js argon2-time`. Raising it never locks anyone out; hashes are rewritten at the next sign-in. The alpha server was timed on 28 Dec 2026 and runs at 32 MiB and 3 passes (`HERC_ARGON2_MEMORY_KIB=32768`, `HERC_ARGON2_PASSES=3`), about 111 ms per hash.
 - Existing accounts that have no password choose one by asking for a link at `/login` ("No password yet, or forgot it?"); their open sessions keep working until then. `admin users` shows who has one. To end every session of someone suspected of a mailbox takeover, `admin reset-password` (needs `HERC_PASSWORD=1`, see above) or have them choose a new password through the link.
-- Personal tokens (README, Authentication): the first start of this version ends every terminal and agent sign-in made before it (they ran as sessions); each person runs `pherc login` again. Tokens are rows in `auth.db`: only the SHA-256 of a secret, its last four characters, dates, and the last caller address, so a backup holds no usable secret. `admin reset-password`, `suspend`, `deny` and `erase-user` end a person's tokens along with their sessions; a person revokes their own under Account.
+- Personal tokens ([Using Herculaneum](using.md), Sign-in and access): the first start of this version ends every terminal and agent sign-in made before it (they ran as sessions); each person runs `pherc login` again. Tokens are rows in `auth.db`: only the SHA-256 of a secret, its last four characters, dates, and the last caller address, so a backup holds no usable secret. `admin reset-password`, `suspend`, `deny` and `erase-user` end a person's tokens along with their sessions; a person revokes their own under Account.
 - `HERC_METRICS_TOKEN`, and point a monitor at `https://<domain>/health` and `/metrics` (the repository's own outside check is under Monitoring). Outside `/api/auth/`, every address that answers GET answers HEAD with the same status and headers and no body, so a monitor may use either.
 - Reports of a page (the Report link on every document and share page) are mailed to `HERC_NOTIFY` and listed by `admin reports`; `admin takedown <doc> <reason>` also emails the owners the reason and how to contest it. Read the reports, or turn links off with `HERC_PUBLIC_LINKS=0`.
 - Cloudflare Turnstile on the sign-up and sign-in forms: create a widget for your domain, then set `HERC_TURNSTILE_SITE_KEY` and `HERC_TURNSTILE_SECRET`. The server warns at start when it is missing.
@@ -109,6 +109,19 @@ Anything that runs this Dockerfile as **one always-on instance with a persistent
 (for example Fly.io, Render or Railway). None has been tried. Set `HERC_PUBLIC_URL`, and `HERC_TRUST_PROXY=1` when the
 platform's proxy is the only way in. Platforms that scale to several instances or have no disk (Cloud Run, Lambda) do
 not fit: they would need the engine rewritten for Postgres.
+
+## Sign-in and access settings
+
+Sign-in uses [Better Auth](https://better-auth.com) (`src/auth.js`). Settings are listed in `.env.example`.
+
+- **On your own machine** nothing needs configuring: sign in with any email, no password. The server then refuses to listen anywhere but loopback. The first person to sign in takes over the documents pushed earlier from the terminal. Do not put a proxy in front of this mode.
+- **For others**: configure one or more of a mail server (email and password), passwords made by whoever runs the server (`HERC_PASSWORD=1`, for a server without mail), Google, Claude, or a company provider (OIDC). Local mode is then off. Every account has a proven address: confirmed by the provider, by the emailed link, or typed by whoever runs the server (`src/admin.js add-user`). `ALLOWED_DOMAINS` limits who may enter.
+
+- **Password rules.** 15 to 128 characters, any characters, no forced changes, refused when in a known breach. Stored as Argon2id (`node:crypto`, `src/passwords.js`): at least 19 MiB and 2 passes, raised with `HERC_ARGON2_MEMORY_KIB` and `HERC_ARGON2_PASSES` (`admin argon2-time` times the setting on the server that will run it; aim near 100 ms). Hashes made before (scrypt) still verify and are rewritten at the next sign-in. Ten failed sign-ins for one address in 15 minutes pause that address for 15 minutes, whether or not it has an account, kept in `auth.db` so a restart does not clear it; the limit per caller address and Turnstile stay.
+- **Open sign-up (alpha):** with a mail server, no `ALLOWED_DOMAINS` and `HERC_WORKSPACES=multi`, anyone who opens the emailed link and chooses a password gets an account. A signed-out visitor at `/` sees a public front page (what Herculaneum is, the sign-up form, links to terms, privacy and the legal notice at `/legal`); it is the only page search engines may index. The sign-up and sign-in forms carry Cloudflare Turnstile (`HERC_TURNSTILE_SITE_KEY`, `HERC_TURNSTILE_SECRET`). Emailed links, new accounts, document creation and uploaded text are limited per caller address and per account; `HERC_MAX_ACCOUNTS` caps the accounts and `HERC_NOTIFY` gets one mail per new account. The first sign-in records the version of the terms accepted, and `admin terms-notice --send` emails each account that accepted an earlier version, once, what the new version changed (`legal/changes/<version>.txt`) and the link to the terms; without `--send` it shows who and the mail and sends nothing.  The operator reviews accounts with `admin users`, `admin suspend <email>`, `admin unsuspend <email>` and `admin deny <email>` (erases the account); a suspended person is refused on every page, API route, bearer token and device-flow step, and their share links stop answering.
+- **Breached passwords** chosen on the link page or under Account are refused (Have I Been Pwned, which receives only the first five characters of the hash). Passwords made by `admin add-user` and `reset-password` are generated and not checked. This applies on every server with passwords; when api.pwnedpasswords.com cannot be reached new passwords are refused, and `HERC_PWNED=0` turns the check off for a server without outbound access.
+
+Accounts and sessions are in `.herculaneum/auth.db`, documents in `.herculaneum/herculaneum.db`: back up with `node src/admin.js backup <folder>`.
 
 ## Administration
 
@@ -157,7 +170,7 @@ Use the `<stamp>` of the copy you want from `rclone --config /etc/herc-backup/rc
 
 ## Upgrades
 
-Changes reach `main` of the public repository by pull request (see the README, "Changes and their merge"). A merge does not deploy. A server follows releases: tags `vX.Y.Z` that the repository owner approves (see the README, "Releases"), built into an image by `.github/workflows/release.yml`. Anyone who hosts it themselves can ignore this and build from a checkout, as under "Upgrading by hand" below.
+Changes reach `main` of the public repository by pull request (see [Development](development.md), "Changes and their merge"). A merge does not deploy. A server follows releases: tags `vX.Y.Z` that the repository owner approves (see [Development](development.md), "Releases"), built into an image by `.github/workflows/release.yml`. Anyone who hosts it themselves can ignore this and build from a checkout, as under "Upgrading by hand" below.
 
 ### Automatic updates from signed releases
 

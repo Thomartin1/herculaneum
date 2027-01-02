@@ -42,7 +42,7 @@ addEventListener("message",function(ev){var d=ev.data||{};if(!d.herc)return;if("
  * Only a Chromium brand at that version in Sec-CH-UA counts; a request without the hint (plain HTTP away from localhost, any other browser) is sealed. */
 export const chromeFamily = (headers) => Number(/(?:^|,)\s*"Chromium"\s*;\s*v="(\d+)/.exec(headers['sec-ch-ua'] || '')?.[1]) >= 152;
 /** The first Firefox (Gecko) major version that enforces Connection-Allowlist by default, or null while none does (Mozilla bugs 2062159 and 2097582). Empty, so Firefox keeps the sealed
- * route. Setting it also means changing the script note (SCRIPT_NOTE here and app/viewer.jsx), the README's Viewer paragraph and test/gecko.test.js's empty-gate test, once release Firefox passes the name-lookup test of browser/firefox-native.test.js. */
+ * route. Setting it also means changing the script note (SCRIPT_NOTE here and app/viewer.jsx), the Viewer paragraph of docs/how-it-works.md and test/gecko.test.js's empty-gate test, once release Firefox passes the name-lookup test of browser/firefox-native.test.js. */
 export const GECKO_NATIVE_FROM = null;
 /** The Firefox major version a User-Agent names, or null for anything else. Firefox sends no Sec-CH-UA, so the User-Agent is all there is: it must carry Gecko's rv: and
  * Firefox/ tokens, and not AppleWebKit (Firefox on iOS, FxiOS, is WebKit and has no Firefox/ token). The Firefox/ number is the version: ESR 115 says rv:109.0 Firefox/115.0,

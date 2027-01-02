@@ -4,13 +4,13 @@
 
 Each item names the scenario that shows it. "Seen" means the run shows it. "Read" means it comes from reading the code and was not run.
 
-## Things that do not work as a reader of the README would expect
+## Things that do not work as a reader of the docs would expect
 
 1. **Text that sits beside a block cannot be edited in place.** (Seen: 02, 08, 12.) `patch` and `replace` refuse a block that contains other blocks, and `transform` skips it without a word. So these cannot be reworded: a list item that has a sub-list, a label next to its checkbox, a paragraph with an image in it. The only ways are deleting and re-inserting the whole container (structural, new ids, comments lose their place, a commenter can no longer approve) or pushing the file again. This is the most common shape in real pages of everything found here.
 
 2. **An edit that can never apply is still opened as a proposal.** (Seen: 08, and 02 and 12 through item 1.) Writing text into an `<input>`, or patching a block that holds other blocks, is only refused when someone clicks Accept. Until then the agent has said "Proposed" and the reviewer sees an open proposal. Accept then answers 409 "stale", which is the wrong word: it was never valid. A dry run when the proposal is created would let the agent say "I couldn't" at once.
 
-3. **Block ids written in the file are kept.** (Seen: 13, the one failing check; also 20.) The README says ids supplied by the caller are discarded. A file that arrives with `data-b="hello"` keeps it for good; of two blocks claiming `b3`, one keeps it.
+3. **Block ids written in the file are kept.** (Seen: 13, the one failing check; also 20.) docs/how-it-works.md says ids supplied by the caller are discarded. A file that arrives with `data-b="hello"` keeps it for good; of two blocks claiming `b3`, one keeps it.
 
 4. **Nothing can be moved into a block that the same proposal creates.** (Seen: 07.) "Move these four bullets to a new slide" has to be delete and retype, because the new slide has no id until the proposal is accepted. Comments on the bullets are orphaned.
 

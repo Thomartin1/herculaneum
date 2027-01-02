@@ -326,7 +326,7 @@ test('r: Copy link becomes Copied with a drawn check and returns, and Comment sa
   assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);
   const c = await openAs('owner@bench.test', `/d/${doc}`, CHROME ? { permissions: ['clipboard-read', 'clipboard-write'] } : {});
   await loaded(c);
-  await c.page.getByRole('button', { name: /^people/ }).click();
+  await c.page.getByRole('button', { name: /^manage/ }).click();
   const copy = c.page.locator('button', { hasText: /^Copy link$/ });
   await copy.waitFor(WAIT);
   await copy.click();
@@ -349,7 +349,7 @@ test('s: removing a person ends their access at once and offers Undo for 5 s tha
   const doc = await newDoc('extra s: undo');
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await loaded(c);
-  await c.page.getByRole('button', { name: /^people/ }).click();
+  await c.page.getByRole('button', { name: /^manage/ }).click();
   const row = c.page.locator('.card', { hasText: 'commenter@bench.test' });
   const roleOf = async (email) => (await owner.get(`/api/docs/${doc}/members`)).body.members.find((m) => m.email === email)?.role;
   assert.equal(await roleOf('commenter@bench.test'), 'commenter');
@@ -502,7 +502,7 @@ test('x: typing the title fills the Delete button and it arms at the whole title
   const doc = await newDoc('extra x: delete', PLAIN);
   const c = await openAs('owner@bench.test', `/d/${doc}`);
   await c.frame.locator('p').first().waitFor(WAIT);
-  await c.page.getByRole('button', { name: /^people/ }).click();
+  await c.page.getByRole('button', { name: /^manage/ }).click();
   const field = c.page.locator('#dt');
   await field.waitFor(WAIT);
   const fill = () => atRest(c.page, 'scaleX', '.delete .fill');
@@ -605,7 +605,7 @@ test('r: a refused clipboard does not claim Copied', needsClicks, async () => {
   await c.page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) }, configurable: true }); });
   await c.page.reload();
   await loaded(c);
-  await c.page.getByRole('button', { name: /^people/ }).click();
+  await c.page.getByRole('button', { name: /^manage/ }).click();
   await c.page.locator('button', { hasText: /^Copy link$/ }).click();
   // A refused copy selects the link to copy by hand, and only then does the press settle; a Copied would be drawn by the second frame after.
   await c.page.waitForFunction(() => document.activeElement?.id === 'lk', null, WAIT);
@@ -638,7 +638,7 @@ test('reduced motion: the glow shows without fading, the Undo bar is a countdown
   await waitSaid(c.page, '.tabs button:nth-of-type(2) .cnt', '1', 12000);
   assert.ok(distinct(await rolling) <= 2, 'the count goes from one number to the next with no digit in between');
   // Undo is a countdown in words.
-  await c.page.getByRole('button', { name: /^people/ }).click();
+  await c.page.getByRole('button', { name: /^manage/ }).click();
   await c.page.locator('.card', { hasText: 'viewer@bench.test' }).getByRole('button', { name: 'Remove' }).click();
   const notice = c.page.getByRole('region', { name: 'Notices' }).getByRole('status').filter({ hasText: 'removed from this document' });
   await notice.waitFor(WAIT);

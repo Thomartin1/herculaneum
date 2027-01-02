@@ -12,6 +12,7 @@ import { Tabs } from './tabs.jsx';
 import { Answer, Roll, Skeleton } from './small.jsx';
 import { useOverlays } from './overlay.jsx';
 import { useCommands, usePalette } from './palette.jsx';
+import { DeleteCard, DeleteMenu, deleteDocument } from './delete.jsx';
 import { take } from './prefetch.js';
 import { IN, REST, leave, move, spring, useMedia } from './motion.js';
 import { caretPoint, grow } from './field.js';
@@ -42,7 +43,7 @@ const clip = (t, n) => { t = String(t == null ? '' : t); return t.length > n ? `
 const stateOf = (t) => (t.status === 'resolved' ? 'resolved' : t.addressed ? 'addressed' : 'open');
 const itemKey = (p, v) => `${p.id}:${v.threadId || `#${v.index}`}`;
 const codeKey = (p, v) => `${itemKey(p, v)}@${p.version}`;
-const tabs = ['proposals', 'comments', 'history', 'people'];
+const tabs = ['proposals', 'comments', 'history', 'manage'];
 // Varro's state on a page (GET /api/docs/<id>/varro): thread ids only. Read as "off" until the server says otherwise.
 const NO_VARRO = { canCall: false, canStart: false, working: [], waiting: [], asked: [], pausedUntil: null };
 const TAGS_VARRO = /(^|[\s(])@varro(?![\p{L}\p{N}_@])/iu;
@@ -124,17 +125,6 @@ function CollectionCard({ D, DOC, api, refresh, refuse, busy }) {
   );
 }
 
-function DeleteCard({ D, onDelete }) {
-  const [t, setT] = useState(''), [err, setErr] = useState('');
-  // The button fills with the share of the title typed so far and arms at all of it; the server still checks the title.
-  const title = D.mb.title; let hit = 0; while (hit < t.length && hit < title.length && t[hit] === title[hit]) hit++;
-  const armed = t === title && title !== '', share = armed ? 1 : Math.min(hit / Math.max(1, title.length), 0.98);
-  return (
-    <div className="card"><b>Delete this document</b><p><small>It disappears for everyone and its read-only link stops working. Whoever runs this server can bring it back until it is erased for good, on request or to free space. To confirm, type its title:</small></p>
-      <form onSubmit={(ev) => onDelete(ev, t, setErr)}><p><input id="dt" autoComplete="off" aria-label="Document title" placeholder={D.mb.title} value={t} onChange={(ev) => setT(ev.target.value)} /></p><p><button className={armed ? 'danger delete armed' : 'danger delete'}><m.i className="fill" aria-hidden="true" initial={false} animate={{ scaleX: share }} /><span>Delete document</span></button><span className="sr" role="status">{armed ? 'Delete is ready' : ''}</span></p><p id="dterr" className="bad" role="alert">{err}</p></form></div>
-  );
-}
-
 function ShareCard({ people, refresh, blur }) {
   const { notify } = useOverlays();
   const [email, setEmail] = useState(''), [role, setRole] = useState('commenter');
@@ -161,6 +151,19 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const { notify, confirm: sure, prompt: ask, undo } = useOverlays();
   const [D, setD] = useState(null);
   const [tab, setTab] = useState('proposals');
+  const [delFocus, setDelFocus] = useState(0);
+  // The palette gives focus back to where it was opened as it closes, and the Manage tab is still sliding in: wait for both, then land on the title field.
+  useEffect(() => {
+    if (!delFocus) return;
+    let raf = 0, n = 0;
+    const tryFocus = () => {
+      const f = document.getElementById('dt');
+      if (f && !document.querySelector('.palette') && f.isConnected) { f.scrollIntoView({ block: 'center' }); f.focus(); return; }
+      if (++n < 120) raf = requestAnimationFrame(tryFocus);
+    };
+    raf = requestAnimationFrame(tryFocus);
+    return () => cancelAnimationFrame(raf);
+  }, [delFocus]);
   const [tabDir, setTabDir] = useState(1);
   const [mode, setMode] = useState({ kind: 'head' });
   const [sel, setSel] = useState(null);
@@ -466,12 +469,6 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const refuse = (r) => { if (r.status !== 200) notify(String(r.body.error || r.body.message || r.body.reason), { bad: true }); };
   const blur = () => { if (document.activeElement) document.activeElement.blur(); };
   async function setAccess(b) { const r = await api(`/api/docs/${DOC}/access`, 'POST', b); refuse(r); blur(); await refresh(); }
-  async function deleteDoc(ev, title, setErr) {
-    ev.preventDefault();
-    const r = await api(`/api/docs/${DOC}/delete`, 'POST', { title });
-    if (r.status !== 200) { setErr(r.body.message || r.body.error || 'That did not work.'); return; }
-    location.href = '/';
-  }
 
   // ---- drafts and @ suggestions ----
   function closeSug() {
@@ -623,10 +620,10 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
         {link}</div>
     );
   }
-  function peopleTab() {
+  function manageTab() {
     const own = D.mb.role === 'owner';
     return (
-      <>{accessCard(own)}<CollectionCard key={D.mb.collection || ''} D={D} DOC={DOC} api={api} refresh={refresh} refuse={refuse} busy={busy} />{own ? <ShareCard people={people} refresh={refresh} blur={blur} /> : null}{own ? <DeleteCard D={D} onDelete={deleteDoc} /> : null}
+      <>{accessCard(own)}<CollectionCard key={D.mb.collection || ''} D={D} DOC={DOC} api={api} refresh={refresh} refuse={refuse} busy={busy} />{own ? <ShareCard people={people} refresh={refresh} blur={blur} /> : null}{own ? <DeleteCard title={D.mb.title} onDelete={(t) => deleteDocument(DOC, t)} /> : null}
         {D.mb.members.map((m) => (
           <div className="card" key={m.id}><b>{m.name}</b>{m.you ? <>{' '}<small>(you)</small></> : null}{m.agent ? <>{' '}<span className="badge">agent</span></> : null}{m.email ? <><br /><small>{m.email}</small></> : null}
             <p>{own && !m.you ? <select value={m.role} onChange={async (ev) => { const s = ev.target; const r = await people({ user: m.id, role: s.value, agent: m.agent }); refuse(r); s.blur(); await refresh(); }}>{ROLES.map((x) => <option key={x}>{x}</option>)}</select> : m.role}
@@ -651,18 +648,19 @@ export function Viewer({ doc, who, theme, unread = 0, scriptNote = false, bg = n
   const counts = { proposals: ps.length, comments: D ? D.cs.filter((c) => c.status !== 'resolved').length : 0 };
   useCommands('viewer', [
     ...tabs.map((t) => ({ id: `tab-${t}`, label: `Open ${t}`, hint: 'Side panel', run: () => { if (D) onTab(t); } })),
+    ...(D && D.mb.role === 'owner' ? [{ id: 'delete', label: 'Delete this document', hint: 'Manage tab', run: () => { onTab('manage'); setDelFocus((n) => n + 1); } }] : []),
     { id: 'focus', label: focus ? 'Leave focus mode' : 'Focus mode', hint: 'Hide the side panel', run: toggleFocus },
     { id: 'look-light', label: look === 'light' ? 'Show the document as made' : 'Show the document light', hint: 'Display only', run: () => pickLook(look === 'light' ? null : 'light') },
     { id: 'look-dark', label: look === 'dark' ? 'Show the document as made' : 'Show the document dark', hint: 'Display only', run: () => pickLook(look === 'dark' ? null : 'dark') },
   ]);
   const pane = !D ? <m.div key="skeleton" exit={{ opacity: 0 }}><Skeleton /></m.div> : (
     <m.div key={`pane-${tab}`} className="pane" custom={tabDir} variants={PANE} initial="in" animate="rest" exit="out">
-      {tab === 'proposals' ? (<AnimatePresence initial={false} custom={how}>{ps.map(proposalCard).concat(ps.length ? [] : [<Leaf key="none" how={how} className="none"><p>No open proposals.</p></Leaf>])}</AnimatePresence>) : tab === 'comments' ? commentsTab() : tab === 'people' ? peopleTab() : historyTab()}</m.div>
+      {tab === 'proposals' ? (<AnimatePresence initial={false} custom={how}>{ps.map(proposalCard).concat(ps.length ? [] : [<Leaf key="none" how={how} className="none"><p>No open proposals.</p></Leaf>])}</AnimatePresence>) : tab === 'comments' ? commentsTab() : tab === 'manage' ? manageTab() : historyTab()}</m.div>
   );
   return (
     <>
       <header><a href="/">←</a><b className="doctitle viewtitle" title={doc.title}>{doc.title}</b><small>{doc.id}</small>
-        <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a><small id="rmsg" role="status">{rmsg}</small>{(D ? D.un : unread) ? <a href="/" id="unread"><Roll value={D ? D.un : unread} />{' unread'}</a> : null}<Live news={news} onOpen={(n) => { setNews(null); onTab(n.tab); }} /><VarroPill vr={vr} onStart={startVarro} />
+        <small id="rev">{rev ? <>rev <Roll value={rev} /></> : ''}</small><a href="#" id="report" title="Report this page to the operator" onClick={report}>Report</a>{D && D.mb.role === 'owner' ? <DeleteMenu id={DOC} title={D.mb.title} label="Page menu" item="Delete page…" className="pagemenu" /> : null}<small id="rmsg" role="status">{rmsg}</small>{(D ? D.un : unread) ? <a href="/" id="unread"><Roll value={D ? D.un : unread} />{' unread'}</a> : null}<Live news={news} onOpen={(n) => { setNews(null); onTab(n.tab); }} /><VarroPill vr={vr} onStart={startVarro} />
         <button id="focusbtn" className="focusbtn" aria-pressed={focus} onClick={toggleFocus}>Focus</button>
         <span className="lookswitch icons" role="group" aria-label="Show the document">{LOOKS.map(([v, name, icon]) => <button key={name} data-look-set={v || ''} aria-label={name} title={name} aria-pressed={look === v} onClick={() => pickLook(v)}><span className="lt">{name}</span><span className="li" aria-hidden="true">{icon}</span></button>)}</span><Account who={who} theme={theme} /></header>
       <m.div className="split" animate={touched.current && !phone ? { '--aside-w': focus ? '0px' : `${asideW.current}px` } : undefined}>

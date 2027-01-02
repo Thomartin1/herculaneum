@@ -6,6 +6,7 @@ import { useNav } from './nav.js';
 import { prepare } from './prefetch.js';
 import { tileKey, tileRules } from './colour.js';
 import { Roll } from './small.jsx';
+import { DeleteMenu } from './delete.jsx';
 
 const commentLink = (n) => `/d/${encodeURIComponent(n.docId)}${n.ref && ['mention', 'reply', 'comment'].includes(n.kind) ? `?c=${encodeURIComponent(n.ref)}` : ''}`;
 const NOTE = {
@@ -25,7 +26,8 @@ function Tile({ d, wsName }) {
       <a className="tile" href={`/d/${d.id}`} data-tile={tileKey(d.bg) || undefined} onClick={go} onPointerEnter={() => prepare(d.id)} onFocus={() => prepare(d.id)}>
         <b>{d.title}</b>{d.via === 'company' ? <span className="badge">shared with everyone</span> : null}
         <small>{`${wsName.size > 1 && wsName.has(d.workspace) ? `${wsName.get(d.workspace)} · ` : ''}${d.role} · rev ${d.rev}${d.updatedAt ? ` · updated ${day(d.updatedAt)}` : ''}`}</small>
-        {d.snippet ? <small className="snip">{d.snippet}</small> : null}</a></ViewTransition></m.li>
+        {d.snippet ? <small className="snip">{d.snippet}</small> : null}</a></ViewTransition>
+      {d.role === 'owner' ? <DeleteMenu id={d.id} title={d.title} label={`Menu for ${d.title}`} item="Delete…" className="tilemenu" /> : null}</m.li>
   );
 }
 

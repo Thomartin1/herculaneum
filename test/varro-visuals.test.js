@@ -63,6 +63,20 @@ test('an animated flow diagram carries a pause control and motion only where red
   assert.doesNotMatch(html.replace(/@media \(prefers-reduced-motion: no-preference\)[\s\S]*$/, ''), /@keyframes|animation:/);
 });
 
+// On the visuals bench, Mistral Large 4 at the escalation step labelled its figure insert "restyle" in 2 of 24 requests; the engine's kind
+// rule refused that last attempt, so the reader got no figure.
+test('a figure insert the editor labelled restyle is proposed on the first call, without the label', async () => {
+  const labelled = (v) => { const a = answer(v, idOf(v), [{ ref: 'flow', spec: CHANGE_FLOW }], [drawOp(v, 'flow')]); a.revisions[0].kind = 'restyle'; return a; };
+  const v = varroEnv({ script: byStep({ triage: [triage({ visual: 'diagram' })], edit: [() => ({ json: labelled(v) })] }) });
+  const r = await run(v, '@varro can you represent the change flow with a graph ?');
+  const [p] = v.engine.listProposals(v.doc.id);
+  assert.ok(p, v.said(r.comment.id).join('|') + JSON.stringify(refusals(v)));
+  assert.match(p.ops[0].html, /<figure class="hv"[^>]*data-herc-visual="flow"[\s\S]*<svg/);
+  assert.equal(p.kind, null);
+  assert.equal(v.provider.calls.filter((c) => c.schema?.name === 'edit').length, 1);
+  assert.deepEqual(refusals(v), []);
+});
+
 test('numbers the model invented make Varro ask for them and propose nothing', async () => {
   const v = drawer(chartWire('bar', [{ name: 'Revenue', points: pts([['Q1', 10], ['Q2', 999]]) }]));
   const r = await run(v, '@varro draw a bar chart of revenue: Q1 = 10');

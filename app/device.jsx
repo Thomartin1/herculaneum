@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Header } from './shell.jsx';
 import { dayText } from '../src/shared.js';
 
-const ORDINARY = (me) => <p>An ordinary terminal will act as <b>{me}</b>. It may do what you may do, except accepting or rejecting proposals, resolving comments, approving a sign-in, making tokens, setting a password and deleting your account: those stay in the browser.</p>;
+const ORDINARY = (me) => <p>An ordinary terminal will act as <b>{me}</b>. It may do what you may do, except accepting or rejecting proposals, resolving comments, approving a sign-in, making tokens, setting a password, deleting a page and deleting your account: those stay in the browser.</p>;
 
 /** Approve a terminal that ran `pherc login`. */
 export function Device({ who, theme, ends = 0 }) {

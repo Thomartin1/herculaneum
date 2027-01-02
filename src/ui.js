@@ -13,6 +13,7 @@ import { assetUrl } from './web.js';
 import { THEMES, THEME_NAMES, NOTICE, STOPPED_NOTE } from './shared.js';
 import { renderApp, surroundRule, parseRgb } from '../dist/ssr.mjs';
 import { shownBackground, lookOf } from './docbg.js';
+import { nodes } from './tree.js';
 import { LOOK_STYLE, SCHEME_TOKENS, HUE_180, lookFrom } from './look.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -79,14 +80,17 @@ export const sealedHeaderCsp = (nonce, ancestors = "'self'") => frameHeader(fram
 export const FRAME_VARY = 'Sec-CH-UA, User-Agent, Sec-Fetch-Dest';
 
 const HINTS = new Set(['dns-prefetch', 'preconnect', 'prefetch', 'prerender', 'preload', 'modulepreload']);
-const walk = (node, visit) => { for (const c of [...(node.childNodes || []), ...(node.content ? [node.content] : [])]) { if (visit(c) !== false) walk(c, visit); } };
 /** The markup without the links that make a browser look up or connect to a host by itself, and without <noscript>: parse5 reads it as text
  * (scripting on, like the viewer's readers), while a reader with JavaScript off would parse that text as elements, so the two readings could differ. One filter per parent keeps it linear in the document. */
 export function stripHintLinks(html) {
   const hint = (n) => n.tagName === 'noscript' || (n.tagName === 'link' && (n.attrs.find((a) => a.name === 'rel')?.value || '').toLowerCase().split(/\s+/).some((t) => HINTS.has(t)));
-  const clean = (node) => {
-    if (node.childNodes) { node.childNodes = node.childNodes.filter((c) => !hint(c)); node.childNodes.forEach(clean); }
-    if (node.content) clean(node.content);
+  const clean = (root) => {
+    const stack = [root];
+    while (stack.length) {
+      const node = stack.pop();
+      if (node.childNodes) { node.childNodes = node.childNodes.filter((c) => !hint(c)); for (const c of node.childNodes) stack.push(c); }
+      if (node.content) stack.push(node.content);
+    }
   };
   // The browser parses what we serialize, and parse5's serialize-then-parse is not stable for some form and math markup, which can turn style text
   // into a live link. Repeat until the output stops changing (a fixed point holds no hint link, since removing one always changes the text).
@@ -105,12 +109,8 @@ export function stripHintLinks(html) {
 /** Whether a document carries anything that runs: a script element, an event handler attribute or a javascript: address. */
 export function hasScripts(html) {
   if (!/<script|\son[a-z]+\s*=|javascript:/i.test(html)) return false;
-  let found = false;
-  walk(parse(html), (n) => {
-    if (found) return false;
-    if (n.tagName === 'script' || (n.attrs || []).some((a) => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value))) found = true;
-  });
-  return found;
+  for (const n of nodes(parse(html))) if (n.tagName === 'script' || (n.attrs || []).some((a) => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value))) return true;
+  return false;
 }
 const legalLinks = '<p><small><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/legal">Legal notice</a></small></p>';
 

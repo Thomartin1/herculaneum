@@ -20,7 +20,7 @@ export function migrateLegacy(store, legacy, { at = Date.now() } = {}) {
       for (const u of Object.keys(d.members)) store.ensureUser(u, { kind: d.members[u].agent ? 'agent' : 'human', at });
       store.appendAudit(d.id, { at, actor: 'system:migrate', type: 'doc.migrated', data: { from: 'json', revisions: revs.length } });
       for (const r of revs) {
-        const snap = r.rev === revs.at(-1).rev ? { html: d.html, meta, nextId: d.nextId } : (() => { const s = ingest(r.html); return { html: s.html, meta: s.meta, nextId: s.nextId }; })();
+        const snap = r.rev === revs.at(-1).rev ? { html: d.html, meta, nextId: d.nextId } : (() => { const s = ingest(r.html, { nesting: Infinity }); return { html: s.html, meta: s.meta, nextId: s.nextId }; })();
         store.addRevision({ docId: d.id, rev: r.rev, at: r.at ?? at, author: r.author ?? 'unknown', source: r.source ?? 'legacy', proposalId: r.proposalId ?? null, ops: r.ops ?? [], changes: r.changes ?? [], htmlHash: sha256(snap.html) });
         store.putKeyframe({ docId: d.id, rev: r.rev, html: snap.html, meta: snap.meta, nextId: snap.nextId, epoch: 0 });
         store.appendAudit(d.id, { at: r.at ?? at, actor: r.author ?? 'unknown', type: 'revision', data: { rev: r.rev, source: r.source ?? 'legacy', htmlHash: sha256(snap.html), migrated: true } });

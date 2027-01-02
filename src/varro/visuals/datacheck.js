@@ -15,14 +15,21 @@ const NBSP = /[\u00a0\u202f\u2009]/g;
 /** The text of a page a person reads: no script, no style, and the values of figures already on it come with their tables. */
 export function pageText(html) {
   const out = [];
-  const visit = (n) => {
-    if (n.nodeName === '#text') { out.push(n.value); return; }
-    if (n.tagName === 'style') return;
-    // A data block is text the page holds for its own charts; a program is not.
-    if (n.tagName === 'script' && !/^application\/(ld\+)?json$/i.test(n.attrs?.find((a) => a.name === 'type')?.value ?? '')) return;
-    for (const c of n.childNodes ?? []) visit(c);
-    if (n.content) visit(n.content);
-    if (['p', 'li', 'td', 'th', 'tr', 'div', 'br', 'h1', 'h2', 'h3'].includes(n.tagName)) out.push(' ');
+  // A page may nest deeper than the call stack, so the walk keeps its own; a string on it is a block's closing space, written after everything in the block.
+  const visit = (root) => {
+    const stack = [root];
+    while (stack.length) {
+      const n = stack.pop();
+      if (typeof n === 'string') { out.push(n); continue; }
+      if (n.nodeName === '#text') { out.push(n.value); continue; }
+      if (n.tagName === 'style') continue;
+      // A data block is text the page holds for its own charts; a program is not.
+      if (n.tagName === 'script' && !/^application\/(ld\+)?json$/i.test(n.attrs?.find((a) => a.name === 'type')?.value ?? '')) continue;
+      if (['p', 'li', 'td', 'th', 'tr', 'div', 'br', 'h1', 'h2', 'h3'].includes(n.tagName)) stack.push(' ');
+      if (n.content) stack.push(n.content);
+      const kids = n.childNodes ?? [];
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+    }
   };
   try { visit(parse(String(html))); } catch { return ''; }
   return out.join(' ');

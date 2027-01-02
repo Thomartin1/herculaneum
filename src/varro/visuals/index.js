@@ -2,6 +2,7 @@
 // op's html and a spec under the same ref; this fills each shell with the figure the server draws. It runs before the validator, so everything the
 // validator reads (sizes, dry run, scripts) reads the real markup. Anything the model wrote inside a figure is thrown away: only the shell counts.
 import { parseFragment } from 'parse5';
+import { nodes } from '../../tree.js';
 import { figuresIn, guardFigureHtml, strayProblem } from './guard.js';
 import { drawFigure } from './figure.js';
 import { parseSpec } from './specs.js';
@@ -13,8 +14,7 @@ const htmlOf = (op) => (typeof op.html === 'string' ? [op.html] : Array.isArray(
 /** The text a reader of `html` would see, one line per text node. */
 export function htmlTexts(html) {
   const out = [];
-  const visit = (n) => { if (n.nodeName === '#text') out.push(n.value); for (const c of n.childNodes ?? []) visit(c); if (n.content) visit(n.content); };
-  visit(parseFragment(String(html)));
+  for (const n of nodes(parseFragment(String(html)))) if (n.nodeName === '#text') out.push(n.value);
   return out.join('\n');
 }
 

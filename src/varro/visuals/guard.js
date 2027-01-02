@@ -3,6 +3,7 @@
 // content, no animation element (SMIL), one stylesheet that is scoped to the figure, and no motion outside the no-preference query. A figure passes
 // only if serialising it and parsing it again gives the same tree, which is what a mutation attack (markup that parses differently the second time) cannot do.
 import { parseFragment, serializeOuter } from 'parse5';
+import { nodes as walk } from '../../tree.js';
 import { SVG_OK, attributeVerdict, cssAddressRefused, elementAllowed } from '../../../runner/guard.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg', HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -21,7 +22,6 @@ export const words = (s) => String(s).replace(/\s+/g, ' ').trim();
 const kids = (n) => n.childNodes ?? [];
 const attrOf = (n, k) => n.attrs?.find((a) => a.name === k)?.value;
 const isEl = (n) => typeof n.tagName === 'string';
-function* walk(n) { yield n; for (const c of kids(n)) yield* walk(c); if (n.content) yield* walk(n.content); }
 
 // The server's one style on the figure: paint containment clips whatever a figure's rules draw (outline, overflowing child) to its own box; `contain` is not an allowed property, so no rule can undo it.
 const CONTAIN = /^\s*contain\s*:\s*paint\s*;?\s*$/i;

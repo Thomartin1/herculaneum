@@ -46,6 +46,22 @@ test('a request for a chart becomes a proposal holding a server-drawn figure, an
   assert.deepEqual(v.engine.itemViews(p.id)[0].warn, []);
 });
 
+// HERC-340: on HERC-305's visual bench the restyle route (Small 4 high first) drew 1 of 20 figures, Large 4 low 7 of 18.
+test('a drawing request is edited by Large 4 low, repaired on it, then escalated to Large 4 medium; a page-wide wording change still starts on Small 4 high', async () => {
+  // The wrong shape Small 4 high wrote most often on the bench: a bar chart whose points carry x.
+  const scatterBar = chartWire('bar', [{ name: 'Revenue', points: pts([['Q1', 10, 1], ['Q2', 14, 2], ['Q3', 20, 3]]) }], { title: 'Revenue by quarter' });
+  const wrong = () => ({ json: answer(v, idOf(v), [{ ref: 'v1', spec: scatterBar }], [drawOp(v)]) });
+  const v = drawer(scatterBar, { more: [wrong, wrong] });
+  const r = await run(v);
+  const edits = (w) => w.provider.calls.filter((c) => c.schema?.name !== 'triage').map((c) => `${c.model}/${c.reasoning}`);
+  assert.deepEqual(edits(v), ['mistral-large-4-0/low', 'mistral-large-4-0/low', 'mistral-large-4-0/medium']);
+  assert.match(v.said(r.comment.id)[0], /only a scatter chart takes x/);
+
+  const s = varroEnv({ script: byStep({ triage: [triage({ scope: 'global' })], edit: [() => ({ json: answer(s, idOf(s), [], [{ op: 'patch', block: s.block('Revenue'), find: 'twelve percent', replace: '12%' }]) })] }) });
+  await run(s, '@varro write every percentage on the page as a number');
+  assert.deepEqual(edits(s), ['mistral-small-2603/high']);
+});
+
 test('the same spec draws the same bytes twice', async () => {
   const a = drawer(REVENUE), b = drawer(REVENUE);
   await run(a); await run(b);

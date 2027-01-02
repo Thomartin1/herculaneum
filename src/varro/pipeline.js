@@ -53,10 +53,14 @@ export function decideFromTriage(t, { asked = 0, request = '' } = {}) {
   return { act: 'edit', dropped, visual: draws ? (t.visual && t.visual !== 'none' ? t.visual : /\banimat\w*/i.test(request) ? 'animation' : /\b(?:diagrams?|diagrammes?|flows?|timelines?|organigrammes?|chronolog\w*)\b/i.test(request) ? 'diagram' : 'chart') : 'none' };
 }
 
-/** The editor's class, which picks its first model. Code can raise it from what the targets are; the model's labels never lower it. */
+/**
+ * The editor's class, which picks its first model. Code can raise it from what the targets are; the model's labels never lower it.
+ * One drawing request in the job makes it `visual`, since the editor writes one answer for every item; a script still outranks it.
+ */
 export function editClass(triages, page) {
   const tags = triages.flatMap((t) => t.targets).map((id) => page.tag(id));
   if (triages.some((t) => t.needsScript) || tags.includes('script')) return 'script';
+  if (triages.some((t) => (t.visual ?? 'none') !== 'none')) return 'visual';
   if (tags.includes('style')) return 'restyle';
   const small = triages.every((t) => t.kind === 'no-information' && t.scope === 'local' && t.nature === 'shape' && t.targets.length <= 3);
   return small ? 'typo' : 'restyle';

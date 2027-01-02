@@ -31,6 +31,9 @@ export const ROUTING = {
   answer: { model: 'mistral-small-2603', reasoning: 'none', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'low' }] },
   typo: { model: 'mistral-small-2603', reasoning: 'none', onFailure: [{ model: 'mistral-small-2603', reasoning: 'high' }, { model: 'mistral-large-4-0', reasoning: 'low' }] },
   restyle: { model: 'mistral-small-2603', reasoning: 'high', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'medium' }] },
+  // A chart, diagram or animation spec. Measured on 24 drawing requests on bench pages: Small 4 high drew 0 of 20 figures (page-tool
+  // loops to the call limit, specs of the wrong shape), Large 4 low 7 of 18 at about 1.4 cents a request. Only low was measured first.
+  visual: { model: 'mistral-large-4-0', reasoning: 'low', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'medium' }] },
   script: { model: 'mistral-large-4-0', reasoning: 'low', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'high' }] },
   refresh: { model: 'mistral-small-2603', reasoning: 'high', onFailure: [{ model: 'mistral-large-4-0', reasoning: 'medium' }] },
 };

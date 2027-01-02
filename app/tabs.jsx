@@ -30,7 +30,11 @@ export function Tabs({ tabs, active, counts, pulse = 0, onPick }) {
     // The tight spacing can change the row's height, and a size changed inside a ResizeObserver callback is reported as a loop error,
     // so a resize refits on the next frame.
     let raf = 0;
-    const ro = new ResizeObserver(() => { place(true); cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (fit()) place(true); }); });
+    // A ResizeObserver reports once when it starts observing. Taken as a resize, that report made every tab change snap to its end
+    // (each change restarts this effect), so only a row whose size differs from the one this effect started with counts.
+    const size = () => `${row.current.offsetWidth}x${row.current.offsetHeight}`;
+    let seen = size();
+    const ro = new ResizeObserver(() => { if (size() === seen) return; seen = size(); place(true); cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (fit()) place(true); }); });
     ro.observe(row.current);
     return () => { ro.disconnect(); cancelAnimationFrame(raf); };
   }, [active, counts, left, width, total]);

@@ -557,7 +557,7 @@ test('sign-in, home, viewer, share link, account and workspaces run with no poli
   await page.getByRole('button', { name: 'history' }).click();
   await page.getByRole('button', { name: 'Verify trail' }).click();
   await page.getByText('Trail intact').waitFor(WAIT);
-  await page.getByRole('button', { name: 'people' }).click();
+  await page.getByRole('button', { name: 'manage' }).click();
   await page.getByRole('button', { name: 'Create a read-only link' }).click();
   const link = await page.locator('#lk').inputValue();
 
@@ -921,13 +921,13 @@ test('Delete document asks for the exact title; the document then answers 404 to
   const doc = await newDoc('journey: delete me');
   const link = (await owner.post(`/api/docs/${doc}/access`, { link: true })).body.link.replace(/^https?:\/\/[^/]+/, '');
   const editor = await openAs('editor@bench.test', doc);
-  await editor.page.getByRole('button', { name: 'people' }).click();
+  await editor.page.getByRole('button', { name: 'manage' }).click();
   await editor.page.getByText('Collection').first().waitFor(WAIT);
   assert.equal(await editor.page.getByText('Delete this document').count(), 0, 'an editor is not offered the delete');
   await editor.context.close();
 
   const { page, context } = await openAs('owner@bench.test', doc);
-  await page.getByRole('button', { name: 'people' }).click();
+  await page.getByRole('button', { name: 'manage' }).click();
   await page.getByText('Delete this document').waitFor(WAIT);
   await page.getByLabel('Document title').fill('journey: delete');
   await shot(page, 'delete-before-submit.png');
@@ -944,6 +944,105 @@ test('Delete document asks for the exact title; the document then answers 404 to
   assert.equal((await page.goto(`${scratch.base}/d/${doc}`)).status(), 404);
   assert.equal((await owner.get(`/api/docs/${doc}`)).status, 404);
   assert.equal((await fetch(scratch.base + link)).status, 404);
+  await context.close();
+});
+
+// HERC-329 part find-delete, from the alpha user's ask that the owner of an artifact be able to delete it: the side panel's tab is named Manage, and
+// the owner finds Delete in the palette, the header's page menu and each Home tile's menu. Nobody else is offered any of them.
+test('the side panel tab is named Manage, not People', async () => {
+  const doc = await newDoc('journey: manage tab');
+  const { page, context } = await openAs('owner@bench.test', doc);
+  await page.getByRole('button', { name: 'manage' }).waitFor(WAIT);
+  assert.equal(await page.getByRole('button', { name: /^people/ }).count(), 0);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('open manage');
+  await page.getByRole('option', { name: /Open manage/ }).waitFor(WAIT);
+  await page.keyboard.press('Enter');
+  await page.getByText('General access').waitFor(WAIT);
+  await context.close();
+});
+
+test('the palette command Delete this document opens Manage with the title field focused, for the owner only', needsClicks, async () => {
+  const doc = await newDoc('journey: palette delete');
+  const editor = await openAs('editor@bench.test', doc);
+  await editor.page.getByRole('button', { name: 'manage' }).waitFor(WAIT);
+  await editor.page.keyboard.press('Control+k');
+  await editor.page.getByRole('combobox').fill('delete this');
+  await editor.page.getByText('Nothing matches.').waitFor(WAIT);
+  assert.equal(await editor.page.getByRole('option', { name: /Delete this document/ }).count(), 0, 'an editor is not offered the command');
+  await editor.context.close();
+
+  const { page, context } = await openAs('owner@bench.test', doc);
+  await page.getByRole('button', { name: 'manage' }).waitFor(WAIT);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('delete this');
+  await page.getByRole('option', { name: /Delete this document/ }).waitFor(WAIT);
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Document title').waitFor(WAIT);
+  await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'dt', null, WAIT);
+  await page.keyboard.type('journey: palette delete');
+  await page.getByRole('button', { name: 'Delete document' }).click();
+  await page.waitForURL(`${scratch.base}/`, WAIT);
+  assert.equal((await owner.get(`/api/docs/${doc}`)).status, 404);
+  await context.close();
+});
+
+test('the header’s Page menu holds Delete page…, which asks for the exact title in a dialog that Escape and Cancel close, for the owner only', needsClicks, async () => {
+  const doc = await newDoc('journey: header delete');
+  const editor = await openAs('editor@bench.test', doc);
+  await editor.page.getByRole('button', { name: 'manage' }).waitFor(WAIT);
+  assert.equal(await editor.page.getByRole('button', { name: 'Page menu' }).count(), 0, 'an editor is not offered the menu');
+  await editor.context.close();
+
+  const { page, context } = await openAs('owner@bench.test', doc);
+  await page.getByRole('button', { name: 'Page menu' }).click();
+  await page.getByRole('menuitem', { name: 'Delete page…' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Delete this document' });
+  await dlg.waitFor(WAIT);
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached', ...WAIT });
+  await page.getByRole('button', { name: 'Page menu' }).click();
+  await page.getByRole('menuitem', { name: 'Delete page…' }).click();
+  await dlg.waitFor(WAIT);
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await dlg.waitFor({ state: 'detached', ...WAIT });
+  assert.equal((await owner.get(`/api/docs/${doc}`)).status, 200, 'closing the dialog deletes nothing');
+  await page.getByRole('button', { name: 'Page menu' }).click();
+  await page.getByRole('menuitem', { name: 'Delete page…' }).click();
+  await dlg.waitFor(WAIT);
+  await dlg.getByLabel('Document title').fill('journey: header delet');
+  await dlg.getByRole('button', { name: 'Delete document' }).click();
+  await dlg.locator('#dterr').getByText('type the document title exactly').waitFor(WAIT);
+  await dlg.getByLabel('Document title').fill('journey: header delete');
+  await dlg.getByRole('button', { name: 'Delete document' }).click();
+  await page.waitForURL(`${scratch.base}/`, WAIT);
+  assert.equal((await owner.get(`/api/docs/${doc}`)).status, 404);
+  await context.close();
+});
+
+test('a Home tile the person owns has a menu with Delete…, and a tile they only edit has none', needsClicks, async () => {
+  const doc = await newDoc('journey: tile delete');
+  const editor = await openAs('editor@bench.test', doc);
+  await editor.page.goto(scratch.base + '/');
+  await editor.page.getByText('journey: tile delete').first().waitFor(WAIT);
+  assert.equal(await editor.page.getByRole('button', { name: 'Menu for journey: tile delete' }).count(), 0, 'an editor is not offered the tile menu');
+  await editor.context.close();
+
+  const { page, context } = await openAs('owner@bench.test', doc);
+  await page.goto(scratch.base + '/');
+  await page.getByRole('button', { name: 'Menu for journey: tile delete' }).click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Delete this document' });
+  await dlg.waitFor(WAIT);
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached', ...WAIT });
+  await page.getByRole('button', { name: 'Menu for journey: tile delete' }).click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await dlg.getByLabel('Document title').fill('journey: tile delete');
+  await dlg.getByRole('button', { name: 'Delete document' }).click();
+  await page.waitForURL(`${scratch.base}/`, WAIT);
+  await page.waitForFunction(() => !document.body.innerText.includes('journey: tile delete'), null, WAIT);
+  assert.equal((await owner.get(`/api/docs/${doc}`)).status, 404);
   await context.close();
 });
 

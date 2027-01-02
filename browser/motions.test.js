@@ -291,7 +291,7 @@ test('g: a confirm, a prompt and a refusal are shown in the page, Escape cancels
   assert.equal((await owner.post(`/api/docs/${doc}/access`, { link: true })).status, 200);
   const c = await openAs('owner@bench.test', `/d/${doc}`); // any browser dialog makes openAs' handler throw
   await loaded(c);
-  await c.page.getByRole('button', { name: /^people/ }).click();
+  await c.page.getByRole('button', { name: /^manage/ }).click();
   // Turning off the link keeps its confirmation, since a new link is a different one. Removing a person has none (the extra-motions journeys cover its Undo).
   const remove = c.page.getByRole('button', { name: 'Turn off', exact: true });
   await remove.focus(); await c.page.keyboard.press('Enter'); // a press with the keyboard: WebKit does not focus a button that is clicked
@@ -577,7 +577,7 @@ test('reduced motion: every move is a cut, the shimmer stops, and no animation i
   const count = await c.page.evaluate(() => document.querySelectorAll('iframe[data-frame]').length);
   assert.equal(count, 1, 'a cut leaves one frame');
   await c.page.getByRole('button', { name: 'Back to current' }).click(); await after('going back to current');
-  await c.page.getByRole('button', { name: /^people/ }).click();
+  await c.page.getByRole('button', { name: /^manage/ }).click();
   await c.page.locator('.card', { hasText: 'commenter@bench.test' }).getByRole('button', { name: 'Remove' }).click(); await after('removing someone, which offers Undo');
   await c.page.getByRole('button', { name: 'Turn off', exact: true }).focus(); await c.page.keyboard.press('Enter');
   await c.page.getByRole('dialog', { name: 'Confirm' }).waitFor(WAIT); await after('opening the Turn off confirmation');

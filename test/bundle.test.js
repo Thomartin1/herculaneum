@@ -16,10 +16,10 @@ test('the bundle needs no eval, so the page policy (script-src with a nonce only
   assert.doesNotMatch(bundle, /new\s+Function\s*\(/);
 });
 
-// 110 KB was the plan card's figure for React and Motion alone; the motions add Motion's layout and drag features, the palette and the dialogs.
-test('the bundle stays under 170 KB compressed', () => {
+// 110 KB was the plan card's figure for React and Motion alone; the motions add Motion's layout and drag features, the palette, the dialogs and the page menus that delete a page.
+test('the bundle stays under 172 KB compressed', () => {
   const gzip = zlib.gzipSync(bundle, { level: 9 }).length;
-  assert.ok(gzip < 170 * 1024, `the bundle is ${gzip} bytes gzip`);
+  assert.ok(gzip < 172 * 1024, `the bundle is ${gzip} bytes gzip`);
 });
 
 test('a coloured document\'s page carries the colour as one integers-only rule, and no style attribute, handler or dangerous markup', () => {

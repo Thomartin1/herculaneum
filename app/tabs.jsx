@@ -7,6 +7,9 @@ import { Roll } from './small.jsx';
 
 export function Tabs({ tabs, active, counts, pulse = 0, onPick }) {
   const row = useRef(null), btn = useRef({}), first = useRef(true);
+  // The viewer hands over a new counts object on every render, and a render can come every frame (a document that keeps messaging it),
+  // so the layout effect below reads the numbers, not the object.
+  const countKey = JSON.stringify(counts);
   const left = useMotionValue(0), width = useMotionValue(0), total = useMotionValue(0);
   const clip = useTransform([left, width, total], ([l, w, t]) => `inset(0px ${Math.max(0, t - l - w)}px 0px ${l}px)`);
   useLayoutEffect(() => {
@@ -37,7 +40,7 @@ export function Tabs({ tabs, active, counts, pulse = 0, onPick }) {
     const ro = new ResizeObserver(() => { if (size() === seen) return; seen = size(); place(true); cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (fit()) place(true); }); });
     ro.observe(row.current);
     return () => { ro.disconnect(); cancelAnimationFrame(raf); };
-  }, [active, counts, left, width, total]);
+  }, [active, countKey, left, width, total]);
   // A change that lands in History (an accepted proposal, a restored version) nudges its tab, so the eye follows where it went.
   useLayoutEffect(() => { if (pulse && btn.current.history) animate(btn.current.history, { scale: [1, 1.12, 1] }, spring()); }, [pulse]);
   const label = (t) => <><span className="tl">{t}</span>{counts[t] == null ? null : <span className="cnt"><Roll value={counts[t]} /></span>}</>;

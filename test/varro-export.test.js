@@ -10,24 +10,30 @@ import { assertLocal, exportJobs } from '../scripts/varro-export.js';
 
 // Intent (HERC-297 part varro-trace-export): a development-only export sends each finished Varro job to a viewer on this computer as one
 // trace: a root span and one span per trace row, the text only when the rows hold it, never to another address, and never twice.
+// Intent (HERC-320): traces of a second try session reach a Phoenix that already holds an earlier session's.
 const T0 = Date.parse('2027-01-01T10:00:00Z');
+// Job ids as src/varro/pipeline.js forms them: the clock when the job starts, then the job's number in that server's run.
+const jobId = (start, n) => `j${start}-${n}`;
+const JOB = jobId(T0, 1);
 
 // One job as the pipeline writes it: a triage call, a tool read, a refused validation, a retry on the large model, then the output.
-function seed(file, { fullText }) {
+// `start` moves the whole session in time, as a later `npm run try` would.
+function seed(file, { fullText, start = T0 }) {
   const store = new SqliteStore(file);
   const ledger = new Ledger(store, { fullText });
-  const base = { docId: 'doc-1', jobId: 'job-1', item: 'thread-a' };
+  const job = jobId(start, 1);
+  const base = { docId: 'doc-1', jobId: job, item: 'thread-a' };
   const call = (at, step, model, inn, out, micro, lat, answer, outcome = 'ok') => {
-    const usageId = ledger.record({ at, docId: 'doc-1', jobId: 'job-1', threadId: 'thread-a', step, model, usage: { in: inn, out }, costMicro: micro, outcome, promptVersion: 'varro-edit@1', latencyMs: lat });
+    const usageId = ledger.record({ at, docId: 'doc-1', jobId: job, threadId: 'thread-a', step, model, usage: { in: inn, out }, costMicro: micro, outcome, promptVersion: 'varro-edit@1', latencyMs: lat });
     ledger.trace({ ...base, usageId, at, step, promptVersion: 'varro-edit@1', usage: { in: inn, out }, latencyMs: lat, outcome, sent: { system: 'You are Varro.', messages: [{ role: 'user', content: 'Make the tabs switch views' }] }, answer });
   };
-  call(T0, 'triage', 'mistral-small-4', 14200, 310, 1900, 1800, { message: 'clear request' });
-  ledger.trace({ ...base, at: T0 + 2000, step: 'edit.tool', tool: 'get_part_lines', bytes: 5200, latencyMs: 35, outcome: 'ok' });
-  ledger.trace({ ...base, at: T0 + 2100, step: 'validate', verdict: 'load check: ReferenceError', outcome: 'refused' });
-  call(T0 + 2200, 'edit.escalate', 'mistral-large-4', 18900, 2400, 21000, 7900, { message: 'fixed' }, 'error:timeout');
-  ledger.trace({ ...base, at: T0 + 10200, step: 'output', outcome: 'proposed' });
+  call(start, 'triage', 'mistral-small-4', 14200, 310, 1900, 1800, { message: 'clear request' });
+  ledger.trace({ ...base, at: start + 2000, step: 'edit.tool', tool: 'get_part_lines', bytes: 5200, latencyMs: 35, outcome: 'ok' });
+  ledger.trace({ ...base, at: start + 2100, step: 'validate', verdict: 'load check: ReferenceError', outcome: 'refused' });
+  call(start + 2200, 'edit.escalate', 'mistral-large-4', 18900, 2400, 21000, 7900, { message: 'fixed' }, 'error:timeout');
+  ledger.trace({ ...base, at: start + 10200, step: 'output', outcome: 'proposed' });
   // A second job that is still running: no output step yet.
-  ledger.trace({ docId: 'doc-1', jobId: 'job-2', item: 'thread-b', at: T0 + 20000, step: 'triage', outcome: 'ok', verdict: 'valid' });
+  ledger.trace({ docId: 'doc-1', jobId: jobId(start + 20000, 2), item: 'thread-b', at: start + 20000, step: 'triage', outcome: 'ok', verdict: 'valid' });
   store.db.close();
 }
 
@@ -53,7 +59,7 @@ test('a finished job becomes one Phoenix trace: a root span and a span per row, 
   const file = folder(t, { fullText: true });
   const v = await viewer(); t.after(v.close);
   const r = await exportJobs({ file, url: v.url, project: 'try' });
-  assert.deepEqual(r.sent, ['job-1']); // job-2 has no output step yet
+  assert.deepEqual(r.sent, [JOB]); // the second job has no output step yet
   assert.equal(v.posts.length, 1);
   assert.equal(v.posts[0].url, '/v1/projects/try/spans');
   const spans = v.posts[0].body.data;
@@ -81,7 +87,7 @@ test('the same job goes out as OTLP/JSON to Langfuse with the keys from the envi
   const file = folder(t, { fullText: true });
   const v = await viewer(200); t.after(v.close);
   const env = { LANGFUSE_PUBLIC_KEY: 'pk-test', LANGFUSE_SECRET_KEY: 'sk-test' };
-  assert.deepEqual((await exportJobs({ file, viewer: 'langfuse', url: v.url, env })).sent, ['job-1']);
+  assert.deepEqual((await exportJobs({ file, viewer: 'langfuse', url: v.url, env })).sent, [JOB]);
   assert.equal(v.posts[0].url, '/api/public/otel/v1/traces');
   assert.equal(v.posts[0].auth, `Basic ${Buffer.from('pk-test:sk-test').toString('base64')}`);
   const spans = v.posts[0].body.resourceSpans[0].scopeSpans[0].spans;
@@ -96,9 +102,20 @@ test('the same job goes out as OTLP/JSON to Langfuse with the keys from the envi
 test('a job the viewer refused is not marked sent and goes out again on the next run', async (t) => {
   const file = folder(t, { fullText: true });
   const bad = await viewer(400); t.after(bad.close);
-  assert.deepEqual((await exportJobs({ file, url: bad.url })).failed, [{ job: 'job-1', status: 400 }]);
+  assert.deepEqual((await exportJobs({ file, url: bad.url })).failed, [{ job: JOB, status: 400 }]);
   const good = await viewer(); t.after(good.close);
-  assert.deepEqual((await exportJobs({ file, url: good.url })).sent, ['job-1']);
+  assert.deepEqual((await exportJobs({ file, url: good.url })).sent, [JOB]);
+});
+
+test('two try sessions, each a fresh database whose trace rows start again at 1, send no span id twice', async (t) => {
+  const first = folder(t, { fullText: true });
+  const second = folder(t, { fullText: true, start: T0 + 3_600_000 });
+  const v = await viewer(); t.after(v.close);
+  await exportJobs({ file: first, url: v.url });
+  await exportJobs({ file: second, url: v.url });
+  const ids = v.posts.flatMap((p) => p.body.data.map((s) => s.context.span_id));
+  assert.equal(ids.length, 12); // a root and five rows in each session
+  assert.equal(new Set(ids).size, 12);
 });
 
 test('rows that hold no text send no text', async (t) => {

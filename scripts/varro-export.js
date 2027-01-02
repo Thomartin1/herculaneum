@@ -69,7 +69,9 @@ function spanOf(r, job) {
   a.metadata = JSON.stringify(meta);
   const end = r.at + (r.latency_ms ?? 1);
   const bad = failed(r.outcome);
-  return { name: r.step, trace: hex(r.job_id, 32), span: hex(`row-${r.id}`, 16), parent: hex(`job-${r.job_id}`, 16), start: r.at, end, error: bad, message: bad ? (r.verdict ?? r.outcome) : '', attributes: a };
+  // Row ids start again at 1 in every fresh database (each `npm run try` makes one) and Phoenix refuses a span id it already holds,
+  // so the span id also hashes the job id, which carries the clock when the job started (`j<ms>-<n>`, src/varro/pipeline.js).
+  return { name: r.step, trace: hex(r.job_id, 32), span: hex(`row-${r.job_id}-${r.id}`, 16), parent: hex(`job-${r.job_id}`, 16), start: r.at, end, error: bad, message: bad ? (r.verdict ?? r.outcome) : '', attributes: a };
 }
 
 /** The spans of every finished job not in `sent`, one array of spans per job, root first. */

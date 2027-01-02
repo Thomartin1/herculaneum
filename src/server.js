@@ -124,7 +124,7 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
   const rate = new RateLimit();
   const stats = { requests: {}, seconds: 0, started: Date.now() };
   const https = auth.url.startsWith('https:');
-  // Strangers can create accounts here (README, Authentication): the public front page and the hourly limits on documents and uploads belong to this case only.
+  // Strangers can create accounts here (docs/DEPLOY.md, Sign-in and access settings): the public front page and the hourly limits on documents and uploads belong to this case only.
   const signupOpen = auth.open && settings.mode === 'multi';
   const legal = settings.operator ? { operator: settings.operator, contact: settings.contact, address: settings.address, phone: settings.phone, registration: settings.registration, director: settings.director, host: settings.host, mailProvider: settings.mailProvider } : null;
   /** A report goes into the admin list and, when mail is set up, to the operator. A failed mail never loses the report. */

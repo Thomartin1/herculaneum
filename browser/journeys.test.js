@@ -1,6 +1,6 @@
 // The viewer's promises, checked against a scratch server (npm run test:browser): in Google Chrome, and again in Firefox and WebKit
 // (Playwright's builds, HERC_BROWSER=firefox or webkit), where the runner runs a document's scripts (browser/runner.test.js), so the journeys that rely on the browser running them natively are skipped there.
-// Each journey comes from a README promise and works on its own document (a copy of examples/review.html unless it needs
+// Each journey comes from a promise in the README or the docs and works on its own document (a copy of examples/review.html unless it needs
 // another), shared by the owner with the editor, the commenter and the viewer. Chrome starts with a fresh temporary profile and closes with it.
 import { said, waitSaid } from './said.js';
 import { SECRET_LABEL, loopbackPorts, bridgeHash, phoningHome, until, lanAddress } from './phoning-home.js';
@@ -30,7 +30,7 @@ const WAIT = { timeout: 10000 };
 let scratch, browser, owner;
 const ENGINE = process.env.HERC_BROWSER || 'chrome';
 const LAUNCH = { chrome: () => launchChrome(), firefox: () => firefox.launch({ headless: true }), webkit: () => webkit.launch({ headless: true }) };
-// The browser runs a document's scripts itself only in Chrome-family browsers (README, Viewer): the other engines get a sealed policy and the runner.
+// The browser runs a document's scripts itself only in Chrome-family browsers (docs/how-it-works.md, Viewer): the other engines get a sealed policy and the runner.
 const NATIVE = ENGINE === 'chrome';
 const needsScripts = { skip: !NATIVE && 'the browser runs the document\'s scripts itself only in Chrome-family browsers; the runner\'s journeys are in browser/runner.test.js' };
 
@@ -613,7 +613,7 @@ test('a page left while its own reads are on their way puts no error in the page
   await context.close();
 });
 
-// README, Viewer: in Chrome a document's script cannot send anything out through WebRTC, dns-prefetch or preconnect, in the viewer,
+// docs/how-it-works.md, Viewer: in Chrome a document's script cannot send anything out through WebRTC, dns-prefetch or preconnect, in the viewer,
 // on its read-only link or opened at its own address. Chrome drops resource hints in incognito contexts, Playwright's default, so this journey uses a normal
 // (temporary) profile, and the same document opened outside Herculaneum must reach every listener, or the check proves nothing.
 // Chrome's network log records each host name it resolves; .localhost names resolve on this computer, so nothing reaches a DNS server.
@@ -1030,7 +1030,7 @@ test('a document that sets its own background gives it to the viewer\'s header a
   await o.context.close();
 });
 
-// README, the document's colour: the side panel keeps the theme's colours, the same as on a document that sets no background.
+// docs/how-it-works.md, the document's colour: the side panel keeps the theme's colours, the same as on a document that sets no background.
 test('on a document that sets its own background the side panel keeps the theme\'s background and ink in every theme, and the keyboard focus ring reads on it', needsClicks, async () => {
   const doc = await newDoc('journey: paper panel', PAPER());
   const plain = await newDoc('journey: plain panel', '<!doctype html><title>plain</title><p>text</p>');

@@ -4,6 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { guardFigureHtml, cssProblem, strayProblem } from '../src/varro/visuals/guard.js';
 import { figureOf, REVENUE, CHANGE_FLOW, diagramWire, node, chartWire, pts } from './helpers-visuals.js';
+import { parseFragment } from 'parse5';
+import { LIMITS } from '../src/varro/visuals/specs.js';
+import { walk, kids, textOf } from '../src/varro/visuals/svg.js';
 
 const fig = (inner, { style = '', svg = true } = {}) => `<figure data-herc-visual="t" style="contain:paint">${style ? `<style>${style}</style>` : ''}${svg ? `<svg viewBox="0 0 10 10">${inner}</svg>` : inner}</figure>`;
 const S = 'figure[data-herc-visual="t"]';
@@ -135,6 +138,23 @@ test('every figure the renderers draw passes the guard and survives being parsed
     diagramWire('timeline', { title: 'Plan', events: [{ when: '2026', label: 'Draft' }, { when: '2027', label: 'Review' }] }),
     diagramWire('cycle', { title: 'Loop', nodes: [node('a', 'Plan'), node('b', 'Build'), node('c', 'Learn')] })];
   for (const page of ['<p>page</p>', dark]) for (const w of wires) assert.equal(guardFigureHtml(await figureOf(w, { page }), 'v1'), null, w.kind);
+});
+
+// A bug: Mermaid writes xml:space on a label it wraps into lines, and the guard refused the whole figure as "the namespaced attribute space".
+// The labels are a sick-day flowchart the editor drew for a bench page; the last is as long as the spec allows.
+test('a flow whose node labels are as long as the spec allows draws, passes the guard and keeps each wrapped label\'s words', async () => {
+  const labels = ['Message your manager before 10:00', 'Do you have a fever or a bad cough?', 'Send the sick note to HR within 48 hours'];
+  assert.equal(labels[2].length, LIMITS.label);
+  const nodes = [node('msg', labels[0]), node('fever', labels[1], 'diamond'), node('note', labels[2])];
+  const edges = [{ from: 'msg', to: 'fever', label: null }, { from: 'fever', to: 'note', label: null }];
+  for (const direction of ['TB', 'LR']) {
+    const html = await figureOf(diagramWire('flow', { title: 'When you are sick', direction, nodes, edges }));
+    assert.equal(guardFigureHtml(html, 'v1'), null, direction);
+    const texts = [...walk(parseFragment(html))].filter((n) => n.tagName === 'text').map((t) => { const lines = kids(t).filter((c) => c.tagName === 'tspan').map(textOf); return lines.length ? lines : [textOf(t)]; });
+    const drawn = texts.map((lines) => lines.join(' '));
+    for (const l of labels) assert.ok(drawn.includes(l), `${direction}: "${l}" is drawn whole (drawn: ${drawn.join(' | ')})`);
+    assert.ok(texts.some((lines) => lines.length > 1), `${direction}: a label is wrapped into lines`);
+  }
 });
 
 // HERC-311: a figure's attributes are written by whoever posts a proposal, and the guard and the Changes line read them for every open proposal.

@@ -3,6 +3,7 @@
 import vm from 'node:vm';
 import { parse } from 'parse5';
 import { getAttr } from '../blocks.js';
+import { nodes } from '../tree.js';
 import { EDITOR, issuesOf } from './schemas.js';
 import { loadProblem } from './loadcheck.js';
 import { figuresIn, strayProblem } from './visuals/guard.js';
@@ -37,14 +38,11 @@ export function opProblem(op, at, { own = stringBytes(op) } = {}) {
 /** Scripts a browser would run as classic code: no src, no module, importmap or data type. Keyed by block id. */
 function classicScripts(html) {
   const out = new Map();
-  const visit = (n) => {
+  for (const n of nodes(parse(html))) {
     if (n.tagName === 'script' && getAttr(n, 'src') === undefined && /^(|text\/javascript|application\/javascript|text\/ecmascript)$/i.test(getAttr(n, 'type') ?? '')) {
       out.set(getAttr(n, 'data-b') ?? `n${out.size}`, (n.childNodes ?? []).map((c) => c.value ?? '').join(''));
     }
-    for (const c of n.childNodes ?? []) visit(c);
-    if (n.content) visit(n.content);
-  };
-  visit(parse(html));
+  }
   return out;
 }
 

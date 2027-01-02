@@ -1,5 +1,6 @@
 // What a proposal may not get approved by its own requester: a change to anything that runs, leaves the page or makes the browser fetch an address.
 // A downloaded copy runs without the viewer's seal, so whatever it fetches reaches the address's owner.
+import { createHash } from 'node:crypto';
 import { parse, serializeOuter, defaultTreeAdapter } from 'parse5';
 import { cssAddressRefused } from '../runner/guard.js';
 
@@ -57,27 +58,61 @@ function parseNotingHosts(html) {
   return { root: parse(html, { treeAdapter }), hosts };
 }
 
+// Templates that become shadow roots can nest as deep as the page does: a part names the hosts around it by one digest of the chain, built from
+// the chain's digest one level up, so a level costs one hash and not a copy of every host above it.
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+const within = (where, host) => sha256(JSON.stringify([where, host]));
+
+const digests = new WeakMap();
+const holds = (n) => n.childNodes !== undefined;
+/** A digest of an element's markup: its names, attributes and everything under it. Worked out from the deepest unread node up and remembered, so each node is hashed once. */
+function markupDigest(el) {
+  const stack = [el];
+  while (stack.length) {
+    const x = stack[stack.length - 1];
+    if (digests.has(x)) { stack.pop(); continue; }
+    const inner = x.content ? [...x.childNodes, x.content] : x.childNodes;
+    const before = stack.length;
+    for (const c of inner) if (holds(c) && !digests.has(c)) stack.push(c);
+    if (stack.length > before) continue;
+    stack.pop();
+    const body = inner.map((c) => (holds(c) ? digests.get(c) : [c.nodeName, c.value ?? c.data ?? '']));
+    digests.set(x, sha256(JSON.stringify([x.nodeName, x.namespaceURI ?? null, (x.attrs ?? []).map((a) => [a.namespace ?? '', a.name, a.value]), body])));
+  }
+  return digests.get(el);
+}
+// An element read whole is keyed by its markup. An HTML script or style holds only text and a link or meta nothing, but an SVG or MathML script
+// or style and an SVG set or animate may hold elements, and such parts may nest inside each other: those are keyed by the digest of their
+// markup, so a part is not copied again for every part around it. Their text is their own text children, which is what a browser reads of them.
+function whole(n) {
+  if (!n.childNodes.some(holds)) { const text = serializeOuter(n); return { key: text, text }; }
+  return { key: `digest ${markupDigest(n)}`, text: n.childNodes.map((c) => (c.nodeName === '#text' ? c.value : '')).join('') };
+}
+
 // Each part with its key and what it changes (script, style or links), decided from the element and the attribute, never read back from the key.
-// `where` is null outside templates, INERT inside any template without an open or closed shadowrootmode, else the host of each template around the part.
+// `where` is null outside templates, INERT inside any template without an open or closed shadowrootmode, else the digest of the hosts of the
+// templates around the part. The walk keeps its own stack, in document order, since a page may nest deeper than the call stack.
 function parts(html) {
   const out = [];
   const { root, hosts } = parseNotingHosts(html);
-  const visit = (n, where) => {
+  const stack = [[root, null]];
+  while (stack.length) {
+    const [n, where] = stack.pop();
     if (typeof n.tagName === 'string') {
-      if (ACTIVE_TAGS.has(n.tagName)) { const text = serializeOuter(n); out.push({ key: partKey(where, n.namespaceURI, text), text, kind: n.tagName }); }
-      else if (linksWhole(n)) { const text = serializeOuter(n); out.push({ key: partKey(where, n.namespaceURI, text), text, kind: 'links' }); }
+      if (ACTIVE_TAGS.has(n.tagName)) { const { key, text } = whole(n); out.push({ key: partKey(where, n.namespaceURI, key), text, kind: n.tagName }); }
+      else if (linksWhole(n)) { const { key, text } = whole(n); out.push({ key: partKey(where, n.namespaceURI, key), text, kind: 'links' }); }
       for (const a of n.attrs) {
         const handler = a.name.startsWith('on');
         if (ACTIVE_ATTRS.has(a.name) || handler || fetchesOn(n, a) || loadsThroughCss(n, a)) out.push({ key: partKey(where, n.namespaceURI, n.tagName, a.namespace ?? '', a.name, a.value), kind: handler || (n.tagName === 'script' && a.name === 'src') ? 'script' : 'links' });
       }
     }
-    for (const c of n.childNodes ?? []) visit(c, where);
     if (n.content) {
       const host = hosts.get(n);
-      visit(n.content, where === INERT || !host ? INERT : [...(where ?? []), host]);
+      stack.push([n.content, where === INERT || !host ? INERT : within(where, host)]);
     }
-  };
-  visit(root, null);
+    const kids = n.childNodes ?? [];
+    for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], where]);
+  }
   return out;
 }
 

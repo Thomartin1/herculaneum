@@ -35,6 +35,8 @@ const LOCK_TTL_MS = 30_000;
 const MAX_ITEMS = 6;
 /** Bump when the addressing rules change, so that stored documents get ids on newly addressable elements (once). */
 const ADDRESSING = '2';
+// A recorded revision replays as it was recorded: what a page holds was allowed when it was stored, so no limit of today refuses it.
+const replay = (state, ops) => applyOps(state, ops, { checkExpect: false, trusted: true, nesting: Infinity }).state;
 const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
 const mentionsOf = (body) => [...String(body).matchAll(/(?:^|[\s(])@([A-Za-z0-9_.-]+)/g)].map((m) => m[1]);
 
@@ -561,7 +563,7 @@ export class Engine {
     if (!row) return null;
     const kf = this.store.keyframeAtOrBefore(docId, rev);
     let st = { html: kf.html, meta: kf.meta, nextId: kf.nextId };
-    for (let r = kf.rev + 1; r <= rev; r++) st = applyOps(st, this.store.getRevision(docId, r).ops, { checkExpect: false, trusted: true }).state;
+    for (let r = kf.rev + 1; r <= rev; r++) st = replay(st, this.store.getRevision(docId, r).ops);
     if (sha256(st.html) !== row.htmlHash) throw new OpError('corrupt', `revision ${rev} does not replay to its recorded hash`);
     return st;
   }
@@ -590,7 +592,7 @@ export class Engine {
           if (kf.rev !== r.rev) problems.push({ kind: 'revision', rev: r.rev, message: 'missing keyframe' });
           st = { html: kf.html, meta: kf.meta, nextId: kf.nextId };
         } else {
-          st = applyOps(st, this.store.getRevision(docId, r.rev).ops, { checkExpect: false, trusted: true }).state;
+          st = replay(st, this.store.getRevision(docId, r.rev).ops);
         }
         if (sha256(st.html) !== r.htmlHash) problems.push({ kind: 'revision', rev: r.rev, message: 'replay does not match recorded hash' });
         if (r.keyframe) {

@@ -1,6 +1,7 @@
 // What the "Upload a page" route learns about a file before it becomes a document: whether it is an HTML file, its title,
 // and which resources it loads from outside. The viewer seals documents (FRAME_CSP in ui.js), so none of those resources run there.
 import { parse } from 'parse5';
+import { nodes, textIn } from './tree.js';
 
 const HTML_NAME = /\.html?$/i;
 const MAX_TITLE = 200;
@@ -47,19 +48,10 @@ const moduleUrls = (type, code) => {
 
 /** The text of the first element called `name` (a page's title element, or failing that its first h1), on one line, or null. */
 function firstText(root, name) {
-  let found = null;
-  (function walk(n) {
-    if (found !== null) return;
-    if (n.nodeName === name && n.namespaceURI === 'http://www.w3.org/1999/xhtml') {
-      const t = [];
-      (function gather(x) { for (const c of x.childNodes ?? []) { if (c.nodeName === '#text') t.push(c.value); else gather(c); } })(n);
-      found = t.join('').replace(/\s+/g, ' ').trim();
-      return;
-    }
-    for (const c of n.childNodes ?? []) walk(c);
-    if (n.content) walk(n.content);
-  })(root);
-  return found || null;
+  for (const n of nodes(root)) {
+    if (n.nodeName === name && n.namespaceURI === 'http://www.w3.org/1999/xhtml') return textIn(n).replace(/\s+/g, ' ').trim() || null;
+  }
+  return null;
 }
 
 /** { title, external: { script: [url], style: [url], image: [url], other: [url] }, more } for one page; `more` counts what the lists cut. */
@@ -74,7 +66,7 @@ export function inspect(html, filename) {
     seen.add(`${kind} ${u}`);
     if (external[kind].length < MAX_LISTED) external[kind].push(u); else more++;
   };
-  (function walk(n) {
+  for (const n of nodes(root)) {
     const tag = n.tagName;
     if (tag) {
       if (tag === 'script') {
@@ -97,9 +89,7 @@ export function inspect(html, filename) {
       const style = attr(n, 'style');
       if (style) for (const [k, u] of cssUrls(style)) add(k, u);
     }
-    for (const c of n.childNodes ?? []) walk(c);
-    if (n.content) walk(n.content);
-  })(root);
+  }
   const base = String(filename ?? '').replace(HTML_NAME, '').trim();
   return { title: (firstText(root, 'title') ?? firstText(root, 'h1') ?? (base || 'Untitled')).slice(0, MAX_TITLE), external, more };
 }

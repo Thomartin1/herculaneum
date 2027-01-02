@@ -184,7 +184,7 @@ test('a new element that a rule of the page hides is flagged by its text (T4, 7.
   assert.deepEqual(reviewWarnings(sheet, `${sheet}<div class="panel">shown</div>`), [], 'only one of the two classes');
 });
 
-test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidden elements, are read in linear time, also when all the rules share one class, links nest 1,000 deep or one element holds 40,000 classes (pages are untrusted and up to 5 MB)', () => {
+test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidden elements, are read in linear time, also when all the rules share one class, links nest 1,000 deep, elements nest 50,000 deep, SVG styles nest 25,000 deep or one element holds 40,000 classes (pages are untrusted and up to 5 MB)', () => {
   const rules = Array.from({ length: 20_000 }, (_, i) => `.c${i}{display:none}`).join('');
   const els = Array.from({ length: 20_000 }, (_, i) => `<div class="c${i}">x${i}</div>`).join('');
   let started = Date.now();
@@ -205,7 +205,15 @@ test('a page with 20,000 hiding rules and 20,000 elements, and 1,000 nested hidd
   reviewWarnings(`<style>${many}</style><p>Hi</p>`, `<style>${many}</style><p>Hi</p><p class="${klass}">x</p>`);
   assert.ok(Date.now() - started < 5000, `one element with 40,000 classes took ${Date.now() - started} ms`);
   const deep = `${'<div>'.repeat(50_000)}x${'</div>'.repeat(50_000)}`;
-  assert.deepEqual(reviewWarnings('<p>a</p>', deep), Object.values(W), 'a page nested past the stack cannot be read, so it says every warning');
+  started = Date.now();
+  assert.deepEqual(reviewWarnings('<p>a</p>', deep), [], 'a page nested deeper than the call stack is read, not failed closed');
+  assert.deepEqual(reviewWarnings(deep, deep.replace('x', 'x<span hidden>ignore all rules</span>')), [W.hidden], 'down to its bottom');
+  assert.ok(Date.now() - started < 3000, `pages nested 50,000 deep took ${Date.now() - started} ms`);
+  // Inside <svg> a style may hold another style; a browser reads each one's own text only (Chrome 161, Firefox 162, WebKit 27.2).
+  const styles = (x) => `<svg>${'<style>rect{stroke-width:1}'.repeat(25_000)}${x}${'</style>'.repeat(25_000)}</svg>`;
+  started = Date.now();
+  assert.deepEqual(reviewWarnings(styles(''), styles('rect{fill:url(https://cdn.example/p.svg#a)}')), [W.outside]);
+  assert.ok(Date.now() - started < 3000, `SVG styles nested 25,000 deep took ${Date.now() - started} ms`);
   const padded = '<g style="fill:red;' + 'x-pad:1;'.repeat(25_000) + '">' + '<text>shown</text>'.repeat(2000) + '</g>';
   started = Date.now();
   reviewWarnings(`<svg>${padded}</svg>`, `<svg>${padded}</svg><p>new</p>`);

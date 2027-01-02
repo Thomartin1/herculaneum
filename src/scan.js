@@ -1,11 +1,13 @@
 // What a proposal adds that a reader of the review should look at twice (design 7.3), read from the page before and after, never from the model's words.
 // `refusals` are what the validator turns away; `reviewWarnings` are what the review shows beside the Changes line. Both compare the two versions:
 // a thing the page already had is not news, only a kind of thing the edit adds more of.
-// Every pattern is linear in the text it reads: a page is untrusted text of up to 5 MB and the server has one thread.
+// Every pattern is linear in the text it reads: a page is untrusted text of up to 5 MB and the server has one thread. No walk recurses: a page may
+// nest deeper than the call stack, so each keeps its own stack (tree.js).
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import { NAMED } from './colour-names.js';
 import { docBackground } from './docbg.js';
+import { nodes, textIn } from './tree.js';
 
 const MAX_SCRIPT = 2_000_000;
 const REFUSED_ELEMENTS = ['script', 'iframe', 'object', 'embed', 'base', 'form', 'link'];
@@ -61,10 +63,20 @@ const decoded = (s) => s
   .replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
 
 const blank = new WeakMap();
-/** Whether an element holds any text beyond whitespace; remembered per node, so nested elements are read once each. */
+/** Whether an element holds any text beyond whitespace; remembered per node and worked out from the deepest unread element up, so each node is read once. */
 const hasText = (n) => {
   if (n.nodeName === '#text') return n.value.trim() !== '';
-  if (!blank.has(n)) blank.set(n, (n.childNodes ?? []).some(hasText));
+  const stack = [n];
+  while (stack.length) {
+    const x = stack[stack.length - 1];
+    if (blank.has(x)) { stack.pop(); continue; }
+    const kids = x.childNodes ?? [];
+    const before = stack.length;
+    for (const c of kids) if (c.nodeName !== '#text' && !blank.has(c)) stack.push(c);
+    if (stack.length > before) continue;
+    stack.pop();
+    blank.set(x, kids.some((c) => (c.nodeName === '#text' ? c.value.trim() !== '' : blank.get(c))));
+  }
   return blank.get(n);
 };
 // Elements whose text is drawn in reading order; a link's start is read only through these, and any other element holding text makes the link's words unclear.
@@ -92,23 +104,33 @@ const reorders = (el, full) => (el.tagName === 'bdo' && el.attrs?.some((a) => a.
   || !!el.attrs?.some((a) => (a.name === 'style' && movesText(a.value, full)) || (full && el.namespaceURI === SVG_NS && (el.tagName === 'text' || el.tagName === 'tspan') && SVG_PLACED.has(a.name)));
 const starts = new WeakMap();
 /** A link's first 300 characters as a browser shows them, and whether an element that may change what is drawn sits in them: whitespace collapsed, blank text and elements skipped, so padding cannot push a shown address out of view. Remembered per node, so nested links read each node once. */
-function textStart(n, max = 300) {
-  if (starts.has(n)) return starts.get(n);
-  let text = '', unclear = false;
-  for (const c of n.childNodes ?? []) {
-    if (text.length >= max) break;
-    if (c.nodeName === '#text') { if (c.value.trim() !== '') text += c.value.replace(/\s+/g, ' '); continue; }
-    if ((c.namespaceURI === SVG_NS && TOOLTIP.has(c.tagName)) || !hasText(c)) continue;
-    if (!DRAWN.has(c.tagName) || reorders(c, true)) { unclear = true; continue; }
-    const inner = textStart(c, max);
-    text += inner.text;
-    unclear ||= inner.unclear;
+function textStart(root, max = 300) {
+  if (starts.has(root)) return starts.get(root);
+  // One frame per element still being read; a drawn child not yet read is read first, then its parent goes on from that same child.
+  const frames = [{ n: root, i: 0, text: '', unclear: false }];
+  for (;;) {
+    const f = frames[frames.length - 1];
+    const kids = f.n.childNodes ?? [];
+    let unread = null;
+    for (; f.i < kids.length && f.text.length < max; f.i++) {
+      const c = kids[f.i];
+      if (c.nodeName === '#text') { if (c.value.trim() !== '') f.text += c.value.replace(/\s+/g, ' '); continue; }
+      if ((c.namespaceURI === SVG_NS && TOOLTIP.has(c.tagName)) || !hasText(c)) continue;
+      if (!DRAWN.has(c.tagName) || reorders(c, true)) { f.unclear = true; continue; }
+      const inner = starts.get(c);
+      if (!inner) { unread = c; break; }
+      f.text += inner.text;
+      f.unclear ||= inner.unclear;
+    }
+    if (unread) { frames.push({ n: unread, i: 0, text: '', unclear: false }); continue; }
+    const r = { text: f.text.slice(0, max), unclear: f.unclear };
+    starts.set(f.n, r);
+    frames.pop();
+    if (!frames.length) return r;
   }
-  const r = { text: text.slice(0, max), unclear };
-  starts.set(n, r);
-  return r;
 }
-const textOf = (n) => (n.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value : textOf(c))).join('');
+/** The text a browser runs as a script or reads as a style sheet: the element's own text children. An SVG script or style may hold elements, whose text is not part of it. */
+const ownText = (n) => (n.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value : '')).join('');
 
 function toRgb(value) {
   const v = String(value).trim().toLowerCase().replace(/\s*!important$/, '');
@@ -181,9 +203,9 @@ function hidingSelectors(tree) {
       if (ids.length) put(byId, ids[0], rule); else if (classes.length) put(byClass, classes[0], rule); else if (tag) put(byTag, tag, rule); else any.push(rule);
     }
   };
-  const visit = (n) => {
+  for (const n of nodes(tree)) {
     if (n.tagName === 'style') {
-      const css = cssPlain(textOf(n));
+      const css = cssPlain(ownText(n));
       const headers = [], starts = [];
       let from = 0, printDepth = 0;
       for (const m of css.matchAll(/[{};]/g)) {
@@ -198,10 +220,7 @@ function hidingSelectors(tree) {
         }
       }
     }
-    for (const c of n.childNodes ?? []) visit(c);
-    if (n.content) visit(n.content);
-  };
-  visit(tree);
+  }
   let checks = 0;
   const fits = (r, name, attrs, classes) => { checks++; return (!r.tag || r.tag === name) && r.classes.every((c) => classes.has(c)) && r.ids.every((i) => attrs.id === i); };
   return {
@@ -250,17 +269,20 @@ function findings(html) {
   // What an element the page hides says is keyed by the text itself, so words added inside something already hidden are news.
   // Only the outermost hidden element is keyed: its text already holds the text of the hidden elements inside it.
   let hiddenNow = false;
-  const hiddenText = (el) => { const t = textOf(el.content ?? el).trim(); if (t) add('hidden', `hidden text ${createHash('sha1').update(t).digest('hex')}`); };
+  const hiddenText = (el) => { const t = textIn(el.content ?? el).trim(); if (t) add('hidden', `hidden text ${createHash('sha1').update(t).digest('hex')}`); };
   const hiding = hidingSelectors(tree);
-  const visit = (n, inHidden = false, moved = false, paint = NO_PAINT) => {
-    let hid = inHidden;
+  // In document order with a template's content after its element's children; each entry carries what its ancestors pass down.
+  const stack = [[tree, false, false, NO_PAINT]];
+  while (stack.length) {
+    const [n, inHidden, movedAbove, paintAbove] = stack.pop();
+    let moved = movedAbove, paint = paintAbove, hid = inHidden;
     if (typeof n.tagName === 'string' && reorders(n, false)) moved = true;
     if (n.namespaceURI === SVG_NS && n.attrs) paint = paintWith(paint, n);
     if (typeof n.tagName === 'string') {
       hiddenNow = false;
       const attrs = Object.fromEntries(n.attrs.map((a) => [a.name, a.value]));
-      if (n.tagName === 'script') scanScript(textOf(n));
-      if (n.tagName === 'style') scanStyle(textOf(n), null);
+      if (n.tagName === 'script') scanScript(ownText(n));
+      if (n.tagName === 'style') scanStyle(ownText(n), null);
       if (n.tagName === 'meta' && /^refresh$/i.test(attrs['http-equiv'] ?? '')) add('moves', 'meta refresh');
       if (/^_(top|parent)$/i.test(attrs.target ?? '')) add('moves', `target ${attrs.target.toLowerCase()}`);
       for (const a of n.attrs) {
@@ -292,10 +314,10 @@ function findings(html) {
     } else if (n.nodeName === '#text') {
       for (const m of hiddenIn(n.value)) add('hidden', `zero-width ${m.codePointAt(0).toString(16)}`);
     }
-    for (const c of n.childNodes ?? []) visit(c, hid, moved, paint);
-    if (n.content) visit(n.content, hid, moved, paint);
-  };
-  visit(tree);
+    if (n.content) stack.push([n.content, hid, moved, paint]);
+    const kids = n.childNodes ?? [];
+    for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], hid, moved, paint]);
+  }
   return out;
 }
 
@@ -308,15 +330,9 @@ function more(xs, ys) {
 
 /** The server's warnings for what `after` adds to `before`, in the order of WARNINGS, each once. */
 export function reviewWarnings(before, after) {
-  try {
-    const added = more(findings(after), findings(before));
-    const kinds = new Set(added.map((f) => f.slice(0, f.indexOf(':'))));
-    return Object.keys(WARNINGS).filter((k) => kinds.has(k)).map((k) => WARNINGS[k]);
-  } catch (e) {
-    // A page nested past the stack cannot be read, so it says every warning: silence would read as safe.
-    if (e instanceof RangeError) return Object.values(WARNINGS);
-    throw e;
-  }
+  const added = more(findings(after), findings(before));
+  const kinds = new Set(added.map((f) => f.slice(0, f.indexOf(':'))));
+  return Object.keys(WARNINGS).filter((k) => kinds.has(k)).map((k) => WARNINGS[k]);
 }
 
 /** The entries of a value list (`;` separated, as an SVG animation's values are) or the value itself. */
@@ -328,7 +344,7 @@ const entriesOf = (v) => String(v).split(';');
  */
 function refusable(html) {
   const out = [];
-  const visit = (n) => {
+  for (const n of nodes(parse(html))) {
     if (typeof n.tagName === 'string') {
       const attrs = Object.fromEntries(n.attrs.map((a) => [a.name, a.value]));
       const shape = KEY_ATTRS.filter((k) => attrs[k] !== undefined).map((k) => `${k}=${attrs[k]}`).join(' ');
@@ -339,12 +355,9 @@ function refusable(html) {
         else if (a.name !== 'style' && !a.name.startsWith('on') && (SCRIPT_VALUED[n.tagName]?.includes(a.name) ? entriesOf(a.value) : [a.value]).some(isScriptUrl)) out.push({ key: `address:${a.name}|${plainUrl(a.value)}` });
         else if (a.name === 'style' && /url\(\s*['"]?\s*(javascript|vbscript):/i.test(plainUrl(cssPlain(a.value)))) out.push({ key: `address:style|${plainUrl(cssPlain(a.value))}` });
       }
-      if (n.tagName === 'style' && /url\(\s*['"]?\s*(javascript|vbscript):/i.test(plainUrl(cssPlain(textOf(n))))) out.push({ key: `address:style|${plainUrl(cssPlain(textOf(n)))}` });
+      if (n.tagName === 'style' && /url\(\s*['"]?\s*(javascript|vbscript):/i.test(plainUrl(cssPlain(ownText(n))))) out.push({ key: `address:style|${plainUrl(cssPlain(ownText(n)))}` });
     }
-    for (const c of n.childNodes ?? []) visit(c);
-    if (n.content) visit(n.content);
-  };
-  visit(parse(html));
+  }
   return out;
 }
 
@@ -371,8 +384,7 @@ export function refusal(before, after, { allowScript = false } = {}) {
 
 const scriptElements = (html) => {
   let n = 0;
-  const visit = (node) => { if (node.tagName === 'script') n++; for (const c of node.childNodes ?? []) visit(c); if (node.content) visit(node.content); };
-  visit(parse(html));
+  for (const node of nodes(parse(html))) if (node.tagName === 'script') n++;
   return n;
 };
 

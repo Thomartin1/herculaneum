@@ -22,7 +22,8 @@
 import { createHash } from 'node:crypto';
 import {
   ID_ATTR, getAttr, setAttr, removeAttr, parseDoc, pageText, serializeDoc, outerHtml, innerHtml, parseSnippet, indexBlocks,
-  blockAncestors, blocksIn, isLeaf, stripIds, assignIds, walk, isBlock, isPart, isOpaqueNode, VOID_TAGS, textOf,
+  blockAncestors, blocksIn, isLeaf, stripIds, assignIds, walk, isBlock, isPart, isOpaqueNode, VOID_TAGS, textOf, MAX_NESTING, nestingOf,
+  pageNesting,
 } from './blocks.js';
 
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
@@ -34,6 +35,17 @@ export class OpError extends Error {
     this.code = code; // 'stale' | 'missing' | 'invalid' | 'noop'
     Object.assign(this, extra);
   }
+}
+
+/**
+ * Refuse a page whose elements nest deeper than `limit` (see MAX_NESTING). A page stored deeper before the limit existed may be edited
+ * as long as the edit nests nothing deeper than the page already does, so its limit is its own depth.
+ */
+function refuseDeeper(level, limit) {
+  if (level <= limit) return;
+  throw new OpError('invalid', limit > MAX_NESTING
+    ? `this change nests elements ${level} levels deep, deeper than the page already does (${limit})`
+    : `this page nests elements ${level} levels deep; a page may nest them at most ${MAX_NESTING} levels deep, as deep as browsers build them`);
 }
 
 export const OP_KINDS = new Set(['replace', 'patch', 'attr', 'insert', 'delete', 'move', 'split', 'merge', 'transform', 'rewrite']);
@@ -153,11 +165,13 @@ function jaccard(a, b) {
 }
 
 /** Replace a whole document while keeping ids: match new blocks to old ones by id, text, similarity, then children. */
-function applyRewrite(state, op, { checkExpect }) {
+function applyRewrite(state, op, { checkExpect, nesting }) {
   if (checkExpect && op.expect !== undefined && op.expect !== sha256(state.html)) {
     throw new OpError('stale', 'the document changed since this rewrite was written');
   }
   const oldDoc = parseDoc(state.html);
+  const nd = op.doctype === 'whole' ? parseDoc(pageText(op.html)) : parseDoc(op.html, { wholeDoctype: false });
+  if (nesting !== Infinity) refuseDeeper(pageNesting(nd), Math.max(nesting, pageNesting(oldDoc)));
   const oldBlocks = blocksIn(oldDoc.root);
   const oldIndex = indexBlocks(oldDoc.root);
   const oldOuter = new Map(oldBlocks.map((n) => [idOf(n), outerHtml(n)]));
@@ -166,7 +180,6 @@ function applyRewrite(state, op, { checkExpect }) {
   const oldPos = new Map(oldBlocks.map((n, i) => [idOf(n), i]));
   const attrKey = (n) => JSON.stringify(n.attrs.filter((a) => a.name !== ID_ATTR).map((a) => [a.name, a.value]).sort());
 
-  const nd = op.doctype === 'whole' ? parseDoc(pageText(op.html)) : parseDoc(op.html, { wholeDoctype: false });
   const newBlocks = blocksIn(nd.root);
   const claimed = new Set();
   const match = new Map(); // new node -> { id, how }
@@ -251,11 +264,20 @@ function applyRewrite(state, op, { checkExpect }) {
 /**
  * state: { html, meta: {id:{v,sv,f}}, nextId }
  * Returns { state, changes, lineage }. Throws OpError and leaves `state` untouched.
+ * `nesting` is how deep the result's elements may nest; replaying a recorded revision passes Infinity, since what was stored stays.
  */
-export function applyOps(state, ops, { checkExpect = true, trusted = false } = {}) {
+export function applyOps(state, ops, { checkExpect = true, trusted = false, nesting = MAX_NESTING } = {}) {
   validateShape(ops, { trusted });
-  if (ops[0].op === 'rewrite') return applyRewrite(state, ops[0], { checkExpect });
+  if (ops[0].op === 'rewrite') return applyRewrite(state, ops[0], { checkExpect, nesting });
   const doc = parseDoc(state.html);
+  const limit = nesting === Infinity ? Infinity : Math.max(nesting, pageNesting(doc));
+  // Html an op brings in is measured as soon as it is parsed, before the block walks below read it.
+  const levelOf = (node) => { let l = doc.full ? 0 : 2; for (let p = node; p; p = p.parentNode) if (p.tagName) l++; return l; };
+  const parseIn = (html, parent) => {
+    const frag = parseSnippet(html, parent);
+    if (limit !== Infinity) refuseDeeper(nestingOf(frag, levelOf(parent)), limit);
+    return frag;
+  };
   let index = indexBlocks(doc.root);
   const base = cloneMeta(state.meta); // expectations always refer to the base state
   const meta = cloneMeta(state.meta);
@@ -277,7 +299,7 @@ export function applyOps(state, ops, { checkExpect = true, trusted = false } = {
   const bumpText = (node) => { const m = meta[idOf(node)]; m.v += 1; m.sv += 1; bumpUp(node.parentNode); };
   const reindex = () => { index = indexBlocks(doc.root); };
   const inlineOnly = (node, html, what) => {
-    const frag = parseSnippet(html, node);
+    const frag = parseIn(html, node);
     if (!isOpaqueNode(node) && blocksIn(frag).length) throw new OpError('invalid', `${what} html may not contain block elements; use insert`, { blockId: idOf(node) });
     node.childNodes = frag.childNodes;
     for (const c of node.childNodes) c.parentNode = node;
@@ -338,7 +360,7 @@ export function applyOps(state, ops, { checkExpect = true, trusted = false } = {
       changes.push({ op: 'delete', block: op.block, before, after: null, removed: gone, removedMeta, ...pos });
     } else if (op.op === 'insert') {
       const { parent, pos } = locate(op);
-      const frag = parseSnippet(op.html, parent);
+      const frag = parseIn(op.html, parent);
       const kept = [];
       if (op.keepIds && trusted) {
         for (const b of blocksIn(frag)) {
@@ -387,7 +409,7 @@ export function applyOps(state, ops, { checkExpect = true, trusted = false } = {
       let at = parent.childNodes.indexOf(node);
       const created = [];
       for (const part of op.html.slice(1)) {
-        const frag = parseSnippet(elementHtml(node, part), parent);
+        const frag = parseIn(elementHtml(node, part), parent);
         const el = frag.childNodes.find((c) => c.tagName === node.tagName);
         if (!el || blocksIn(el).length > 0 && !isLeaf(el)) throw new OpError('invalid', 'split parts must be inline html', { blockId: op.block });
         stripIds(el);
@@ -445,6 +467,7 @@ export function applyOps(state, ops, { checkExpect = true, trusted = false } = {
       }
     }
   }
+  if (limit !== Infinity) refuseDeeper(pageNesting(doc), limit);
   return { state: { html: serializeDoc(doc), meta, nextId }, changes, lineage };
 }
 
@@ -516,9 +539,10 @@ export function opBlocks(op) {
   return [op.block, op.after, op.appendTo, op.prependTo, ...(op.absorb ?? []), ...(op.scope?.blocks ?? []), op.scope?.within].filter(Boolean);
 }
 
-/** Initial state for a freshly ingested HTML string. */
-export function ingest(html) {
+/** Initial state for a freshly ingested HTML string. `nesting` is how deep its elements may nest: Infinity for a page already stored. */
+export function ingest(html, { nesting = MAX_NESTING } = {}) {
   const doc = parseDoc(pageText(html));
+  refuseDeeper(pageNesting(doc), nesting);
   const { assigned, nextId } = assignIds(doc.root, 1);
   const meta = {};
   for (const id of indexBlocks(doc.root).keys()) meta[id] = { v: 1, sv: 1, f: 1 };

@@ -627,7 +627,8 @@ export function createHandler({ engine, auth, settings = serverSettings({}), tem
         if (agent && !alone(d)) return proposed(engine.propose({ docId: d.id, author: user, intent: `New version pushed by ${agent}`, ops: [{ op: 'rewrite', html: b.html }] }));
         return reply(engine.directEdit({ docId: d.id, user, ops: [{ op: 'rewrite', html: b.html }], baseRev: b.baseRev ?? null }));
       }
-      if (req.method === 'POST' && sub === 'delete') { const b = await readBody(req); return reply(engine.deleteDoc(d.id, user, { title: b.title })); }
+      // Deleting a page is a person's act, made in the browser: no token of any kind, no Authorization header and no local key (decision 0028 item 6).
+      if (req.method === 'POST' && sub === 'delete') { if (terminal || agent) return inBrowser(d.id); const b = await readBody(req); return reply(engine.deleteDoc(d.id, user, { title: b.title })); }
       if (req.method === 'POST' && sub === 'restore') { const b = await readBody(req); return reply(engine.restoreRevision(d.id, Number(b.rev), user)); }
       if (req.method === 'POST' && sub === 'revert') { const b = await readBody(req); return reply(engine.revertRevision(d.id, Number(b.rev), user, { apply: !!b.apply })); }
       if (req.method === 'POST' && sub === 'comments' && !a3) {

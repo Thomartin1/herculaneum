@@ -776,6 +776,9 @@ export class Engine {
     this._audit(doc.id, user, 'comment.address', { id: root.id, proposal: p.id, rev, agent: root.addressed.agent });
   }
 
+  /** Whether a proposal of this kind may hold these ops on this page, by the kind rules and the page's own. */
+  kindAllows(docId, kind, ops) { return !this._kindViolation(this._doc(docId), kind, ops); }
+
   _kindViolation(doc, kind, ops) {
     const allowed = kind && ({ ...KIND_RULES, ...(doc.policy.kindRules ?? {}) })[kind];
     if (allowed && !ops.every((o) => allowed.includes(o.op))) return `a "${kind}" proposal may only contain ${allowed.join(', ')} ops`;

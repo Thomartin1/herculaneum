@@ -62,6 +62,16 @@ export function editClass(triages, page) {
   return small ? 'typo' : 'restyle';
 }
 
+/**
+ * The answer with the kind taken off every revision whose ops that kind does not allow. A kind is the editor's own label and only narrows what
+ * a proposal may hold, and which proposals may ever apply on their own, so dropping it widens nothing; left on, the engine refuses the whole
+ * answer for the label alone (the editor labels a figure insert "restyle").
+ */
+function fitKinds(engine, docId, answer) {
+  const revisions = answer.revisions.map((rev) => (!rev.kind || engine.kindAllows(docId, rev.kind, rev.items.flatMap((it) => it.ops)) ? rev : { ...rev, kind: null }));
+  return { ...answer, revisions };
+}
+
 const ledgerStep = (h, { docId, jobId, thread, step, outcome, verdict = null }) => h.ledger.trace({ at: h.now(), docId, jobId, item: thread, step, verdict, outcome });
 
 export class Pipeline {
@@ -249,7 +259,7 @@ export class Pipeline {
             return { ...sub, asks: new Map([...(sub.asks ?? []), ...f.asks]) };
           }
           if (!f.ok) v = { ok: false, error: f.error };
-          else { answer = f.answer; rendered = new Set(f.drawn.map((d) => d.html)); }
+          else { answer = fitKinds(this.engine, job.docId, f.answer); rendered = new Set(f.drawn.map((d) => d.html)); }
         }
         v ??= await validateEditorAnswer({ engine: this.engine, docId: job.docId, answer, threads, requests, rendered, scriptThreads: items.filter((i) => i.triage.needsScript).map((i) => i.threadId) });
         h.ledger.settleTrace(res.traceId, { verdict: v.ok ? 'valid' : `refused: ${v.error}`.slice(0, 300) });

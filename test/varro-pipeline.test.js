@@ -17,6 +17,7 @@ test('a clear request becomes a proposal for review: nothing on the page changes
   const [p] = v.engine.listProposals(v.doc.id);
   assert.equal(p.author, 'varro');
   assert.equal(p.requester, 'bob');
+  assert.equal(p.kind, 'typo');
   assert.equal(p.status, 'open');
   assert.equal(v.engine.doc(v.doc.id).html, before);
   assert.match(v.said(r.comment.id)[0], /Proposed as p1, for review\. Nothing has changed on the page yet\./);

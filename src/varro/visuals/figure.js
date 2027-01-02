@@ -28,6 +28,14 @@ export function describe(spec) {
   return `${name} titled ${spec.title}. ${rows.length} value${rows.length === 1 ? '' : 's'} in ${spec.series.length} series.${ext}${total}${derived}${steps}`;
 }
 
+/** The three rules that hide the pause control's own parts: the checkbox, and the label that is not showing. changes.js leaves exactly these out of the hidden-text reading. */
+export const pauseRules = (ref) => {
+  const S = `figure[data-herc-visual="${ref}"]`;
+  return [`${S} .hv-pausebox{opacity:0;width:1px;height:1px;margin:0}`, `${S} .hv-pausebox:not(:checked) ~ .hv-pause .hv-on{display:none}`, `${S} .hv-pausebox:checked ~ .hv-pause .hv-off{display:none}`];
+};
+/** The pause control of an animated figure, its ids starting with `prefix`. */
+export const pauseControl = (prefix) => `<input type="checkbox" class="hv-pausebox" id="${prefix}pause"><label class="hv-pause" for="${prefix}pause"><span class="hv-off">Pause</span><span class="hv-on">Paused: press to play</span></label>`;
+
 /** The stylesheet, every rule scoped to the figure. Motion exists only inside the no-preference query, so the resting figure shows its final state. */
 export function stylesheet(ref, spec, theme, width) {
   const S = `figure[data-herc-visual="${ref}"]`;
@@ -37,11 +45,11 @@ export function stylesheet(ref, spec, theme, width) {
   rule(S, `margin:1.5em 0;padding:${theme.panel ? '12px' : '0'};${theme.panel ? `background:${theme.bg};border-radius:6px;` : ''}color:${theme.ink};${mono}`);
   rule(`${S} svg`, `display:block;width:100%;max-width:${Math.ceil(width)}px;height:auto;margin:0 auto`);
   rule(`${S} figcaption`, `margin-top:.5em;color:${theme.ink};${mono}`);
-  rule(`${S} .hv-pausebox`, 'opacity:0;width:1px;height:1px;margin:0');
+  css.push(pauseRules(ref)[0]);
   rule(`${S} .hv-pause`, `display:inline-block;margin:.5em 4px;padding:.25em .7em;border:1px solid ${theme.muted};border-radius:4px;color:${theme.ink};cursor:pointer;${mono}`);
   rule(`${S} .hv-pausebox:focus-visible ~ .hv-pause`, `outline:2px solid ${theme.edge};outline-offset:2px`);
-  rule(`${S} .hv-pausebox:not(:checked) ~ .hv-pause .hv-on`, 'display:none');
-  rule(`${S} .hv-pausebox:checked ~ .hv-pause .hv-off`, 'display:none');
+  css.push(pauseRules(ref)[1]);
+  css.push(pauseRules(ref)[2]);
   rule(`${S} .hv-steps`, `margin:.5em 0 0 1.4em;padding:0;color:${theme.ink};${mono}`);
   rule(`${S} details`, `margin:.6em 4px 4px;color:${theme.ink};${mono}`);
   rule(`${S} table`, `border-collapse:collapse;margin-top:.4em;color:${theme.ink};${mono}`);
@@ -106,7 +114,7 @@ export async function drawFigure({ ref, spec, page, renderer = render }) {
   svg.childNodes.unshift(...head.childNodes.map((c) => Object.assign(c, { parentNode: svg })));
   const cap = spec.title;
   const steps = spec.steps ? `<ol class="hv-steps">${spec.steps.map((s) => `<li>${esc(s.caption)}</li>`).join('')}</ol>` : '';
-  const pause = spec.steps ? `<input type="checkbox" class="hv-pausebox" id="${prefix}pause"><label class="hv-pause" for="${prefix}pause"><span class="hv-off">Pause</span><span class="hv-on">Paused: press to play</span></label>` : '';
+  const pause = spec.steps ? pauseControl(prefix) : '';
   const text = spec.family === 'chart' ? tableHtml(tableOf(spec)) : `<ul>${outlineOf(spec).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
   const json = JSON.stringify(spec);
   const html = `<figure class="hv" style="contain:paint" data-herc-visual="${ref}" data-herc-kind="${spec.kind}" data-herc-spec="${esc(json)}"><style>${stylesheet(ref, spec, theme, Math.min(vw, 720))}</style>${pause}${serializeOuter(svg)}<figcaption>${esc(cap)}</figcaption>${steps}<details><summary>${spec.family === 'chart' ? 'Data table' : 'As text'}</summary>${text}</details></figure>`;

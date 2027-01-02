@@ -21,6 +21,7 @@ import { inverseOps, withAlt, withoutAlt } from './revert.js';
 import { parseDoc, serializeDoc, assignIds, indexBlocks, walk, textOf, getAttr } from './blocks.js';
 import { touchesActive, activeChanges } from './active.js';
 import { visualChanges } from './varro/visuals/changes.js';
+import { reviewWarnings, refusal, scriptCount, REFUSAL_START } from './scan.js';
 import { PUBLIC_ERROR_REPLY } from './varro/provider.js';
 import { VARRO_ID, isVarroName, varroAllowed } from './varro/switch.js';
 
@@ -679,8 +680,8 @@ export class Engine {
       const bad = this._kindViolation(doc, kind, ops);
       if (bad) return { ok: false, message: bad };
       const p = { ops: withExpectations(ops, doc), items: shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length })) };
-      const broken = this._combinationsApply(doc, p, this._withOps(p));
-      return broken ? { ok: false, message: broken } : { ok: true, before: doc.html, after: this._apply(doc, p, p.ops, { checkExpect: false }).state.html };
+      const broken = this._combinationsApply(doc, p, this._withOps(p), { guard: true });
+      return broken ? { ok: false, refused: broken.startsWith(REFUSAL_START), message: broken } : { ok: true, before: doc.html, after: this._apply(doc, p, p.ops, { checkExpect: false }).state.html };
     } catch (e) {
       if (e instanceof OpError) return { ok: false, message: e.message };
       throw e;
@@ -709,10 +710,19 @@ export class Engine {
   }
 
   /** Every non-empty combination of items must apply to the page, so that a reviewer can tick any of them alone. */
-  _combinationsApply(doc, p, items) {
+  _combinationsApply(doc, p, items, { guard = false } = {}) {
+    // A script element no item adds alone can still appear from two halves (a style part closed by one and reopened by the other), so each combination may hold no more than its items add alone.
+    const base = guard ? scriptCount(doc.html) : 0;
+    const alone = guard ? items.map((it) => { try { return Math.max(0, scriptCount(this._apply(doc, p, it.ops).state.html) - base); } catch (e) { if (e instanceof OpError) return 0; throw e; } }) : [];
     for (let mask = 1; mask < 1 << items.length; mask++) {
       const ops = items.flatMap((it, i) => (mask & (1 << i) ? it.ops : []));
-      try { this._apply(doc, p, ops); } catch (e) {
+      try {
+        const r = this._apply(doc, p, ops);
+        // Items that are each clean can compose into code (two halves of one address). A script element an item adds alone is left to the validator, which knows which request asked for one.
+        const refused = guard && (refusal(doc.html, r.state.html, { allowScript: true })
+          || (scriptCount(r.state.html) > base + alone.reduce((n, a, i) => n + (mask & (1 << i) ? a : 0), 0) ? `${REFUSAL_START} a <script> element that no item adds on its own; a proposal may not add one unless the request asked for a script in words` : null));
+        if (refused) return refused;
+      } catch (e) {
         if (!(e instanceof OpError)) throw e;
         const names = items.map((it, i) => (mask & (1 << i) ? it.title : null)).filter(Boolean);
         return `${names.length === 1 ? `the item "${names[0]}" does not apply on its own` : `the items ${names.map((x) => `"${x}"`).join(' and ')} do not apply together`} (${e.message}): edits that need each other belong in one item`;
@@ -809,7 +819,7 @@ export class Engine {
     if (shaped) {
       p.unit = unit.trim();
       p.items = shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length }));
-      const broken = this._combinationsApply(doc, p, this._withOps(p));
+      const broken = this._combinationsApply(doc, p, this._withOps(p), { guard: author === VARRO_ID });
       if (broken) return { ok: false, reason: 'invalid', message: broken };
     } else if (threadId) {
       const clash = this._threadClash(docId, [threadId]);
@@ -864,7 +874,7 @@ export class Engine {
     const next = withExpectations(ops, doc);
     const nextItems = shaped && shaped.map((i) => ({ threadId: i.threadId, title: i.title, summary: i.summary, n: i.ops.length }));
     if (shaped) {
-      const broken = this._combinationsApply(doc, { ...p, ops: next, items: nextItems }, this._withOps({ ...p, ops: next, items: nextItems }));
+      const broken = this._combinationsApply(doc, { ...p, ops: next, items: nextItems }, this._withOps({ ...p, ops: next, items: nextItems }), { guard: p.author === VARRO_ID });
       if (broken) return { ok: false, reason: 'invalid', message: broken };
     }
     this._tx(() => {
@@ -985,7 +995,7 @@ export class Engine {
         const kinds = activeChanges(visuals.before, visuals.after);
         const where = this._where(doc.html, r.state.html, r.changes);
         const labels = [...visuals.added, kinds.colours && 'page colours', kinds.styles && 'page styles', kinds.script && 'the page’s script', kinds.links && 'links'].filter(Boolean);
-        const warn = [kinds.script && 'This changes the page’s script, which runs for everyone who opens it.', kinds.links && 'This changes where the page links to or loads from.'].filter(Boolean);
+        const warn = [kinds.script && 'This changes the page’s script, which runs for everyone who opens it.', kinds.links && 'This changes where the page links to or loads from.', ...reviewWarnings(visuals.scanBefore, visuals.scanAfter)].filter(Boolean);
         return { ...view, clean: true, changes: [where, ...labels].filter(Boolean).join(' · ') || 'the page', warn };
       } catch (e) {
         if (!(e instanceof OpError)) throw e;
@@ -1234,7 +1244,7 @@ export class Engine {
       if (!clean) continue; // head moved while we were thinking: go again on the new head
       if (nextItems) {
         const trial = { ...p, ops, items: nextItems };
-        const broken = this._combinationsApply(doc, trial, this._withOps(trial));
+        const broken = this._combinationsApply(doc, trial, this._withOps(trial), { guard: p.author === VARRO_ID });
         if (broken) { p.refreshError = broken; this._saveProposal(p); return { ok: false, reason: 'regenerator-invalid', message: broken }; }
       }
       this._tx(() => {

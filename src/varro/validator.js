@@ -7,6 +7,7 @@ import { EDITOR, issuesOf } from './schemas.js';
 import { loadProblem } from './loadcheck.js';
 import { figuresIn, strayProblem } from './visuals/guard.js';
 import { figureChangeProblem, htmlTexts, rawSyntaxProblem } from './visuals/index.js';
+import { refusal } from '../scan.js';
 
 const PLACEHOLDER = /\[(image|file|visual [a-z-]+) \d+ KB[\],]/;
 export const LIMITS = { opsPerAnswer: 50, htmlPerOp: 20_000, bytesInAll: 60_000 };
@@ -81,10 +82,10 @@ export function visualOpProblem(op, { rendered, request }) {
 }
 
 /**
- * answer: what the model returned. `threads`: the comment threads of this job's items. Returns { ok: true, answer } or { ok: false, error }.
+ * answer: what the model returned. `threads`: the comment threads of this job's items. `scriptThreads`: the threads whose request asked for a script in words (the triage's needs_script); a script element is let through in those items only, so one request in a batch cannot widen another's. Returns { ok: true, answer } or { ok: false, error }.
  * `engine.dryRunProposal` proves, against the head, that every item applies alone and in every combination.
  */
-export async function validateEditorAnswer({ engine, docId, answer, threads, requests = new Map(), rendered = new Set() }) {
+export async function validateEditorAnswer({ engine, docId, answer, threads, requests = new Map(), rendered = new Set(), scriptThreads = [] }) {
   const parsed = EDITOR.safeParse(answer);
   if (!parsed.success) return { ok: false, error: `the answer does not match the schema (${issuesOf(parsed.error)})` };
   const a = parsed.data;
@@ -120,6 +121,12 @@ export async function validateEditorAnswer({ engine, docId, answer, threads, req
     if (!r.ok) return no(r.message);
     const f = figureChangeProblem(r.before, r.after, rendered);
     if (f) return no(f);
+    // Each item alone against the head: its own edits are judged by its own request's words, never by a neighbour's.
+    for (const it of rev.items) {
+      const alone = engine.dryRunProposal({ docId, kind: rev.kind, unit: rev.unit, items: [{ threadId: it.thread, title: it.title, summary: it.summary, ops: it.ops }] });
+      const refused = alone.ok ? refusal(alone.before, alone.after, { allowScript: scriptThreads.includes(it.thread) }) : null;
+      if (refused) return no(refused);
+    }
     const s = await scriptProblem(r.before, r.after);
     if (s) return no(s);
   }

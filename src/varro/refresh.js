@@ -11,6 +11,7 @@ import { opProblem, scriptProblem, stringBytes, visualOpProblem } from './valida
 import { figureChangeProblem } from './visuals/index.js';
 import { figuresIn } from './visuals/guard.js';
 import { placeholders } from './page.js';
+import { refusal, opsAddScript } from '../scan.js';
 
 const REFRESH = z.object({ obsolete: z.string().max(200).nullable(), items: z.array(z.object({ item: z.number().int().min(0), ops: z.array(z.record(z.string(), z.unknown())).min(1).max(50).nullable() }).strict()).max(6) }).strict();
 
@@ -77,9 +78,19 @@ const mapHtml = (op, fn) => {
 const heldByRef = (proposal) => { const m = new Map(); for (const op of [...(proposal.items ?? []).flatMap((it) => it.ops ?? []), ...(proposal.ops ?? [])]) for (const h of [op.html, op.replace].flat()) if (typeof h === 'string') for (const f of figuresIn(h)) m.set(f.ref, h.slice(f.start, f.end)); return m; };
 const heldFigures = (proposal) => new Set(heldByRef(proposal).values());
 
-/** The same load check as a fresh edit gets, on the refreshed ops (and the items left as they were) against the page as it is now. Where the items do not apply to the head at all, the engine's own refresh refuses them. */
+/** The same refusals and load check as a fresh edit gets, on the refreshed ops (and the items left as they were) against the page as it is now. A script is let through only for an item that already carried one: a refresh never asks a new request's permission. Where the items do not apply to the head at all, the engine's own refresh refuses them. */
 async function scriptsBreak(engine, proposal, items, held) {
   const ops = new Map(items.map((i) => [String(i.item), i.ops]));
-  const r = engine.dryRunProposal({ docId: proposal.docId, kind: proposal.kind ?? null, unit: proposal.unit, items: proposal.items.map((it, k) => ({ threadId: it.threadId, title: it.title, summary: it.summary, ops: ops.has(String(k)) ? ops.get(String(k)) ?? [] : it.ops ?? [] })).filter((it) => it.ops.length) });
-  return r.ok ? figureChangeProblem(r.before, r.after, held) ?? scriptProblem(r.before, r.after) : null;
+  const all = proposal.items.map((it, k) => ({ threadId: it.threadId, title: it.title, summary: it.summary, ops: ops.has(String(k)) ? ops.get(String(k)) ?? [] : it.ops ?? [] })).filter((it) => it.ops.length);
+  const old = engine._withOps(proposal);
+  const args = { docId: proposal.docId, kind: proposal.kind ?? null, unit: proposal.unit };
+  const r = engine.dryRunProposal({ ...args, items: all });
+  if (!r.ok) return r.refused ? r.message : null;
+  for (const it of all) {
+    const alone = engine.dryRunProposal({ ...args, items: [it] });
+    const hadScript = opsAddScript(old.find((o) => o.threadId === it.threadId)?.ops ?? []);
+    const refused = alone.ok ? refusal(alone.before, alone.after, { allowScript: hadScript }) : null;
+    if (refused) return refused;
+  }
+  return figureChangeProblem(r.before, r.after, held) ?? scriptProblem(r.before, r.after);
 }

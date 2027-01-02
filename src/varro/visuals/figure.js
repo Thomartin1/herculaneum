@@ -2,8 +2,8 @@
 // animation, and the text version (a data table, a steps list) every visual carries. Nothing the model wrote reaches this markup except words
 // specs.js already limited to plain text, which are escaped here all the same.
 import { serializeOuter } from 'parse5';
-import { chartSpec, tableOf, rowsOf, valueText, meanOf, signed } from './chart.js';
-import { mermaidSource, mermaidTheme, outlineOf, nid } from './diagram.js';
+import { chartSpec, chartLayouts, tableOf, rowsOf, valueText, meanOf, signed } from './chart.js';
+import { mermaidSource, mermaidTheme, outlineOf, nid, directionsOf, MERMAID_CONFIG } from './diagram.js';
 import { themeOf } from './palette.js';
 import { render } from './pool.js';
 import { prepare, repairFills, walk, chartStepMatcher, diagramStepMatcher, layoutProblem, contrastProblem, attr, setAttr, kids } from './svg.js';
@@ -85,20 +85,27 @@ function tableHtml(t) {
 export async function drawFigure({ ref, spec, page, renderer = render }) {
   const theme = themeOf(page);
   const prefix = `hv-${ref}-`;
-  let raw;
   const ids = spec.family === 'diagram' ? nid(spec) : null;
-  try {
-    raw = spec.family === 'chart'
-      ? await renderer({ job: 'chart', spec: chartSpec(spec, theme) })
-      : await renderer({ job: 'diagram', source: mermaidSource(spec), domId: `${prefix}m`, theme: mermaidTheme(theme), font: 'Arial, Helvetica, sans-serif' });
-  } catch (e) { return { ok: false, error: `the ${kindName(spec).toLowerCase()} could not be drawn (${String(e.message).slice(0, 120)}): simplify it` }; }
   const tagger = spec.steps ? (spec.family === 'chart' ? chartStepMatcher(spec) : diagramStepMatcher(spec, ids)) : null;
-  const prep = prepare(raw.svg, { prefix, tagger });
-  if (!prep.ok) return { ok: false, error: prep.error };
-  // Mermaid draws a timeline's guide lines in the colour of the text on its boxes, which is the opposite of the page's: they take the axis colour.
-  if (spec.kind === 'timeline') for (const n of walk(prep.root)) for (const k of ['stroke', 'fill']) if (['line', 'path'].includes(n.tagName) && (attr(n, k) ?? '').toLowerCase() === theme.label) setAttr(n, k, theme.muted);
-  if (spec.family === 'diagram') repairFills(prep.root);
-  const problem = layoutProblem(prep.root, prep.box) ?? contrastProblem(prep.root, theme);
+  // Each layout (chartLayouts, directionsOf) is drawn in turn until one passes the layout check; only the last one's problem goes back to the editor.
+  const layouts = spec.family === 'chart' ? chartLayouts(spec) : directionsOf(spec);
+  let prep, problem;
+  for (const layout of layouts) {
+    let raw;
+    try {
+      raw = spec.family === 'chart'
+        ? await renderer({ job: 'chart', spec: chartSpec(spec, theme, layout) })
+        : await renderer({ job: 'diagram', source: mermaidSource(spec, layout), domId: `${prefix}m`, theme: mermaidTheme(theme), font: 'Arial, Helvetica, sans-serif', config: MERMAID_CONFIG });
+    } catch (e) { return { ok: false, error: `the ${kindName(spec).toLowerCase()} could not be drawn (${String(e.message).slice(0, 120)}): simplify it` }; }
+    prep = prepare(raw.svg, { prefix, tagger });
+    if (!prep.ok) return { ok: false, error: prep.error };
+    // Mermaid draws a timeline's guide lines in the colour of the text on its boxes, which is the opposite of the page's: they take the axis colour.
+    if (spec.kind === 'timeline') for (const n of walk(prep.root)) for (const k of ['stroke', 'fill']) if (['line', 'path'].includes(n.tagName) && (attr(n, k) ?? '').toLowerCase() === theme.label) setAttr(n, k, theme.muted);
+    if (spec.family === 'diagram') repairFills(prep.root);
+    problem = layoutProblem(prep.root, prep.box);
+    if (!problem) break;
+  }
+  problem ??= contrastProblem(prep.root, theme);
   if (problem) return { ok: false, error: `the ${kindName(spec).toLowerCase()} was not drawn: ${problem}` };
   if (spec.steps) {
     const lit = new Set();

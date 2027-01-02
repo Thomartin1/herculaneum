@@ -1,5 +1,7 @@
 // A chart spec becomes a Vega-Lite spec built here from values only: the model's words reach the data rows as strings, never the spec's keys or
 // its expressions. Every number a reader sees beyond the plotted ones (totals, shares) is computed in this file, not by the model.
+import { COLUMN } from './svg.js';
+
 export const FONT = 'Arial, Helvetica, sans-serif';
 
 const fmt = (v) => new Intl.NumberFormat('en-US', { maximumSignificantDigits: 10 }).format(v);
@@ -25,7 +27,42 @@ export function rowsOf(spec) {
   return { rows, totals, whole };
 }
 
-export function chartSpec(spec, theme) {
+// A line's or an area's category labels slant past 8 on the axis, a small multiple's past 4 in its narrower panel; a bar chart turns its bars instead.
+const SLANT_FROM = { line: 8, area: 8, 'small-multiples': 4 };
+const slanted = (spec) => spec.kind in SLANT_FROM && new Set(spec.series.flatMap((s) => s.points.map((p) => p.label))).size > SLANT_FROM[spec.kind];
+
+/**
+ * The layouts a chart is drawn in, in the order they are tried (figure.js takes the first that passes the layout check): its own size; fitted to the
+ * column; fitted without the labels written beside the marks, which the data table carries, and with a legend for the series instead of their names
+ * at the line ends; then, where the axis labels slant, the last one again with them upright, where each takes only its line's height along the axis.
+ * A donut and small multiples keep their own size: their text does not grow with the data.
+ */
+export function chartLayouts(spec) {
+  const upright = slanted(spec) ? [{ upright: true }] : [];
+  if (spec.kind === 'donut' || spec.kind === 'small-multiples') return [{}, ...upright];
+  const fitted = [{ fit: true }, { fit: true, direct: false }];
+  return [{}, ...fitted, ...upright.map((u) => ({ ...fitted.at(-1), ...u }))];
+}
+
+/**
+ * fit: the whole chart, axes, labels and padding included, made exactly COLUMN wide: Vega shrinks the plot, never the text. A fitted chart's legend
+ * does not shrink either, so it wraps into rows the column holds.
+ */
+export function chartSpec(spec, theme, { fit = false, direct = true, upright = false } = {}) {
+  const built = naturalSpec(spec, theme, direct, upright);
+  if (!fit) return built;
+  const legend = { ...built.config.legend, columns: legendColumns(spec) };
+  return { ...built, width: COLUMN, autosize: { type: 'fit-x', contains: 'padding' }, config: { ...built.config, legend } };
+}
+
+// Vega places legend entries by its own width estimate of their text, 0.8 em a character with no canvas to measure (vega-scenegraph's
+// estimateWidth), so the columns are counted in that measure: 12 px labels, a 10 px symbol, 4 px before the label and 10 px between columns.
+function legendColumns(spec) {
+  const entry = Math.ceil(0.8 * 12 * Math.max(...spec.series.map((s) => s.name.length))) + 10 + 4 + 10;
+  return Math.max(1, Math.floor((COLUMN - 16) / entry));
+}
+
+function naturalSpec(spec, theme, direct, upright) {
   const { rows, totals, whole } = rowsOf(spec);
   const unit = spec.unit;
   const colours = theme.marks;
@@ -37,10 +74,11 @@ export function chartSpec(spec, theme) {
     $schema: 'https://vega.github.io/schema/vega-lite/v6.json',
     background: 'transparent',
     padding: { left: 8, right: 8, top: 8, bottom: 8 },
+    // A legend writes each series name whole (labelLimit 0): Vega's own limit of 160 px cuts a name past about 16 characters.
     config: {
       font: FONT, view: { stroke: null },
       axis: { labelFont: FONT, titleFont: FONT, labelFontSize: 12, titleFontSize: 12, titleFontWeight: 'normal', labelColor: theme.ink, titleColor: theme.ink, domainColor: theme.muted, tickColor: theme.muted, gridColor: theme.muted, gridOpacity: 0.4, labelOverlap: false, labelPadding: 4 },
-      legend: { labelFont: FONT, titleFont: FONT, labelFontSize: 12, titleFontSize: 12, labelColor: theme.ink, titleColor: theme.ink, orient: 'top', direction: 'horizontal', symbolType: 'square' },
+      legend: { labelFont: FONT, titleFont: FONT, labelFontSize: 12, titleFontSize: 12, labelColor: theme.ink, titleColor: theme.ink, orient: 'top', direction: 'horizontal', symbolType: 'square', labelLimit: 0 },
       header: { labelFont: FONT, labelFontSize: 12, labelColor: theme.ink, titleFontSize: 12, titleColor: theme.ink },
       text: { font: FONT, fontSize: 12, color: theme.ink },
     },
@@ -63,8 +101,8 @@ export function chartSpec(spec, theme) {
   if (spec.kind === 'scatter') {
     const vals = rows.map((r) => ({ ...r, txt: r.label }));
     const layers = [{ mark: { type: 'point', filled: true, size: 90, opacity: 1 }, encoding: { color: colour(multi) } }];
-    if (rows.length <= 14) layers.push(text({ mark: { align: 'left', dx: 9, dy: -7 }, encoding: { text: { field: 'txt' } } }));
-    return { ...base, width: W, height: H, data: data(vals), encoding: { x: { field: 'x', type: 'quantitative', title: spec.xTitle ?? null, scale: { zero: false, nice: true } }, y: yEnc({ scale: { zero: false, nice: true } }) }, layer: layers, padding: { left: 8, right: 70, top: 8, bottom: 8 } };
+    if (direct && rows.length <= 14) layers.push(text({ mark: { align: 'left', dx: 9, dy: -7 }, encoding: { text: { field: 'txt' } } }));
+    return { ...base, width: W, height: H, data: data(vals), encoding: { x: { field: 'x', type: 'quantitative', title: spec.xTitle ?? null, scale: { zero: false, nice: true } }, y: yEnc({ scale: { zero: false, nice: true } }) }, layer: layers, padding: { left: 8, right: direct ? 70 : 8, top: 8, bottom: 8 } };
   }
 
   if (spec.kind === 'line' || spec.kind === 'area') {
@@ -75,9 +113,9 @@ export function chartSpec(spec, theme) {
     const layers = [];
     if (spec.kind === 'area') layers.push({ mark: { type: 'area', opacity: 0.55, line: { strokeWidth: 2 }, point: false }, encoding: { y: yEnc({ stack: stackedArea ? 'zero' : null }) } });
     else layers.push({ mark: { type: 'line', strokeWidth: 2.5, point: { filled: true, size: 60 } } });
-    if (!stackedArea) layers.push({ data: data(lastVals), ...text({ mark: { align: 'left', dx: 10 }, encoding: { text: { field: 'txt' } } }) });
-    const many = labels.length > 8;
-    return { ...base, width: W, height: H, data: data(vals), encoding: { x: xEnc({ axis: { labelAngle: many ? -40 : 0 } }), y: yEnc(), color: colour(stackedArea) }, layer: layers, padding: { left: 8, right: stackedArea ? 8 : 20 + 7.2 * Math.max(...lastVals.map((r) => r.txt.length)), top: 8, bottom: 8 } };
+    const ends = direct && !stackedArea;
+    if (ends) layers.push({ data: data(lastVals), ...text({ mark: { align: 'left', dx: 10 }, encoding: { text: { field: 'txt' } } }) });
+    return { ...base, width: W, height: H, data: data(vals), encoding: { x: xEnc({ axis: { labelAngle: !slanted(spec) ? 0 : upright ? -90 : -40 } }), y: yEnc(), color: colour(stackedArea || (!ends && multi)) }, layer: layers, padding: { left: 8, right: ends ? 20 + 7.2 * Math.max(...lastVals.map((r) => r.txt.length)) : 8, top: 8, bottom: 8 } };
   }
 
   if (spec.kind === 'small-multiples') {
@@ -88,7 +126,7 @@ export function chartSpec(spec, theme) {
       : [{ mark: { type: 'line', strokeWidth: 2.5, point: { filled: true, size: 50 } }, encoding: { color: colour(false) } }, text({ mark: { dy: -9 }, encoding: { text: { field: 'txt' } } })];
     const cols = 2;
     return { ...base, data: data(vals), facet: { field: 'series', type: 'nominal', sort: null, title: null, header: { labelOrient: 'top' } }, columns: cols,
-      spec: { width: 240, height: 170, layer: lay, encoding: { x: xEnc({ axis: { labelAngle: labels.length > 4 ? -40 : 0 } }), y: yEnc({ scale: { zero: true, nice: true } }) } }, resolve: { scale: { y: 'independent' } } };
+      spec: { width: 240, height: 170, layer: lay, encoding: { x: xEnc({ axis: { labelAngle: !slanted(spec) ? 0 : upright ? -90 : -40 } }), y: yEnc({ scale: { zero: true, nice: true } }) } }, resolve: { scale: { y: 'independent' } } };
   }
 
   // bar, grouped, stacked
@@ -97,18 +135,20 @@ export function chartSpec(spec, theme) {
   const grouped = spec.kind === 'grouped';
   const catKey = horizontal ? 'y' : 'x', valKey = horizontal ? 'x' : 'y';
   const cat = { field: 'label', type: 'nominal', sort: null, title: spec.xTitle ?? null, axis: { labelAngle: 0, labelLimit: 220 } };
-  const val = { field: 'y', type: 'quantitative', title: [spec.yTitle, unit && spec.yTitle ? `(${unit})` : unit].filter(Boolean).join(' ') || null };
+  // A value label sits past its bar's end, on the far side of zero for a negative bar; the scale keeps room for it inside the plot on that side.
+  const negative = !stacked && direct && rows.some((r) => r.y < 0);
+  const val = { field: 'y', type: 'quantitative', title: [spec.yTitle, unit && spec.yTitle ? `(${unit})` : unit].filter(Boolean).join(' ') || null, ...(negative ? { scale: { padding: 48 } } : {}), ...(horizontal ? { axis: { labelFlush: false } } : {}) };
   const vals = rows.map((r) => ({ ...r, txt: stacked && spec.show === 'share' ? `${r.share}` : r.value }));
   const enc = { [catKey]: cat, [valKey]: { ...val, stack: stacked ? 'zero' : null }, color: colour(multi) };
   if (grouped) enc[horizontal ? 'yOffset' : 'xOffset'] = { field: 'series', type: 'nominal', sort: null };
   const layers = [{ mark: { type: 'bar' }, encoding: enc }];
+  const past = horizontal ? { align: { expr: "datum.y < 0 ? 'right' : 'left'" }, dx: { expr: 'datum.y < 0 ? -5 : 5' } } : { baseline: { expr: "datum.y < 0 ? 'top' : 'bottom'" }, dy: { expr: 'datum.y < 0 ? 5 : -5' } };
   if (!stacked) {
-    const pos = horizontal ? { align: 'left', dx: 5 } : { baseline: 'bottom', dy: -5 };
-    layers.push(text({ mark: pos, encoding: { [catKey]: cat, [valKey]: { ...val, stack: null }, text: { field: 'txt' }, ...(grouped ? { [horizontal ? 'yOffset' : 'xOffset']: { field: 'series', type: 'nominal', sort: null } } : {}) } }));
-  } else {
-    // Segment values sit inside their segment only when it is tall enough to hold them: the table below carries every one.
-    const totalsRows = labels.map((l) => ({ label: l, y: totals.get(l), txt: spec.show === 'total' ? `total ${valueText(totals.get(l), unit)}` : '' }));
-    if (spec.show === 'total') layers.push({ data: data(totalsRows), ...text({ mark: horizontal ? { align: 'left', dx: 5 } : { baseline: 'bottom', dy: -5 }, encoding: { [catKey]: cat, [valKey]: { ...val, stack: null }, text: { field: 'txt' } } }) });
+    if (direct) layers.push(text({ mark: past, encoding: { [catKey]: cat, [valKey]: { ...val, stack: null }, text: { field: 'txt' }, ...(grouped ? { [horizontal ? 'yOffset' : 'xOffset']: { field: 'series', type: 'nominal', sort: null } } : {}) } }));
+  } else if (spec.show === 'total' && direct) {
+    // Segment values are not written on a stacked bar: the table below carries every one. A stacked chart takes no negative value (specs.js).
+    const totalsRows = labels.map((l) => ({ label: l, y: totals.get(l), txt: `total ${valueText(totals.get(l), unit)}` }));
+    layers.push({ data: data(totalsRows), ...text({ mark: horizontal ? { align: 'left', dx: 5 } : { baseline: 'bottom', dy: -5 }, encoding: { [catKey]: cat, [valKey]: { ...val, stack: null }, text: { field: 'txt' } } }) });
   }
   const w = horizontal ? W : Math.max(W, labels.length * 70), h = horizontal ? Math.max(120, labels.length * (grouped ? 22 * spec.series.length : 30)) : H;
   return { ...base, width: Math.min(w, 620), height: h, data: data(vals), layer: layers, padding: { left: 8, right: horizontal ? 90 : 16, top: multi ? 8 : 20, bottom: 8 } };

@@ -420,3 +420,10 @@ test('difference and mean are computed by the renderer and shown in the table an
   assert.match(mean, /<th>Mean<\/th><th>14.67 M€<\/th>/);
   assert.equal(parseSpec({ ...chartWire('donut', [{ name: 'a', points: pts([['a', 1], ['b', 2]]) }]), show: 'mean' }).ok, false);
 });
+
+// Mermaid reads a colon in a timeline as the separator between a period and its events; the onboarding page's "Monday 09:00" was drawn as "Monday 09 –00".
+test('a time in a timeline is drawn as written, colon included', async () => {
+  const html = await figureOf(diagramWire('timeline', { title: 'Your first week', events: [{ when: 'Monday 09:00', label: 'Laptop at the front desk' }, { when: 'Day 3', label: 'Team lunch at 12:30' }] }));
+  assert.match(html, />Monday 09:00<\/text>/);
+  assert.match(html, />Team lunch at 12:30<\/text>/);
+});

@@ -28,7 +28,8 @@ async function run(job) {
   }
   if (job.job === 'diagram') {
     const m = await loadMermaid();
-    m.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: job.theme, fontFamily: job.font, flowchart: { htmlLabels: false, useMaxWidth: false }, sequence: { useMaxWidth: false }, timeline: { useMaxWidth: false } });
+    // The layout config comes with the job (MERMAID_CONFIG in diagram.js); the security level and the theme are set after it, so it cannot change them.
+    m.initialize({ ...job.config, startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: job.theme, fontFamily: job.font });
     const { svg } = await m.render(job.domId, job.source);
     return { svg };
   }

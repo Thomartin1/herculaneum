@@ -167,7 +167,9 @@ function textBox(t, root) {
   let m = I;
   const chain = []; for (let p = t; p && p !== root.parentNode; p = p.parentNode) if (isEl(p)) chain.unshift(p);
   for (const p of chain) { const mm = matrixOf(attr(p, 'transform')); if (!mm) return { bad: 'a transform this check cannot read' }; m = mul(m, mm); }
-  const x = lengthOf(attr(t, 'x'), fs), y = lengthOf(attr(t, 'y'), fs) + lengthOf(attr(t, 'dy'), fs);
+  // A label Mermaid wraps puts its position on each line's tspan and none on the text: the first line's is where the text starts.
+  const at = (k) => attr(t, k) ?? (lines.length ? attr(lines[0], k) : undefined);
+  const x = lengthOf(at('x'), fs), y = lengthOf(at('y'), fs) + lengthOf(attr(t, 'dy'), fs);
   const x0 = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
   const base = inherited(t, 'dominant-baseline') ?? inherited(t, 'alignment-baseline');
   const y0 = /middle|central/.test(base ?? '') ? y - h / 2 : /hanging|text-before/.test(base ?? '') ? y : y - fs * 0.85;
@@ -175,7 +177,11 @@ function textBox(t, root) {
   const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
   const rot = Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6;
   const quarter = !rot || (Math.abs(m[0]) < 1e-6 && Math.abs(m[3]) < 1e-6);
-  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), fs: fs * Math.hypot(m[0], m[1]), quarter, text: strings.join(' ').slice(0, 30) };
+  // The box in the text's own turned frame, moved by its offset taken back through the turn: two texts turned alike compare exactly there.
+  const det = m[0] * m[3] - m[1] * m[2];
+  const u = (m[3] * m[4] - m[2] * m[5]) / det, v = (m[0] * m[5] - m[1] * m[4]) / det;
+  const frame = Math.abs(det) > 1e-9 ? { x0: x0 + u, x1: x0 + w + u, y0: y0 + v, y1: y0 + h + v } : null;
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), fs: fs * Math.hypot(m[0], m[1]), quarter, turn: m.slice(0, 4), frame, text: strings.join(' ').slice(0, 30) };
 }
 
 /** The drawing's own layout check: text inside the viewBox, at least MIN_TEXT at the column width, no two texts over each other. Returns a problem or null. */
@@ -194,11 +200,13 @@ export function layoutProblem(root, box) {
     boxes.push(b);
   }
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-    const a = boxes[i], b = boxes[j];
-    if (!a.quarter || !b.quarter) continue;
+    // Texts turned alike, such as an axis's slanted labels, are compared in their shared frame; a turned text and a text turned otherwise are not.
+    const alike = boxes[i].frame && boxes[j].frame && boxes[i].turn.every((k, n) => Math.abs(k - boxes[j].turn[n]) < 1e-6);
+    if (!alike && (!boxes[i].quarter || !boxes[j].quarter)) continue;
+    const [a, b] = alike ? [boxes[i].frame, boxes[j].frame] : [boxes[i], boxes[j]];
     const sx = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), sy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
     const shrink = 0.2 * Math.min(a.x1 - a.x0, b.x1 - b.x0), shrinkY = 0.25 * Math.min(a.y1 - a.y0, b.y1 - b.y0);
-    if (sx > shrink && sy > shrinkY) return `the labels "${a.text}" and "${b.text}" overlap: show fewer items or shorter labels`;
+    if (sx > shrink && sy > shrinkY) return `the labels "${boxes[i].text}" and "${boxes[j].text}" overlap: show fewer items or shorter labels`;
   }
   return null;
 }

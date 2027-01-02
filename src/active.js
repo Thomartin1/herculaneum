@@ -1,6 +1,6 @@
 // What a proposal may not get approved by its own requester: a change to anything that runs, leaves the page or makes the browser fetch an address.
 // A downloaded copy runs without the viewer's seal, so whatever it fetches reaches the address's owner.
-import { parse, serializeOuter } from 'parse5';
+import { parse, serializeOuter, defaultTreeAdapter } from 'parse5';
 import { cssAddressRefused } from '../runner/guard.js';
 
 const ACTIVE_TAGS = new Set(['script', 'style']);
@@ -10,6 +10,7 @@ const ACTIVE_TAGS = new Set(['script', 'style']);
 // lowsrc, longdesc, dynsrc, manifest, codebase, archive, classid and profile fetched nothing in any of the three, so they are not listed.
 const ACTIVE_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcset', 'srcdoc', 'poster', 'background', 'ping', 'attributionsrc']);
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
 const attr = (el, name) => el.attrs.find((a) => a.name === name)?.value;
 // data is an address on object alone; on any other element it is a plain name.
 const fetchesOn = (el, a) => a.name === 'data' && el.tagName === 'object';
@@ -23,27 +24,60 @@ const linksWhole = (el) => el.tagName === 'link'
 // src() in one loads what it names. Every SVG attribute is read, as the runner's guard reads them.
 const loadsThroughCss = (el, a) => (a.name === 'style' || el.namespaceURI === SVG_NS) && cssAddressRefused(a.value);
 
-// A part's key lists its element's namespace, names and value as JSON, so no two different parts share one: a tag or an attribute name may
-// hold @ or = (<a@b onclick> against <a b@onclick>), an SVG link's href and xlink:href differ only in the attribute's namespace, and a script
-// or an a inside math is not the HTML element of that name (a script there runs nothing).
+// A part's key lists where it sits, then its element's namespace, names and value as JSON, so no two different parts share one: a tag or an
+// attribute name may hold @ or = (<a@b onclick> against <a b@onclick>), an SVG link's href and xlink:href differ only in the attribute's
+// namespace, a script or an a inside math is not the HTML element of that name (a script there runs nothing), and a part inside a template
+// runs and fetches nothing until its template becomes a shadow root.
 const partKey = (...fields) => JSON.stringify(fields);
 
+// Seen in Chrome 161, Firefox 162 and WebKit 27.2: the parser turns a template whose shadowrootmode is open or closed, in any case, into a
+// shadow root on the element it was opened in, where its scripts, handlers and fetches run, but only when that element takes a shadow root
+// (div, span, p, section, body, a heading or a custom element; not a, em, li, td, table or head) and holds none yet. Any other template keeps
+// its content inert. So a part inside such a template is keyed with that element and the template's place among such templates in it, not
+// checked against a list of the elements that take one: moving the template, or removing one before it, counts whichever elements a browser accepts.
+const INERT = 'inert';
+const shadowMode = (el) => /^(open|closed)$/i.test(attr(el, 'shadowrootmode') ?? '');
+
+// The element a template was opened in, read when the parser inserts it: on misnested markup (<b><div><template ...></b>) parse5 later moves
+// the template into a new b, while a browser has already made the div its shadow host and never inserts the template.
+function parseNotingHosts(html) {
+  const hosts = new Map(), counts = new Map();
+  const note = (parent, n) => {
+    if (n.tagName !== 'template' || n.namespaceURI !== HTML_NS || hosts.has(n)) return;
+    if (!shadowMode(n)) return hosts.set(n, null);
+    const k = counts.get(parent) ?? 0;
+    counts.set(parent, k + 1);
+    hosts.set(n, [parent.namespaceURI ?? null, parent.tagName ?? null, k]);
+  };
+  const treeAdapter = {
+    ...defaultTreeAdapter,
+    appendChild(parent, n) { note(parent, n); defaultTreeAdapter.appendChild(parent, n); },
+    insertBefore(parent, n, ref) { note(parent, n); defaultTreeAdapter.insertBefore(parent, n, ref); },
+  };
+  return { root: parse(html, { treeAdapter }), hosts };
+}
+
 // Each part with its key and what it changes (script, style or links), decided from the element and the attribute, never read back from the key.
+// `where` is null outside templates, INERT inside any template without an open or closed shadowrootmode, else the host of each template around the part.
 function parts(html) {
   const out = [];
-  const visit = (n) => {
+  const { root, hosts } = parseNotingHosts(html);
+  const visit = (n, where) => {
     if (typeof n.tagName === 'string') {
-      if (ACTIVE_TAGS.has(n.tagName)) { const text = serializeOuter(n); out.push({ key: partKey(n.namespaceURI, text), text, kind: n.tagName }); }
-      else if (linksWhole(n)) { const text = serializeOuter(n); out.push({ key: partKey(n.namespaceURI, text), text, kind: 'links' }); }
+      if (ACTIVE_TAGS.has(n.tagName)) { const text = serializeOuter(n); out.push({ key: partKey(where, n.namespaceURI, text), text, kind: n.tagName }); }
+      else if (linksWhole(n)) { const text = serializeOuter(n); out.push({ key: partKey(where, n.namespaceURI, text), text, kind: 'links' }); }
       for (const a of n.attrs) {
         const handler = a.name.startsWith('on');
-        if (ACTIVE_ATTRS.has(a.name) || handler || fetchesOn(n, a) || loadsThroughCss(n, a)) out.push({ key: partKey(n.namespaceURI, n.tagName, a.namespace ?? '', a.name, a.value), kind: handler || (n.tagName === 'script' && a.name === 'src') ? 'script' : 'links' });
+        if (ACTIVE_ATTRS.has(a.name) || handler || fetchesOn(n, a) || loadsThroughCss(n, a)) out.push({ key: partKey(where, n.namespaceURI, n.tagName, a.namespace ?? '', a.name, a.value), kind: handler || (n.tagName === 'script' && a.name === 'src') ? 'script' : 'links' });
       }
     }
-    for (const c of n.childNodes ?? []) visit(c);
-    if (n.content) visit(n.content);
+    for (const c of n.childNodes ?? []) visit(c, where);
+    if (n.content) {
+      const host = hosts.get(n);
+      visit(n.content, where === INERT || !host ? INERT : [...(where ?? []), host]);
+    }
   };
-  visit(parse(html));
+  visit(root, null);
   return out;
 }
 
@@ -52,7 +86,7 @@ export function activeParts(html) {
   return parts(html).map((p) => p.key);
 }
 
-/** True when the two versions of a document differ in any script, style or sensitive attribute (added, removed, edited or reordered). */
+/** True when the two versions of a document differ in any script, style or sensitive attribute (added, removed, edited, reordered, or moved into or out of a template's inert content). */
 export function touchesActive(before, after) {
   const a = activeParts(before), b = activeParts(after);
   return a.length !== b.length || a.some((x, i) => x !== b[i]);

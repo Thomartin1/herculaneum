@@ -103,7 +103,7 @@ test('what each kind may do: read gets GET only (not a page\'s access settings),
     assert.equal((await agent('POST', `/api/docs/${doc}/comments`, { body: 'from Atlas' })).body.comment.channel, 'Atlas');
     assert.equal((await agent('POST', `/api/docs/${doc}/members`, { user: 'bob@example.org', role: 'owner' })).status, 403);
     assert.equal((await agent('POST', `/api/docs/${doc}/delete`, { title: 'Plan' })).status, 403);
-    const refused = await full('POST', `/api/docs/${doc}/delete`, { title: 'Plan' }); // the owner's own full token: deleting a page is browser-only (owner-delete plan, 'Browser only')
+    const refused = await full('POST', `/api/docs/${doc}/delete`, { title: 'Plan' }); // the owner's own full token: deleting a page is browser-only (docs/how-it-works.md, Deleting)
     assert.equal(refused.status, 403, 'a full token cannot delete a page');
     assert.equal(refused.body.reason, 'browser');
     assert.match(refused.body.open, new RegExp(`/d/${doc}$`));

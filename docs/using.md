@@ -39,5 +39,5 @@ Every page the server draws wears a theme, chosen in the menu in the header and 
 ## Not done yet
 
 - Email notifications and invitation emails.
-- Deleting or renaming a document.
+- Renaming a document.
 - Editing in the viewer (direct edits go through the CLI or API) and live co-typing (planned: per-block Yjs text).
